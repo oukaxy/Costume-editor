@@ -1,0 +1,18 @@
+# Android App (`com.ecosystemku.costumestudio`)
+
+Jetpack Compose + Material 3 + OpenGL ES 3.0 frontend for Rem Costume Studio.
+
+## Key Packages
+
+- `core/CostumeCoreBridge.kt`: JNI bindings & compact binary `FramePacket` decoder.
+- `data/ProjectRepository.kt`: Draft persistence (`project.json`), safe ZIP import (anti Zip-Slip), duplicate/delete.
+- `gl/Live2DPreviewRenderer.kt` & `Live2DPreviewView.kt`: OpenGL ES 3.0 renderer (alpha masks, additive/multiply blends) + touch transform gestures & gizmo overlay.
+- `ui/`: `ProjectListScreen`, `EditorScreen`, `tabs/{ItemTab,PartTab,MotionTestTab}`, `PsdLayerPickerDialog`, `ExportSheet`, `WebViewValidatorDialog`.
+
+## Build
+
+Requires `arm64-v8a/libcostume_core.so` in `app/src/main/jniLibs/arm64-v8a/` (built via `rust/` or CI):
+
+```bash
+gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon
+```

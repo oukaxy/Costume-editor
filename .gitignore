@@ -1,0 +1,8 @@
+rust/target/
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+*.apk
+*.tmp
+.DS_Store
