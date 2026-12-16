@@ -9,7 +9,9 @@ use serde::Serialize;
 
 use crate::CoreError;
 use crate::inspect::{ModelSummary, summarize_model};
-use crate::pipeline::{build_modified_model, find_model3_json, load_project_items_rgba};
+use crate::pipeline::{
+    build_modified_model, find_model3_json, load_project_items_rgba, resolve_safe_rel_path,
+};
 use crate::project::CostumeProject;
 
 #[derive(Debug, Clone)]
@@ -63,19 +65,25 @@ impl PreviewSession {
             .and_then(|fr| fr.get("Moc"))
             .and_then(|v| v.as_str())
             .unwrap_or("Character.moc3");
-        let moc_bytes = fs::read(base_dir.join(moc_rel))?;
+        let moc_path = resolve_safe_rel_path(base_dir, moc_rel)?;
+        let moc_bytes = fs::read(&moc_path)?;
 
-        let base_texture_paths: Vec<String> = model3_json
+        let texture_rels: Vec<String> = model3_json
             .get("FileReferences")
             .and_then(|fr| fr.get("Textures"))
             .and_then(|arr| arr.as_array())
             .map(|arr| {
                 arr.iter()
-                    .filter_map(|v| v.as_str())
-                    .map(|rel| base_dir.join(rel).to_string_lossy().to_string())
+                    .filter_map(|v| v.as_str().map(ToString::to_string))
                     .collect()
             })
             .unwrap_or_default();
+
+        let mut base_texture_paths = Vec::with_capacity(texture_rels.len());
+        for rel in &texture_rels {
+            let resolved = resolve_safe_rel_path(base_dir, rel)?;
+            base_texture_paths.push(resolved.to_string_lossy().to_string());
+        }
 
         let model = from_moc3(&moc_bytes)?;
         let summary = summarize_model(&model);

@@ -409,10 +409,44 @@ pub fn find_model3_json(base_dir: &Path) -> Result<PathBuf, CoreError> {
     )))
 }
 
-fn resolve_safe_rel_path(base_dir: &Path, rel: &str) -> Result<PathBuf, CoreError> {
-    let joined = base_dir.join(rel);
+fn find_file_in_dir_ci(dir: &Path, target_name: &str, depth: usize) -> Option<PathBuf> {
+    if depth == 0 {
+        return None;
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    let mut subdirs = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() {
+            if let Some(name) = path.file_name().and_then(|n| n.to_str())
+                && name.eq_ignore_ascii_case(target_name)
+            {
+                return Some(path);
+            }
+        } else if path.is_dir() {
+            subdirs.push(path);
+        }
+    }
+    for sub in subdirs {
+        if let Some(found) = find_file_in_dir_ci(&sub, target_name, depth - 1) {
+            return Some(found);
+        }
+    }
+    None
+}
+
+pub fn resolve_safe_rel_path(base_dir: &Path, rel: &str) -> Result<PathBuf, CoreError> {
+    let norm = rel.replace('\\', "/");
+    let joined = base_dir.join(&norm);
     if joined.is_file() {
         return Ok(joined);
+    }
+    // Fallback for flattened or re-zipped models where e.g. `textures/texture_00.png` sits in root.
+    if !norm.contains("..")
+        && let Some(fname) = Path::new(&norm).file_name().and_then(|n| n.to_str())
+        && let Some(found) = find_file_in_dir_ci(base_dir, fname, 4)
+    {
+        return Ok(found);
     }
     Err(CoreError::InvalidState(format!(
         "Referenced file '{}' not found from {}",

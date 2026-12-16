@@ -2,6 +2,9 @@ package com.ecosystemku.costumestudio.data
 
 import com.ecosystemku.costumestudio.model.CostumeProject
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.InputStream
 import java.util.UUID
@@ -84,6 +87,7 @@ class ProjectRepository(private val projectsRoot: File) {
             extractZipSafely(zipStream, baseDir)
             val modelRoot = locateModelRoot(baseDir)
                 ?: error("ZIP tidak mengandung file *.model3.json dan *.moc3 yang valid.")
+            validateAndRepairTextures(modelRoot, baseDir)
             val project = CostumeProject(
                 id = id,
                 name = name.ifBlank { "Kostum Baru" },
@@ -93,6 +97,38 @@ class ProjectRepository(private val projectsRoot: File) {
             saveProject(project)
         }.onFailure {
             dir.deleteRecursively()
+        }
+    }
+
+    private fun validateAndRepairTextures(modelRoot: File, extractRoot: File) {
+        val model3File = modelRoot.listFiles()
+            ?.firstOrNull { it.isFile && it.name.endsWith(".model3.json") }
+            ?: return
+        val rootObj = runCatching {
+            json.parseToJsonElement(model3File.readText()).jsonObject
+        }.getOrNull() ?: return
+        val textures = rootObj["FileReferences"]
+            ?.jsonObject
+            ?.get("Textures")
+            ?.jsonArray
+            ?.mapNotNull { runCatching { it.jsonPrimitive.content }.getOrNull() }
+            .orEmpty()
+
+        for (texRel in textures) {
+            val normalizedRel = texRel.replace('\\', '/')
+            val expected = File(modelRoot, normalizedRel)
+            if (expected.isFile) continue
+            val fileName = File(normalizedRel).name
+            val candidate = findFileIgnoreCase(extractRoot, fileName)
+            if (candidate != null) {
+                expected.parentFile?.mkdirs()
+                candidate.copyTo(expected, overwrite = true)
+            } else {
+                error(
+                    "ZIP tidak lengkap: tekstur '$texRel' tidak ditemukan di dalam ZIP. " +
+                        "Pastikan folder textures/ ikut dikompres bersama Character.moc3 dan Character.model3.json."
+                )
+            }
         }
     }
 
@@ -109,7 +145,8 @@ class ProjectRepository(private val projectsRoot: File) {
             ZipInputStream(zipStream).use { zis ->
                 while (true) {
                     val entry = zis.nextEntry ?: break
-                    val outFile = File(canonicalTarget, entry.name).canonicalFile
+                    val safeName = entry.name.replace('\\', '/')
+                    val outFile = File(canonicalTarget, safeName).canonicalFile
                     if (!outFile.path.startsWith(canonicalTarget.path + File.separator) &&
                         outFile.path != canonicalTarget.path
                     ) {
@@ -124,6 +161,12 @@ class ProjectRepository(private val projectsRoot: File) {
                     zis.closeEntry()
                 }
             }
+        }
+
+        private fun findFileIgnoreCase(root: File, fileName: String): File? {
+            return root.walkTopDown()
+                .maxDepth(4)
+                .firstOrNull { it.isFile && it.name.equals(fileName, ignoreCase = true) }
         }
 
         private fun locateModelRoot(root: File): File? {

@@ -119,4 +119,52 @@ class ProjectRepositoryTest {
         assertEquals(0.85f, packet.drawables[0].opacity, 0.001f)
         assertEquals(30f, packet.drawables[0].positionsXy[2], 0.001f)
     }
+
+    @Test
+    fun flattenedTextureInZipIsRepairedAndMissingTextureIsRejected() {
+        val repairedZip = ByteArrayOutputStream()
+        ZipOutputStream(repairedZip).use { zos ->
+            zos.putNextEntry(ZipEntry("Character.model3.json"))
+            zos.write(
+                """{"Version":3,"FileReferences":{"Moc":"Character.moc3","Textures":["textures/texture_00.png"]}}"""
+                    .toByteArray()
+            )
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("Character.moc3"))
+            zos.write(byteArrayOf(0x4D, 0x4F, 0x43, 0x33))
+            zos.closeEntry()
+            // Texture placed flat in root instead of textures/
+            zos.putNextEntry(ZipEntry("texture_00.png"))
+            zos.write(byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47))
+            zos.closeEntry()
+        }
+
+        val missingZip = ByteArrayOutputStream()
+        ZipOutputStream(missingZip).use { zos ->
+            zos.putNextEntry(ZipEntry("Character.model3.json"))
+            zos.write(
+                """{"Version":3,"FileReferences":{"Moc":"Character.moc3","Textures":["textures/texture_00.png"]}}"""
+                    .toByteArray()
+            )
+            zos.closeEntry()
+            zos.putNextEntry(ZipEntry("Character.moc3"))
+            zos.write(byteArrayOf(0x4D, 0x4F, 0x43, 0x33))
+            zos.closeEntry()
+        }
+
+        val tmpRoot = Files.createTempDirectory("tex_validate_test").toFile()
+        try {
+            val repo = ProjectRepository(tmpRoot)
+            val okProj = repo.createProjectFromZip("Repaired", ByteArrayInputStream(repairedZip.toByteArray()))
+                .getOrThrow()
+            assertTrue(
+                java.io.File(okProj.baseModelDir, "textures/texture_00.png").isFile
+            )
+
+            val failRes = repo.createProjectFromZip("Missing", ByteArrayInputStream(missingZip.toByteArray()))
+            assertTrue(failRes.isFailure)
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
 }
