@@ -43,8 +43,11 @@ class Live2DPreviewRenderer(
     private var maskTex = 0
 
     private val textureIds = mutableMapOf<Int, Int>()
+    private val latestBasePaths = AtomicReference<List<String>>(emptyList())
+    private val latestCustomPngs = AtomicReference<List<ByteArray>>(emptyList())
     private val pendingBasePaths = AtomicReference<List<String>?>(null)
     private val pendingCustomPngs = AtomicReference<List<ByteArray>?>(null)
+    @Volatile
     private var baseTextureCount = 1
 
     @Volatile
@@ -61,10 +64,12 @@ class Live2DPreviewRenderer(
 
     fun setBaseTextures(paths: List<String>) {
         baseTextureCount = max(1, paths.size)
+        latestBasePaths.set(paths)
         pendingBasePaths.set(paths)
     }
 
     fun setCustomAtlasPages(pngPages: List<ByteArray>) {
+        latestCustomPngs.set(pngPages)
         pendingCustomPngs.set(pngPages)
     }
 
@@ -83,6 +88,11 @@ class Live2DPreviewRenderer(
         uInvertMaskLoc = GLES30.glGetUniformLocation(program, "uInvertMask")
         uMaskPassLoc = GLES30.glGetUniformLocation(program, "uMaskPass")
         textureIds.clear()
+        maskFbo = 0
+        maskTex = 0
+        // Re-upload cached textures whenever EGL context is recreated (e.g. after returning from picker).
+        latestBasePaths.get().takeIf { it.isNotEmpty() }?.let { pendingBasePaths.set(it) }
+        latestCustomPngs.get().takeIf { it.isNotEmpty() }?.let { pendingCustomPngs.set(it) }
         lastFrameNs = System.nanoTime()
     }
 
