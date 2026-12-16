@@ -340,7 +340,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val psdTemp = File(repo.itemsDir(proj.id), "import_source.psd")
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
                     psdTemp.outputStream().use { out -> input.copyTo(out) }
-                } ?: return@withContext Result.failure(IllegalStateException("Gagal membaca file PSD"))
+                } ?: return@withContext Result.failure<Pair<String, List<PsdLayerInfo>>>(
+                    IllegalStateException("Gagal membaca file PSD")
+                )
                 CostumeCoreBridge.listPsdLayers(psdTemp.absolutePath).map { psdTemp.absolutePath to it }
             }
             res.fold(

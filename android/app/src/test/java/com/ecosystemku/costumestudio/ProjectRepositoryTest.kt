@@ -112,11 +112,11 @@ class ProjectRepositoryTest {
 
         val packet = FramePacketDecoder.parse(buf.array())
         assertNotNull(packet)
-        assertEquals(3000f, packet!!.canvasWidth)
+        assertEquals(3000f, packet!!.canvasWidth, 0.001f)
         assertEquals(1, packet.drawables.size)
         assertEquals(7, packet.drawables[0].meshIndex)
         assertEquals(1, packet.drawables[0].textureIndex)
-        assertEquals(0.85f, packet.drawables[0].opacity)
-        assertEquals(30f, packet.drawables[0].positionsXy[2])
+        assertEquals(0.85f, packet.drawables[0].opacity, 0.001f)
+        assertEquals(30f, packet.drawables[0].positionsXy[2], 0.001f)
     }
 }
