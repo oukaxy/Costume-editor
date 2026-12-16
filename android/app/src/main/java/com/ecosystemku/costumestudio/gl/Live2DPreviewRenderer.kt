@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.opengl.GLES30
 import android.opengl.GLSurfaceView
-import android.opengl.GLUtils
 import com.ecosystemku.costumestudio.core.FrameDrawable
 import com.ecosystemku.costumestudio.core.FramePacket
 import java.nio.ByteBuffer
@@ -108,7 +107,8 @@ class Live2DPreviewRenderer(
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT)
 
         if (packet == null || packet.drawables.isEmpty()) return
-        lastCanvasHeight = max(1f, packet.canvasHeight)
+        val ppu = if (packet.pixelsPerUnit > 1e-4f) packet.pixelsPerUnit else 1f
+        lastCanvasHeight = max(1e-3f, packet.canvasHeight / ppu)
 
         val (sx, sy, ox, oy) = computeTransform(lastCanvasHeight, viewWidth, viewHeight, camera)
 
@@ -279,7 +279,21 @@ class Live2DPreviewRenderer(
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
         GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-        GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bitmap, 0)
+        val pixelBuf = ByteBuffer.allocateDirect(bitmap.byteCount)
+        bitmap.copyPixelsToBuffer(pixelBuf)
+        pixelBuf.position(0)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA,
+            bitmap.width,
+            bitmap.height,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            pixelBuf
+        )
     }
 
     private fun recreateMaskFbo() {

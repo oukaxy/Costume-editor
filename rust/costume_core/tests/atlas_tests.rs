@@ -51,3 +51,21 @@ fn item_larger_than_max_page_errors() {
     let err = pack_atlas(&inputs, 512, 8).expect_err("must overflow");
     assert!(matches!(err, CoreError::AtlasOverflow(_)));
 }
+
+#[test]
+fn full_2048_png_normalized_with_padding_reserve_packs_cleanly() {
+    let png = make_png(2048, 2048, [120, 180, 240, 255]);
+    let (nw, nh, rgba) = decode_and_normalize_image(&png, 2048 - 16).expect("normalize");
+    assert_eq!(nw, 2032);
+    assert_eq!(nh, 2032);
+    let inputs = vec![AtlasInput {
+        id: "tex00",
+        rgba: &rgba,
+        width: nw,
+        height: nh,
+    }];
+    let packed = pack_atlas(&inputs, 2048, 8).expect("2032px item with 8px padding fits in 2048px page");
+    assert_eq!(packed.pages_png.len(), 1);
+    assert_eq!(packed.placements[0].page_width, 2048);
+    assert_eq!(packed.placements[0].page_height, 2048);
+}

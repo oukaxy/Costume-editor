@@ -229,8 +229,9 @@ pub fn build_modified_model(
         });
     }
 
+    const CUSTOM_ATLAS_PADDING: u32 = 8;
     let max_atlas = project.max_atlas_size.clamp(512, 4096);
-    let packed = pack_atlas(&atlas_inputs, max_atlas, 8)?;
+    let packed = pack_atlas(&atlas_inputs, max_atlas, CUSTOM_ATLAS_PADDING)?;
     let custom_part_idx = ensure_custom_part(&mut model);
     let ppu = if model.canvas.pixels_per_unit > 0.0 {
         model.canvas.pixels_per_unit
@@ -372,7 +373,9 @@ pub fn load_project_items_rgba(
     project: &CostumeProject,
 ) -> Result<HashMap<String, (u32, u32, Vec<u8>)>, CoreError> {
     let mut map = HashMap::new();
-    let max_item_side = project.max_atlas_size.min(2048).max(512);
+    let max_atlas = project.max_atlas_size.clamp(512, 4096);
+    // Reserve 8px padding on each side so normalized items always fit on a page of size `max_atlas`.
+    let max_item_side = max_atlas.saturating_sub(16).max(64);
     for item in &project.custom_items {
         if !item.visible {
             continue;

@@ -284,10 +284,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     rawTemp.outputStream().use { out -> input.copyTo(out) }
                 } ?: return@withContext Result.failure<CostumeItem>(IllegalStateException("Gagal membaca gambar"))
 
+                val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
                 val sizeRes = CostumeCoreBridge.normalizePng(
                     rawTemp.absolutePath,
                     finalPng.absolutePath,
-                    proj.maxAtlasSize.coerceAtMost(2048)
+                    maxItemSide
                 )
                 rawTemp.delete()
                 sizeRes.map {
@@ -383,11 +384,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyMessage = "Mengekstrak layer PSD...") }
             val res = withContext(Dispatchers.IO) {
+                val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
                 CostumeCoreBridge.extractPsdLayers(
                     psdPath = psdPath,
                     indices = selectedIndices.toIntArray(),
                     outDir = repo.itemsDir(proj.id).absolutePath,
-                    maxSide = proj.maxAtlasSize.coerceAtMost(2048),
+                    maxSide = maxItemSide,
                     canvasWidth = summary.canvas.width,
                     canvasHeight = summary.canvas.height
                 )
