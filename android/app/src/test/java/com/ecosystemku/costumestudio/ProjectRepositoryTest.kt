@@ -1,10 +1,9 @@
 package com.ecosystemku.costumestudio
 
-import com.ecosystemku.costumestudio.core.CostumeCoreBridge
+import com.ecosystemku.costumestudio.core.FramePacketDecoder
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
-import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.ItemTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -111,7 +110,7 @@ class ProjectRepositoryTest {
         // 3 indices
         buf.putShort(0); buf.putShort(1); buf.putShort(0)
 
-        val packet = CostumeCoreBridge.parseFramePacket(buf.array())
+        val packet = FramePacketDecoder.parse(buf.array())
         assertNotNull(packet)
         assertEquals(3000f, packet!!.canvasWidth)
         assertEquals(1, packet.drawables.size)

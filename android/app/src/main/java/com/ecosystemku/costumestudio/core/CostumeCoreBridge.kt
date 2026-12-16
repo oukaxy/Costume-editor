@@ -34,114 +34,8 @@ data class FramePacket(
     val maskGeometries: Map<Int, FrameDrawable>
 )
 
-object CostumeCoreBridge {
-    init {
-        System.loadLibrary("costume_core")
-    }
-
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
-
-    private external fun nativeInspectModel(moc3Path: String): String
-    private external fun nativeCreateSession(modelDir: String): Long
-    private external fun nativeDestroySession(handle: Long)
-    private external fun nativeGetSessionSummary(handle: Long): String
-    private external fun nativeUpdateProjectOnSession(handle: Long, projectJson: String): String
-    private external fun nativeGetBaseTexturePaths(handle: Long): Array<String>?
-    private external fun nativeGetCustomAtlasPages(handle: Long): Array<ByteArray>?
-    private external fun nativeEvaluateFrame(handle: Long, paramsJson: String, dtSeconds: Float): ByteArray?
-    private external fun nativeNormalizePng(srcPath: String, dstPath: String, maxSide: Int): String
-    private external fun nativeListPsdLayers(psdPath: String): String
-    private external fun nativeExtractPsdLayers(
-        psdPath: String,
-        indices: IntArray,
-        outDir: String,
-        maxSide: Int,
-        canvasWidth: Float,
-        canvasHeight: Float
-    ): String
-    private external fun nativeExportZip(baseDir: String, projectJson: String, outZipPath: String): String
-
-    private fun <T> decodeEnvelope(raw: String, serializer: KSerializer<T>): Result<T> {
-        return runCatching {
-            val env = json.decodeFromString(NativeEnvelope.serializer(serializer), raw)
-            if (env.ok && env.data != null) {
-                env.data
-            } else {
-                error(env.error ?: "Unknown native error")
-            }
-        }
-    }
-
-    fun inspectModel(moc3Path: String): Result<ModelSummary> =
-        decodeEnvelope(nativeInspectModel(moc3Path), ModelSummary.serializer())
-
-    fun createSession(modelDir: String): Long = nativeCreateSession(modelDir)
-
-    fun destroySession(handle: Long) {
-        if (handle != 0L) nativeDestroySession(handle)
-    }
-
-    fun getSessionSummary(handle: Long): Result<ModelSummary> =
-        decodeEnvelope(nativeGetSessionSummary(handle), ModelSummary.serializer())
-
-    fun updateProjectOnSession(handle: Long, project: CostumeProject): Result<Int> {
-        val rawProj = json.encodeToString(CostumeProject.serializer(), project)
-        return decodeEnvelope(
-            nativeUpdateProjectOnSession(handle, rawProj),
-            kotlinx.serialization.serializer<Int>()
-        )
-    }
-
-    fun getBaseTexturePaths(handle: Long): List<String> =
-        nativeGetBaseTexturePaths(handle)?.toList().orEmpty()
-
-    fun getCustomAtlasPages(handle: Long): List<ByteArray> =
-        nativeGetCustomAtlasPages(handle)?.toList().orEmpty()
-
-    fun normalizePng(srcPath: String, dstPath: String, maxSide: Int = 2048): Result<ImageSize> =
-        decodeEnvelope(nativeNormalizePng(srcPath, dstPath, maxSide), ImageSize.serializer())
-
-    fun listPsdLayers(psdPath: String): Result<List<PsdLayerInfo>> =
-        decodeEnvelope(nativeListPsdLayers(psdPath), ListSerializer(PsdLayerInfo.serializer()))
-
-    fun extractPsdLayers(
-        psdPath: String,
-        indices: IntArray,
-        outDir: String,
-        maxSide: Int,
-        canvasWidth: Float,
-        canvasHeight: Float
-    ): Result<List<ExtractedLayerPng>> = decodeEnvelope(
-        nativeExtractPsdLayers(psdPath, indices, outDir, maxSide, canvasWidth, canvasHeight),
-        ListSerializer(ExtractedLayerPng.serializer())
-    )
-
-    fun exportZip(baseDir: String, project: CostumeProject, outZipPath: String): Result<ExportReport> {
-        val rawProj = json.encodeToString(CostumeProject.serializer(), project)
-        return decodeEnvelope(nativeExportZip(baseDir, rawProj, outZipPath), ExportReport.serializer())
-    }
-
-    fun evaluateFrame(
-        handle: Long,
-        paramOverrides: Map<String, Float>,
-        dtSeconds: Float
-    ): FramePacket? {
-        if (handle == 0L) return null
-        val paramsJson = json.encodeToString(
-            kotlinx.serialization.builtins.MapSerializer(
-                kotlinx.serialization.serializer<String>(),
-                kotlinx.serialization.serializer<Float>()
-            ),
-            paramOverrides
-        )
-        val bytes = nativeEvaluateFrame(handle, paramsJson, dtSeconds) ?: return null
-        return parseFramePacket(bytes)
-    }
-
-    internal fun parseFramePacket(bytes: ByteArray): FramePacket? {
+object FramePacketDecoder {
+    fun parse(bytes: ByteArray): FramePacket? {
         if (bytes.size < 20) return null
         val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         val canvasWidth = buf.float
@@ -190,5 +84,147 @@ object CostumeCoreBridge {
             drawables = drawables,
             maskGeometries = maskMap
         )
+    }
+}
+
+object CostumeCoreBridge {
+    @Volatile
+    private var loaded = false
+
+    private fun ensureLoaded() {
+        if (!loaded) {
+            synchronized(this) {
+                if (!loaded) {
+                    System.loadLibrary("costume_core")
+                    loaded = true
+                }
+            }
+        }
+    }
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+    }
+
+    private external fun nativeInspectModel(moc3Path: String): String
+    private external fun nativeCreateSession(modelDir: String): Long
+    private external fun nativeDestroySession(handle: Long)
+    private external fun nativeGetSessionSummary(handle: Long): String
+    private external fun nativeUpdateProjectOnSession(handle: Long, projectJson: String): String
+    private external fun nativeGetBaseTexturePaths(handle: Long): Array<String>?
+    private external fun nativeGetCustomAtlasPages(handle: Long): Array<ByteArray>?
+    private external fun nativeEvaluateFrame(handle: Long, paramsJson: String, dtSeconds: Float): ByteArray?
+    private external fun nativeNormalizePng(srcPath: String, dstPath: String, maxSide: Int): String
+    private external fun nativeListPsdLayers(psdPath: String): String
+    private external fun nativeExtractPsdLayers(
+        psdPath: String,
+        indices: IntArray,
+        outDir: String,
+        maxSide: Int,
+        canvasWidth: Float,
+        canvasHeight: Float
+    ): String
+    private external fun nativeExportZip(baseDir: String, projectJson: String, outZipPath: String): String
+
+    private fun <T> decodeEnvelope(raw: String, serializer: KSerializer<T>): Result<T> {
+        return runCatching {
+            val env = json.decodeFromString(NativeEnvelope.serializer(serializer), raw)
+            if (env.ok && env.data != null) {
+                env.data
+            } else {
+                error(env.error ?: "Unknown native error")
+            }
+        }
+    }
+
+    fun inspectModel(moc3Path: String): Result<ModelSummary> {
+        ensureLoaded()
+        return decodeEnvelope(nativeInspectModel(moc3Path), ModelSummary.serializer())
+    }
+
+    fun createSession(modelDir: String): Long {
+        ensureLoaded()
+        return nativeCreateSession(modelDir)
+    }
+
+    fun destroySession(handle: Long) {
+        if (handle != 0L) {
+            ensureLoaded()
+            nativeDestroySession(handle)
+        }
+    }
+
+    fun getSessionSummary(handle: Long): Result<ModelSummary> {
+        ensureLoaded()
+        return decodeEnvelope(nativeGetSessionSummary(handle), ModelSummary.serializer())
+    }
+
+    fun updateProjectOnSession(handle: Long, project: CostumeProject): Result<Int> {
+        ensureLoaded()
+        val rawProj = json.encodeToString(CostumeProject.serializer(), project)
+        return decodeEnvelope(
+            nativeUpdateProjectOnSession(handle, rawProj),
+            kotlinx.serialization.serializer<Int>()
+        )
+    }
+
+    fun getBaseTexturePaths(handle: Long): List<String> {
+        ensureLoaded()
+        return nativeGetBaseTexturePaths(handle)?.toList().orEmpty()
+    }
+
+    fun getCustomAtlasPages(handle: Long): List<ByteArray> {
+        ensureLoaded()
+        return nativeGetCustomAtlasPages(handle)?.toList().orEmpty()
+    }
+
+    fun normalizePng(srcPath: String, dstPath: String, maxSide: Int = 2048): Result<ImageSize> {
+        ensureLoaded()
+        return decodeEnvelope(nativeNormalizePng(srcPath, dstPath, maxSide), ImageSize.serializer())
+    }
+
+    fun listPsdLayers(psdPath: String): Result<List<PsdLayerInfo>> {
+        ensureLoaded()
+        return decodeEnvelope(nativeListPsdLayers(psdPath), ListSerializer(PsdLayerInfo.serializer()))
+    }
+
+    fun extractPsdLayers(
+        psdPath: String,
+        indices: IntArray,
+        outDir: String,
+        maxSide: Int,
+        canvasWidth: Float,
+        canvasHeight: Float
+    ): Result<List<ExtractedLayerPng>> {
+        ensureLoaded()
+        return decodeEnvelope(
+            nativeExtractPsdLayers(psdPath, indices, outDir, maxSide, canvasWidth, canvasHeight),
+            ListSerializer(ExtractedLayerPng.serializer())
+        )
+    }
+
+    fun exportZip(baseDir: String, project: CostumeProject, outZipPath: String): Result<ExportReport> {
+        ensureLoaded()
+        val rawProj = json.encodeToString(CostumeProject.serializer(), project)
+        return decodeEnvelope(nativeExportZip(baseDir, rawProj, outZipPath), ExportReport.serializer())
+    }
+
+    fun evaluateFrame(
+        handle: Long,
+        paramOverrides: Map<String, Float>,
+        dtSeconds: Float
+    ): FramePacket? {
+        if (handle == 0L) return null
+        ensureLoaded()
+        val paramsJson = json.encodeToString(
+            kotlinx.serialization.builtins.MapSerializer(
+                kotlinx.serialization.serializer<String>(),
+                kotlinx.serialization.serializer<Float>()
+            ),
+            paramOverrides
+        )
+        val bytes = nativeEvaluateFrame(handle, paramsJson, dtSeconds) ?: return null
+        return FramePacketDecoder.parse(bytes)
     }
 }

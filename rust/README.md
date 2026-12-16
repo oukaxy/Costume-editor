@@ -18,5 +18,5 @@ cargo test -p costume_core
 cargo build -p costume_core_jni --release
 
 # Build ARM64 shared library from desktop/CI using cargo-ndk
-cargo ndk -t arm64-v8a -p 26 -o ../android/app/src/main/jniLibs build --release -p costume_core_jni
+cargo ndk -t arm64-v8a --platform 26 -o ../android/app/src/main/jniLibs build --release -p costume_core_jni
 ```
