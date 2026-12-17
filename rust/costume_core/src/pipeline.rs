@@ -145,13 +145,15 @@ fn resolve_draw_order_and_beside(
 
     for m in &model.art_meshes {
         if m.parent_part == Some(part_u32) {
-            if first_mesh_id.is_none() {
-                first_mesh_id = Some(m.id.clone());
-            }
-            last_mesh_id = Some(m.id.clone());
             for &o in &m.draw_orders {
-                min_order = min_order.min(o);
-                max_order = max_order.max(o);
+                if o < min_order {
+                    min_order = o;
+                    first_mesh_id = Some(m.id.clone());
+                }
+                if o > max_order {
+                    max_order = o;
+                    last_mesh_id = Some(m.id.clone());
+                }
             }
         }
     }

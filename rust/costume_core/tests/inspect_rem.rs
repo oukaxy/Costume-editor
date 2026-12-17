@@ -28,6 +28,53 @@ fn inspect_real_rem_swimsuit_if_present() {
     assert_ne!(head, body, "head and body anchors should map to different deformers");
     assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Root), None);
 
+    // Verify draw order placement: Exact(100.0) draws behind PartBackHair (pos 0), Exact(950.0) draws in front of PartFrontHair.
+    let make_anchor_proj = |side, pid: Option<&str>, val: f32| costume_core::project::CostumeProject {
+        id: "t".into(),
+        name: "t".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![costume_core::project::CostumeItem {
+            id: "ribbon".into(),
+            name: "Ribbon".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: costume_core::project::ItemTransform::default(),
+            attach_target: costume_core::project::AttachTarget::Head,
+            target_deformer_id: None,
+            mesh_preset: costume_core::project::MeshPreset::Light,
+            draw_order_anchor: costume_core::project::DrawOrderAnchor {
+                side,
+                part_id: pid.map(ToString::to_string),
+                value: val,
+            },
+            opacity: 1.0,
+            blend_mode: costume_core::project::ItemBlendMode::Normal,
+            mirror_x: false,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+    let mut map = std::collections::HashMap::new();
+    map.insert("ribbon".into(), (64u32, 64u32, vec![255u8; 64 * 64 * 4]));
+
+    let back_proj = make_anchor_proj(costume_core::project::DrawAnchorSide::Exact, None, 100.0);
+    let back_mod = costume_core::pipeline::build_modified_model(&bytes, 1, &back_proj, &map).unwrap();
+    let mut pup_back = ayatsuri_core::Puppet::new(back_mod.model.clone());
+    pup_back.update();
+    let back_order: Vec<usize> = pup_back.drawables().map(|d| d.mesh).collect();
+    let back_ribbon_idx = back_mod.model.art_meshes.len() - 1;
+    assert_eq!(back_order.first().copied(), Some(back_ribbon_idx), "Exact(100) must draw first (behind everything)");
+
+    let front_proj = make_anchor_proj(costume_core::project::DrawAnchorSide::Exact, None, 950.0);
+    let front_mod = costume_core::pipeline::build_modified_model(&bytes, 1, &front_proj, &map).unwrap();
+    let mut pup_front = ayatsuri_core::Puppet::new(front_mod.model.clone());
+    pup_front.update();
+    let front_order: Vec<usize> = pup_front.drawables().map(|d| d.mesh).collect();
+    let front_ribbon_idx = front_mod.model.art_meshes.len() - 1;
+    assert_eq!(front_order.last().copied(), Some(front_ribbon_idx), "Exact(950) must draw last (in front of everything)");
+
     // Verify Head anchor actually responds to both PARAM_ANGLE_X and PARAM_ANGLE_Y (via ancestor chain + warp).
     let measure_delta = |di: usize, cx: f32, cy: f32, param_id: &str, val: f32| -> f32 {
         let mut m = model.clone();
