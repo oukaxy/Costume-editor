@@ -137,6 +137,7 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │           ├── EditorScreen.kt
             │           ├── EditorViewModel.kt
             │           ├── ExportSheet.kt
+            │           ├── PngCropDialog.kt
             │           ├── ProjectListScreen.kt
             │           ├── PsdLayerPickerDialog.kt
             │           ├── UiLabels.kt
@@ -320,8 +321,8 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 ### 6.4 Antarmuka Pengguna & Kamus Istilah Awam (`ui/`)
 - **`ProjectListScreen.kt`**: Daftar kostum tersimpan, impor paket ZIP baru, duplikasi proyek, dan hapus proyek.
 - **`EditorScreen.kt`**: Tata letak terbagi 62% viewport kanvas Live2D di atas dan 38% panel kontrol 3 tab di bawah (`Item`, `Bagian Asli`, `Tes Gerak`).
-- **`ItemTab.kt`**:
-  - Impor gambar PNG transparan atau memilih layer dari file `.psd` (`PsdLayerPickerDialog`).
+- **`ItemTab.kt` & `PngCropDialog.kt`**:
+  - Impor gambar PNG dengan layar potong gambar (*crop* manual sudut/sisi/geser kotak + tombol otomatis *Potong Area Kosong* untuk memangkas margin transparan) atau memilih layer dari file `.psd` (`PsdLayerPickerDialog`).
   - Pengaturan pengikatan gerak cepat (`Badan`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori & pencarian.
   - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Paling Dpn`, atau pemilih bebas `DrawOrderPartPickerDialog`).
   - Pilihan kelenturan lipatan (`Lipatan Ringan`, `Normal`, `Sangat Halus`), naik/turun urutan, balik kiri-kanan, skala/putar presisi, dan reset posisi.

@@ -5,8 +5,12 @@ import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.ItemTransform
+import com.ecosystemku.costumestudio.ui.NormalizedCropRect
+import com.ecosystemku.costumestudio.ui.computeAutoTrimNormalizedFromArgb
+import com.ecosystemku.costumestudio.ui.computePixelCropRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -166,5 +170,49 @@ class ProjectRepositoryTest {
         } finally {
             tmpRoot.deleteRecursively()
         }
+    }
+
+    @Test
+    fun pngCropPixelRectAndAutoTrimComputeExpectedBounds() {
+        val px = computePixelCropRect(
+            NormalizedCropRect(left = 0.25f, top = 0.1f, right = 0.75f, bottom = 0.6f),
+            imageWidth = 200,
+            imageHeight = 100
+        )
+        assertEquals(50, px.left)
+        assertEquals(10, px.top)
+        assertEquals(100, px.width)
+        assertEquals(50, px.height)
+
+        // Degenerate reversed/out-of-bounds rect still clamps safely to >= 1x1 inside bounds
+        val safe = computePixelCropRect(
+            NormalizedCropRect(left = 1.2f, top = -0.5f, right = 0.0f, bottom = 2.0f),
+            imageWidth = 64,
+            imageHeight = 64
+        )
+        assertTrue(safe.left in 0..63)
+        assertTrue(safe.top in 0..63)
+        assertTrue(safe.width >= 1 && safe.left + safe.width <= 64)
+        assertTrue(safe.height >= 1 && safe.top + safe.height <= 64)
+
+        // Transparent 20x20 image with opaque 4x4 block at (8..11, 6..9)
+        val w = 20
+        val h = 20
+        val pixels = IntArray(w * h) { 0x00000000 }
+        assertNull(computeAutoTrimNormalizedFromArgb(pixels, w, h))
+
+        for (y in 6..9) {
+            for (x in 8..11) {
+                pixels[y * w + x] = 0xFF112233.toInt()
+            }
+        }
+        val trim = computeAutoTrimNormalizedFromArgb(pixels, w, h)
+        assertNotNull(trim)
+        val trimmedPx = computePixelCropRect(trim!!, w, h)
+        // Includes 2px safety pad around [8..11] x [6..9] -> [6..14) x [4..12)
+        assertEquals(6, trimmedPx.left)
+        assertEquals(4, trimmedPx.top)
+        assertEquals(8, trimmedPx.width)
+        assertEquals(8, trimmedPx.height)
     }
 }

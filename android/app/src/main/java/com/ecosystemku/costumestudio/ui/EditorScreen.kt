@@ -211,7 +211,7 @@ fun EditorScreen(
                             summary = summary,
                             selectedItemId = state.selectedItemId,
                             onSelectItem = viewModel::selectItem,
-                            onImportPng = viewModel::importPngItem,
+                            onImportPng = viewModel::openPngCropper,
                             onImportPsd = viewModel::openPsdPicker,
                             onUpdateItem = viewModel::updateItem,
                             onMoveOrder = viewModel::moveItemOrder,
@@ -238,6 +238,14 @@ fun EditorScreen(
                 }
             }
         }
+    }
+
+    if (state.pendingPngCrop != null) {
+        PngCropDialog(
+            pending = state.pendingPngCrop,
+            onConfirm = viewModel::confirmPngCrop,
+            onDismiss = viewModel::cancelPngCrop
+        )
     }
 
     if (state.psdLayers.isNotEmpty()) {

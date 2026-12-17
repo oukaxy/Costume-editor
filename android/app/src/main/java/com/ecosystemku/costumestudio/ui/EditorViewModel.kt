@@ -1,6 +1,8 @@
 package com.ecosystemku.costumestudio.ui
 
 import android.app.Application
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -30,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.max
 import kotlin.math.sin
 
 data class EditorUiState(
@@ -47,6 +50,7 @@ data class EditorUiState(
     val errorMessage: String? = null,
     val psdImportPath: String? = null,
     val psdLayers: List<PsdLayerInfo> = emptyList(),
+    val pendingPngCrop: PendingPngCrop? = null,
     val exportReport: ExportReport? = null,
     val validatorModelDir: String? = null,
     val isPreviewPlaying: Boolean = false
@@ -220,7 +224,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyJob?.cancel()
         previewPlaying = false
         previewTimeSec = 0f
+        val pendingCropPath = _uiState.value.pendingPngCrop?.sourceFilePath
         viewModelScope.launch(Dispatchers.IO) {
+            if (pendingCropPath != null) File(pendingCropPath).delete()
             destroySessionLocked()
         }
         _uiState.update {
@@ -228,6 +234,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeProject = null,
                 modelSummary = null,
                 selectedItemId = null,
+                pendingPngCrop = null,
                 isPreviewPlaying = false,
                 projects = repo.listProjects()
             )
@@ -338,50 +345,185 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun importPngItem(uri: Uri) {
-        val proj = _uiState.value.activeProject ?: return
+    fun openPngCropper(uri: Uri) {
+        if (_uiState.value.activeProject == null) return
+        val oldPendingPath = _uiState.value.pendingPngCrop?.sourceFilePath
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan gambar...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membuka gambar...") }
             val res = withContext(Dispatchers.IO) {
-                val itemsDir = repo.itemsDir(proj.id)
-                val itemId = UUID.randomUUID().toString().take(8)
-                val rawTemp = File(itemsDir, "raw_$itemId.tmp")
-                val finalPng = File(itemsDir, "item_$itemId.png")
-                getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
-                    rawTemp.outputStream().use { out -> input.copyTo(out) }
-                } ?: return@withContext Result.failure<CostumeItem>(IllegalStateException("Gagal membaca gambar"))
-
-                val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
-                val sizeRes = CostumeCoreBridge.normalizePng(
-                    rawTemp.absolutePath,
-                    finalPng.absolutePath,
-                    maxItemSide
+                if (oldPendingPath != null) File(oldPendingPath).delete()
+                val srcFile = File(
+                    getApplication<Application>().cacheDir,
+                    "crop_src_${UUID.randomUUID().toString().take(8)}.tmp"
                 )
-                rawTemp.delete()
-                sizeRes.map {
-                    val bodyPart = _uiState.value.modelSummary?.parts?.find { p ->
-                        p.id.contains("UpperBody", ignoreCase = true)
-                    }
-                    CostumeItem(
-                        id = itemId,
-                        name = "Item ${proj.customItems.size + 1}",
-                        sourcePngPath = finalPng.absolutePath,
-                        transform = ItemTransform(
-                            centerX = bodyPart?.centerX ?: 0f,
-                            centerY = bodyPart?.centerY ?: -500f,
-                            scaleX = 1.0f,
-                            scaleY = 1.0f
-                        ),
-                        attachTarget = AttachTarget.BODY,
-                        meshPreset = MeshPreset.STANDARD,
-                        drawOrderAnchor = DrawOrderAnchor(
-                            side = DrawAnchorSide.AFTER,
-                            partId = bodyPart?.id ?: "PartUpperBody",
-                            value = 520f
-                        )
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                    srcFile.outputStream().use { out -> input.copyTo(out) }
+                } ?: return@withContext Result.failure<PendingPngCrop>(
+                    IllegalStateException("Gagal membaca file gambar")
+                )
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                val origW = bounds.outWidth
+                val origH = bounds.outHeight
+                if (origW <= 0 || origH <= 0) {
+                    srcFile.delete()
+                    return@withContext Result.failure<PendingPngCrop>(
+                        IllegalStateException("Format gambar tidak didukung atau rusak")
                     )
                 }
+
+                var sample = 1
+                while (max(origW / sample, origH / sample) > 1280) {
+                    sample *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                val previewBmp = BitmapFactory.decodeFile(srcFile.absolutePath, decodeOpts)
+                if (previewBmp == null) {
+                    srcFile.delete()
+                    return@withContext Result.failure<PendingPngCrop>(
+                        IllegalStateException("Gagal menampilkan pratinjau gambar")
+                    )
+                }
+
+                val pixels = IntArray(previewBmp.width * previewBmp.height)
+                previewBmp.getPixels(pixels, 0, previewBmp.width, 0, 0, previewBmp.width, previewBmp.height)
+                val autoTrim = computeAutoTrimNormalizedFromArgb(pixels, previewBmp.width, previewBmp.height)
+
+                Result.success(
+                    PendingPngCrop(
+                        sourceFilePath = srcFile.absolutePath,
+                        previewBitmap = previewBmp,
+                        originalWidth = origW,
+                        originalHeight = origH,
+                        autoTrimRect = autoTrim
+                    )
+                )
             }
+            res.fold(
+                onSuccess = { pending ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingPngCrop = pending
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal membuka gambar"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelPngCrop() {
+        val pendingPath = _uiState.value.pendingPngCrop?.sourceFilePath
+        _uiState.update { it.copy(pendingPngCrop = null) }
+        if (pendingPath != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                File(pendingPath).delete()
+            }
+        }
+    }
+
+    fun confirmPngCrop(cropRect: NormalizedCropRect) {
+        val proj = _uiState.value.activeProject ?: return
+        val pending = _uiState.value.pendingPngCrop ?: return
+        _uiState.update { it.copy(pendingPngCrop = null, isBusy = true, busyMessage = "Memotong & menyiapkan gambar...") }
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val srcFile = File(pending.sourceFilePath)
+                val itemsDir = repo.itemsDir(proj.id)
+                val itemId = UUID.randomUUID().toString().take(8)
+                val rawTemp = File(itemsDir, "raw_$itemId.png")
+                val finalPng = File(itemsDir, "item_$itemId.png")
+
+                try {
+                    val inputPathForNative = if (cropRect.isFullImage()) {
+                        srcFile.absolutePath
+                    } else {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                        var sample = 1
+                        while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 4096) {
+                            sample *= 2
+                        }
+                        val fullBmp = BitmapFactory.decodeFile(
+                            srcFile.absolutePath,
+                            BitmapFactory.Options().apply {
+                                inSampleSize = sample
+                                inPreferredConfig = Bitmap.Config.ARGB_8888
+                            }
+                        ) ?: return@withContext Result.failure<CostumeItem>(
+                            IllegalStateException("Gagal memproses gambar untuk dipotong")
+                        )
+
+                        var croppedBmp: Bitmap? = null
+                        try {
+                            val px = computePixelCropRect(cropRect, fullBmp.width, fullBmp.height)
+                            val outBmp = Bitmap.createBitmap(fullBmp, px.left, px.top, px.width, px.height)
+                            croppedBmp = outBmp
+                            rawTemp.outputStream().use { out ->
+                                val ok = outBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                if (!ok) error("Gagal menyimpan hasil potongan gambar")
+                            }
+                        } finally {
+                            if (croppedBmp != null && croppedBmp !== fullBmp) {
+                                croppedBmp.recycle()
+                            }
+                            fullBmp.recycle()
+                        }
+                        rawTemp.absolutePath
+                    }
+
+                    val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
+                    val sizeRes = CostumeCoreBridge.normalizePng(
+                        inputPathForNative,
+                        finalPng.absolutePath,
+                        maxItemSide
+                    )
+                    sizeRes.map {
+                        val bodyPart = _uiState.value.modelSummary?.parts?.find { p ->
+                            p.id.contains("UpperBody", ignoreCase = true)
+                        }
+                        CostumeItem(
+                            id = itemId,
+                            name = "Item ${proj.customItems.size + 1}",
+                            sourcePngPath = finalPng.absolutePath,
+                            transform = ItemTransform(
+                                centerX = bodyPart?.centerX ?: 0f,
+                                centerY = bodyPart?.centerY ?: -500f,
+                                scaleX = 1.0f,
+                                scaleY = 1.0f
+                            ),
+                            attachTarget = AttachTarget.BODY,
+                            meshPreset = MeshPreset.STANDARD,
+                            drawOrderAnchor = DrawOrderAnchor(
+                                side = DrawAnchorSide.AFTER,
+                                partId = bodyPart?.id ?: "PartUpperBody",
+                                value = 520f
+                            )
+                        )
+                    }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    rawTemp.delete()
+                    srcFile.delete()
+                }
+            }
+
             res.fold(
                 onSuccess = { newItem ->
                     _uiState.update { it.copy(isBusy = false, busyMessage = null, selectedItemId = newItem.id) }
