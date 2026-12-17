@@ -7,6 +7,7 @@ import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.ui.NormalizedCropRect
 import com.ecosystemku.costumestudio.ui.computeAutoTrimNormalizedFromArgb
+import com.ecosystemku.costumestudio.ui.computeAutoZoomViewRect
 import com.ecosystemku.costumestudio.ui.computePixelCropRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -214,5 +215,30 @@ class ProjectRepositoryTest {
         assertEquals(4, trimmedPx.top)
         assertEquals(8, trimmedPx.width)
         assertEquals(8, trimmedPx.height)
+    }
+
+    @Test
+    fun autoZoomViewRectFramesCropWithPaddingAndClampsToImageBounds() {
+        // Near-full crop stays at full image view
+        val nearFull = computeAutoZoomViewRect(NormalizedCropRect(0.02f, 0.02f, 0.98f, 0.98f))
+        assertTrue(nearFull.isFullImage())
+
+        // Small centered crop zooms in while keeping breathing room on all 4 sides
+        val centeredCrop = NormalizedCropRect(0.4f, 0.4f, 0.6f, 0.6f)
+        val zoomed = computeAutoZoomViewRect(centeredCrop)
+        assertTrue(zoomed.left < centeredCrop.left)
+        assertTrue(zoomed.right > centeredCrop.right)
+        assertTrue(zoomed.top < centeredCrop.top)
+        assertTrue(zoomed.bottom > centeredCrop.bottom)
+        assertTrue((zoomed.right - zoomed.left) < 0.6f)
+        assertTrue((zoomed.bottom - zoomed.top) < 0.6f)
+
+        // Corner crop stays safely inside [0, 1] and still encloses the entire crop box
+        val cornerCrop = NormalizedCropRect(0f, 0f, 0.2f, 0.2f)
+        val cornerView = computeAutoZoomViewRect(cornerCrop)
+        assertEquals(0f, cornerView.left, 0.0001f)
+        assertEquals(0f, cornerView.top, 0.0001f)
+        assertTrue(cornerView.right > cornerCrop.right && cornerView.right <= 1f)
+        assertTrue(cornerView.bottom > cornerCrop.bottom && cornerView.bottom <= 1f)
     }
 }
