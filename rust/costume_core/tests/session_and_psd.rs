@@ -142,3 +142,155 @@ fn preview_session_evaluates_and_hides_parts() {
         hidden_frame.drawables[0].positions_xy
     );
 }
+
+#[test]
+fn preview_session_loads_and_preserves_physics_across_project_updates() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, Blend, Canvas, Model, Parameter, Part,
+    };
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 256.0,
+        origin_y: 256.0,
+        width: 512.0,
+        height: 512.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_ANGLE_X".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_HAIR_FRONT".into(),
+        min: -1.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartHead".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshHair".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![500.0],
+        positions: vec![0.0, 0.0, 50.0, 0.0, 25.0, 50.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let moc_bytes =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("moc3");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let tex_dir = tmp.path().join("textures");
+    std::fs::create_dir_all(&tex_dir).expect("mkdir textures");
+    let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 255, 255, 255]));
+    img.save(tex_dir.join("texture_00.png")).expect("save png");
+
+    std::fs::write(tmp.path().join("Character.moc3"), &moc_bytes).expect("write moc3");
+    std::fs::write(
+        tmp.path().join("Character.model3.json"),
+        r#"{
+          "Version": 3,
+          "FileReferences": {
+            "Moc": "Character.moc3",
+            "Textures": ["textures/texture_00.png"],
+            "Physics": "Character.physics3.json"
+          }
+        }"#,
+    )
+    .expect("write model3");
+    std::fs::write(
+        tmp.path().join("Character.physics3.json"),
+        r#"{
+          "Version": 3,
+          "Meta": {
+            "Fps": 30,
+            "EffectiveForces": {
+              "Gravity": {"X": 0, "Y": -1},
+              "Wind": {"X": 0, "Y": 0}
+            },
+            "PhysicsDictionary": [
+              {"Id": "PhysicsSetting1", "Name": "HairFront"}
+            ]
+          },
+          "PhysicsSettings": [
+            {
+              "Id": "PhysicsSetting1",
+              "Input": [
+                {"Source": {"Target": "Parameter", "Id": "PARAM_ANGLE_X"}, "Weight": 100, "Type": "X", "Reflect": false}
+              ],
+              "Output": [
+                {"Destination": {"Target": "Parameter", "Id": "PARAM_HAIR_FRONT"}, "VertexIndex": 1, "Scale": 1.0, "Weight": 100, "Type": "Angle", "Reflect": false}
+              ],
+              "Vertices": [
+                {"Position": {"X": 0, "Y": 0}, "Mobility": 1, "Delay": 1, "Acceleration": 1, "Radius": 0},
+                {"Position": {"X": 0, "Y": 10}, "Mobility": 0.9, "Delay": 0.8, "Acceleration": 1.2, "Radius": 10}
+              ],
+              "Normalization": {
+                "Position": {"Minimum": -10, "Default": 0, "Maximum": 10},
+                "Angle": {"Minimum": -10, "Default": 0, "Maximum": 10}
+              }
+            }
+          ]
+        }"#,
+    )
+    .expect("write physics3");
+
+    let mut session = PreviewSession::open(tmp.path()).expect("open session with physics");
+    assert!(session.has_physics(), "PreviewSession must load Character.physics3.json");
+
+    let project = CostumeProject {
+        id: "phys_test".into(),
+        name: "Physics Test".into(),
+        base_model_dir: tmp.path().to_string_lossy().to_string(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+    session.apply_project(&project).expect("apply project");
+    assert!(
+        session.has_physics(),
+        "PreviewSession must preserve physics rig after apply_project"
+    );
+
+    let mut params = HashMap::new();
+    params.insert("PARAM_ANGLE_X".to_string(), 25.0);
+    let frame = session.evaluate_frame(&params, 0.016);
+    assert_eq!(frame.drawables.len(), 1);
+}
+

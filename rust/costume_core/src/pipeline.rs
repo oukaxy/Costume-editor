@@ -15,7 +15,9 @@ use zip::write::SimpleFileOptions;
 
 use crate::CoreError;
 use crate::atlas::{AtlasInput, decode_and_normalize_image, pack_atlas};
-use crate::inspect::{resolve_anchor_with_custom, resolve_arm_chain};
+use crate::inspect::{
+    is_non_motion_arm_param, normalize_id, resolve_anchor_with_custom, resolve_arm_chain,
+};
 use crate::project::{
     AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, ItemBlendMode, MeshPreset,
 };
@@ -256,18 +258,8 @@ fn joint_rest_world(puppet: &Puppet, model: &Model, di: usize) -> (f32, f32) {
 }
 
 fn is_motion_arm_mesh_param(param_id: &str) -> bool {
-    let norm: String = param_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .map(|c| c.to_ascii_lowercase())
-        .collect();
-    if [
-        "toggle", "switch", "display", "show", "hide", "visible", "opacity", "pose", "mode",
-        "type", "variant", "cloth", "outfit", "item",
-    ]
-    .iter()
-    .any(|tok| norm.contains(tok))
-    {
+    let norm = normalize_id(param_id);
+    if is_non_motion_arm_param(&norm) {
         return false;
     }
     ["arm", "shoulder", "elbow", "wrist", "hand", "sleeve"]
@@ -375,10 +367,11 @@ fn try_bake_arm_binding(
         if let Some(def) = base_model.deformers.get(di) {
             for ax in &def.binding.axes {
                 let pi = ax.parameter as usize;
-                let valid = base_model
-                    .parameters
-                    .get(pi)
-                    .is_some_and(|p| !p.blend_shape && (p.max - p.min).abs() > 1e-4);
+                let valid = base_model.parameters.get(pi).is_some_and(|p| {
+                    !p.blend_shape
+                        && (p.max - p.min).abs() > 1e-4
+                        && !is_non_motion_arm_param(&normalize_id(&p.id))
+                });
                 if !valid || top_and_ancestor_params.contains(&pi) {
                     continue;
                 }

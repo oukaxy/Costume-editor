@@ -173,7 +173,7 @@ fun EditorScreen(
                     }
                     if (selectedItem != null) {
                         FilledTonalIconButton(onClick = viewModel::snapSelectedToCenter) {
-                            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Taruh di Tengah Badan")
+                            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Taruh di Tengah Bagian Target")
                         }
                     }
                 }
@@ -230,6 +230,9 @@ fun EditorScreen(
                         2 -> MotionTestTab(
                             parameters = summary?.parameters.orEmpty(),
                             paramValues = state.paramValues,
+                            motions = state.availableMotions,
+                            activeMotionId = state.activeMotionId,
+                            onToggleMotion = viewModel::playMotionClip,
                             onParamChange = viewModel::setParamValue,
                             onResetPose = viewModel::resetPoseNeutral,
                             onValidateWebView = viewModel::runCubismWebValidator

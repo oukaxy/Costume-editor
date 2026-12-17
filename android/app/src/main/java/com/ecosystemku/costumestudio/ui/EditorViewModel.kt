@@ -8,6 +8,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.ecosystemku.costumestudio.core.CostumeCoreBridge
 import com.ecosystemku.costumestudio.core.FramePacket
+import com.ecosystemku.costumestudio.data.MotionClip
+import com.ecosystemku.costumestudio.data.MotionClipLoader
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.gl.CameraState
 import com.ecosystemku.costumestudio.gl.Live2DPreviewRenderer
@@ -53,7 +55,9 @@ data class EditorUiState(
     val pendingPngCrop: PendingPngCrop? = null,
     val exportReport: ExportReport? = null,
     val validatorModelDir: String? = null,
-    val isPreviewPlaying: Boolean = false
+    val isPreviewPlaying: Boolean = false,
+    val availableMotions: List<MotionClip> = emptyList(),
+    val activeMotionId: String? = null
 )
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -75,6 +79,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var previewPlaying: Boolean = false
 
     @Volatile
+    private var activeMotionClip: MotionClip? = null
+
+    @Volatile
     private var previewTimeSec: Float = 0f
 
     private var applyJob: Job? = null
@@ -84,11 +91,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (h == 0L) {
             null
         } else {
-            val params = if (previewPlaying) {
-                previewTimeSec += dt
-                buildIdlePreviewParams(previewTimeSec)
-            } else {
-                currentParams
+            val clip = activeMotionClip
+            val params = when {
+                clip != null -> {
+                    previewTimeSec += dt
+                    val bounds = _uiState.value.modelSummary?.parameters?.associateBy { it.id } ?: emptyMap()
+                    clip.evaluateInto(previewTimeSec, currentParams, bounds)
+                }
+                previewPlaying -> {
+                    previewTimeSec += dt
+                    buildIdlePreviewParams(previewTimeSec)
+                }
+                else -> currentParams
             }
             CostumeCoreBridge.evaluateFrame(h, params, dt)
         }
@@ -166,7 +180,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 destroySessionLocked()
                 val handle = CostumeCoreBridge.createSession(project.baseModelDir)
                 if (handle == 0L) {
-                    return@withContext Result.failure<Pair<Long, ModelSummary>>(
+                    return@withContext Result.failure<Triple<Long, ModelSummary, List<MotionClip>>>(
                         IllegalStateException("Gagal membuka data karakter")
                     )
                 }
@@ -180,17 +194,19 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val baseTex = CostumeCoreBridge.getBaseTexturePaths(handle)
                 val customAtlas = CostumeCoreBridge.getCustomAtlasPages(handle)
+                val motions = MotionClipLoader.loadFromModelDir(File(project.baseModelDir))
                 previewRenderer.setBaseTextures(baseTex)
                 previewRenderer.setCustomAtlasPages(customAtlas)
-                Result.success(handle to summary)
+                Result.success(Triple(handle, summary, motions))
             }
 
             loaded.fold(
-                onSuccess = { (handle, summary) ->
+                onSuccess = { (handle, summary, motions) ->
                     sessionHandle = handle
                     val defaults = summary.parameters.associate { it.id to it.default }
                     currentParams = defaults
                     previewPlaying = false
+                    activeMotionClip = null
                     previewTimeSec = 0f
                     _uiState.update {
                         it.copy(
@@ -203,7 +219,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             canRedo = false,
                             isBusy = false,
                             busyMessage = null,
-                            isPreviewPlaying = false
+                            isPreviewPlaying = false,
+                            availableMotions = motions,
+                            activeMotionId = null
                         )
                     }
                 },
@@ -223,6 +241,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun closeEditor() {
         applyJob?.cancel()
         previewPlaying = false
+        activeMotionClip = null
         previewTimeSec = 0f
         val pendingCropPath = _uiState.value.pendingPngCrop?.sourceFilePath
         viewModelScope.launch(Dispatchers.IO) {
@@ -236,6 +255,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 selectedItemId = null,
                 pendingPngCrop = null,
                 isPreviewPlaying = false,
+                availableMotions = emptyList(),
+                activeMotionId = null,
                 projects = repo.listProjects()
             )
         }
@@ -263,10 +284,38 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePreviewPlay() {
-        val next = !previewPlaying
-        if (next) previewTimeSec = 0f
-        previewPlaying = next
-        _uiState.update { it.copy(isPreviewPlaying = next) }
+        val currentlyActive = previewPlaying || activeMotionClip != null
+        if (currentlyActive) {
+            previewPlaying = false
+            activeMotionClip = null
+            _uiState.update { it.copy(isPreviewPlaying = false, activeMotionId = null) }
+            return
+        }
+        previewTimeSec = 0f
+        val idleClip = _uiState.value.availableMotions.firstOrNull { it.isIdle }
+        if (idleClip != null) {
+            activeMotionClip = idleClip
+            previewPlaying = true
+            _uiState.update { it.copy(isPreviewPlaying = true, activeMotionId = idleClip.id) }
+        } else {
+            activeMotionClip = null
+            previewPlaying = true
+            _uiState.update { it.copy(isPreviewPlaying = true, activeMotionId = null) }
+        }
+    }
+
+    fun playMotionClip(clipId: String) {
+        if (activeMotionClip?.id == clipId) {
+            previewPlaying = false
+            activeMotionClip = null
+            _uiState.update { it.copy(isPreviewPlaying = false, activeMotionId = null) }
+            return
+        }
+        val clip = _uiState.value.availableMotions.firstOrNull { it.id == clipId } ?: return
+        previewTimeSec = 0f
+        activeMotionClip = clip
+        previewPlaying = true
+        _uiState.update { it.copy(isPreviewPlaying = true, activeMotionId = clip.id) }
     }
 
     private fun buildIdlePreviewParams(t: Float): Map<String, Float> {
@@ -285,29 +334,39 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         setIfPresent(sin(t * 2.2f) * 0.5f + 0.5f, "PARAM_BREATH", "ParamBreath")
         setIfPresent(sin(t * 1.15f) * 18f, "PARAM_ANGLE_X", "ParamAngleX")
         setIfPresent(sin(t * 0.85f) * 9f, "PARAM_ANGLE_Y", "ParamAngleY")
-        setIfPresent(sin(t * 0.7f) * 6f, "PARAM_ANGLE_Z", "ParamAngleZ")
+        setIfPresent(sin(t * 0.7f) * 7f, "PARAM_ANGLE_Z", "ParamAngleZ")
         setIfPresent(sin(t * 0.9f) * 7f, "PARAM_BODY_ANGLE_X", "ParamBodyAngleX")
         setIfPresent(sin(t * 1.1f) * 3.5f, "PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")
-        setIfPresent(sin(t * 1.2f) * 3.5f, "PARAM_SHOULDER_R_ROTATE", "ParamShoulderR")
-        setIfPresent(sin(t * 1.2f) * 3.5f, "PARAM_SHOULDER_L_ROTATE", "ParamShoulderL")
-        setIfPresent((sin(t * 1.2f) * 0.5f + 0.5f) * 2.5f, "PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")
-        setIfPresent((sin(t * 1.2f + 0.4f) * 0.5f + 0.5f) * 2.5f, "PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")
+        setIfPresent(sin(t * 0.75f) * 4.5f, "PARAM_BODY_ANGLE_Z", "ParamBodyAngleZ")
+        setIfPresent(sin(t * 2.2f) * 2.0f, "PARAM_SHOLDER_POSITION", "PARAM_SHOULDER_POSITION")
+        setIfPresent(sin(t * 1.2f) * 7.5f, "PARAM_SHOULDER_R_ROTATE", "ParamShoulderR")
+        setIfPresent(sin(t * 1.2f + 0.35f) * 7.5f, "PARAM_SHOULDER_L_ROTATE", "ParamShoulderL")
+        setIfPresent((sin(t * 1.2f) * 0.5f + 0.5f) * 16f, "PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")
+        setIfPresent((sin(t * 1.2f + 0.4f) * 0.5f + 0.5f) * 16f, "PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")
+        setIfPresent(sin(t * 1.2f) * 10f, "PARAM_HAND_R_ROTATE", "ParamHandR")
+        setIfPresent(sin(t * 1.2f + 0.4f) * 10f, "PARAM_HAND_L_ROTATE", "ParamHandL")
+        val blinkPhase = t % 4.2f
+        val eyeOpen = if (blinkPhase > 4.02f) 0f else 1f
+        setIfPresent(eyeOpen, "PARAM_EYE_R_OPEN", "ParamEyeROpen")
+        setIfPresent(eyeOpen, "PARAM_EYE_L_OPEN", "ParamEyeLOpen")
         return out
     }
 
     fun setParamValue(paramId: String, value: Float) {
         previewPlaying = false
+        activeMotionClip = null
         val next = currentParams.toMutableMap()
         next[paramId] = value
         currentParams = next
-        _uiState.update { it.copy(paramValues = next, isPreviewPlaying = false) }
+        _uiState.update { it.copy(paramValues = next, isPreviewPlaying = false, activeMotionId = null) }
     }
 
     fun resetPoseNeutral() {
         previewPlaying = false
+        activeMotionClip = null
         val defaults = _uiState.value.modelSummary?.parameters?.associate { it.id to it.default } ?: return
         currentParams = defaults
-        _uiState.update { it.copy(paramValues = defaults, isPreviewPlaying = false) }
+        _uiState.update { it.copy(paramValues = defaults, isPreviewPlaying = false, activeMotionId = null) }
     }
 
     fun togglePartHidden(partId: String) {
@@ -695,11 +754,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun snapSelectedToCenter() {
         val selectedId = _uiState.value.selectedItemId ?: return
-        val bodyPart = _uiState.value.modelSummary?.parts?.find { p ->
-            p.id.contains("UpperBody", ignoreCase = true)
+        val selectedItem = _uiState.value.activeProject?.customItems?.find { it.id == selectedId }
+        val parts = _uiState.value.modelSummary?.parts.orEmpty()
+        val preferredTokens = when (selectedItem?.attachTarget) {
+            AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
+            AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
+            AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
+            AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+            else -> listOf("PartUpperBody", "UpperBody", "Body")
         }
+        val targetPart = preferredTokens.firstNotNullOfOrNull { tok ->
+            parts.find { it.id.contains(tok, ignoreCase = true) && it.meshCount > 0 }
+        } ?: parts.find { it.id.contains("UpperBody", ignoreCase = true) }
         updateItem(selectedId) {
-            it.copy(transform = it.transform.copy(centerX = bodyPart?.centerX ?: 0f, centerY = bodyPart?.centerY ?: -500f))
+            it.copy(
+                transform = it.transform.copy(
+                    centerX = targetPart?.centerX ?: 0f,
+                    centerY = targetPart?.centerY ?: -500f
+                )
+            )
         }
     }
 

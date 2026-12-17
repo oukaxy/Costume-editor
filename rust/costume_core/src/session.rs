@@ -3,8 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use ayatsuri_core::Puppet;
-use ayatsuri_format::model::flags;
-use ayatsuri_import::from_moc3;
+use ayatsuri_format::model::{PhysicsRig, flags};
+use ayatsuri_import::{from_moc3, from_physics3};
 use serde::Serialize;
 
 use crate::CoreError;
@@ -47,6 +47,7 @@ pub struct SessionTexturesInfo {
 pub struct PreviewSession {
     base_dir: PathBuf,
     base_moc3: Vec<u8>,
+    physics_rig: Option<PhysicsRig>,
     base_texture_paths: Vec<String>,
     puppet: Puppet,
     param_index: HashMap<String, usize>,
@@ -68,6 +69,14 @@ impl PreviewSession {
         let moc_path = resolve_safe_rel_path(base_dir, moc_rel)?;
         let moc_bytes = fs::read(&moc_path)?;
 
+        let physics_rig = model3_json
+            .get("FileReferences")
+            .and_then(|fr| fr.get("Physics"))
+            .and_then(|v| v.as_str())
+            .and_then(|rel| resolve_safe_rel_path(base_dir, rel).ok())
+            .and_then(|p| fs::read(p).ok())
+            .and_then(|bytes| from_physics3(&bytes).ok());
+
         let texture_rels: Vec<String> = model3_json
             .get("FileReferences")
             .and_then(|fr| fr.get("Textures"))
@@ -85,7 +94,8 @@ impl PreviewSession {
             base_texture_paths.push(resolved.to_string_lossy().to_string());
         }
 
-        let model = from_moc3(&moc_bytes)?;
+        let mut model = from_moc3(&moc_bytes)?;
+        model.physics = physics_rig.clone();
         let summary = summarize_model(&model);
         let param_index = model
             .parameters
@@ -99,12 +109,17 @@ impl PreviewSession {
         Ok(Self {
             base_dir: base_dir.to_path_buf(),
             base_moc3: moc_bytes,
+            physics_rig,
             base_texture_paths,
             puppet,
             param_index,
             custom_atlas_pngs: Vec::new(),
             summary,
         })
+    }
+
+    pub fn has_physics(&self) -> bool {
+        self.puppet.has_physics()
     }
 
     pub fn summary(&self) -> &ModelSummary {
@@ -125,12 +140,13 @@ impl PreviewSession {
 
     pub fn apply_project(&mut self, project: &CostumeProject) -> Result<(), CoreError> {
         let item_rgba = load_project_items_rgba(project)?;
-        let modified = build_modified_model(
+        let mut modified = build_modified_model(
             &self.base_moc3,
             self.base_texture_paths.len().max(1),
             project,
             &item_rgba,
         )?;
+        modified.model.physics = self.physics_rig.clone();
         self.custom_atlas_pngs = modified.atlas_pages_png;
         self.param_index = modified
             .model

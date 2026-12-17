@@ -241,4 +241,109 @@ class ProjectRepositoryTest {
         assertTrue(cornerView.right > cornerCrop.right && cornerView.right <= 1f)
         assertTrue(cornerView.bottom > cornerCrop.bottom && cornerView.bottom <= 1f)
     }
+
+    @Test
+    fun motionClipEvaluatesLinearBezierSteppedAndLoopsFromModelDir() {
+        val motionJson = """
+            {
+              "Version": 3,
+              "Meta": {
+                "Duration": 2.0,
+                "Fps": 30.0,
+                "Loop": true,
+                "AreBeziersRestricted": true
+              },
+              "Curves": [
+                {
+                  "Target": "Parameter",
+                  "Id": "PARAM_ANGLE_X",
+                  "Segments": [0.0, 0.0, 0, 1.0, 20.0, 1, 1.33, 20.0, 1.66, 0.0, 2.0, 0.0]
+                },
+                {
+                  "Target": "Parameter",
+                  "Id": "PARAM_ARM_R_ORDER",
+                  "Segments": [0.0, 0.0, 2, 1.0, 1.0, 0, 2.0, 1.0]
+                },
+                {
+                  "Target": "PartOpacity",
+                  "Id": "PartUpperBody",
+                  "Segments": [0.0, 1.0, 0, 2.0, 1.0]
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val clip = com.ecosystemku.costumestudio.data.MotionClipLoader.parseMotionJson(
+            "00_Wait_01.motion3.json",
+            motionJson
+        )
+        assertNotNull(clip)
+        assertTrue(clip!!.isIdle)
+        assertEquals("Diam (Idle)", clip.label)
+        assertEquals(2, clip.curves.size)
+
+        val bounds = mapOf(
+            "PARAM_ANGLE_X" to com.ecosystemku.costumestudio.model.ParamInfo(0, "PARAM_ANGLE_X", -30f, 30f, 0f),
+            "PARAM_ARM_R_ORDER" to com.ecosystemku.costumestudio.model.ParamInfo(1, "PARAM_ARM_R_ORDER", 0f, 1f, 0f)
+        )
+        val atHalf = clip.evaluateInto(0.5f, mapOf("PARAM_ANGLE_X" to 0f), bounds)
+        assertEquals(10f, atHalf["PARAM_ANGLE_X"]!!, 0.05f)
+        assertEquals(0f, atHalf["PARAM_ARM_R_ORDER"]!!, 0.001f)
+
+        val atOneFive = clip.evaluateInto(1.5f, emptyMap(), bounds)
+        assertEquals(10f, atOneFive["PARAM_ANGLE_X"]!!, 0.2f)
+        assertEquals(1f, atOneFive["PARAM_ARM_R_ORDER"]!!, 0.001f)
+
+        val wrapped = clip.evaluateInto(2.5f, emptyMap(), bounds)
+        assertEquals(atHalf["PARAM_ANGLE_X"]!!, wrapped["PARAM_ANGLE_X"]!!, 0.05f)
+
+        val tmpDir = Files.createTempDirectory("motion_loader_test").toFile()
+        try {
+            val motionsDir = java.io.File(tmpDir, "motions").apply { mkdirs() }
+            java.io.File(motionsDir, "00_Wait_01.motion3.json").writeText(motionJson)
+            java.io.File(motionsDir, "00_Happy_01.motion3.json").writeText(motionJson)
+            java.io.File(tmpDir, "Character.model3.json").writeText(
+                """
+                {
+                  "Version": 3,
+                  "FileReferences": {
+                    "Moc": "Character.moc3",
+                    "Motions": {
+                      "": [
+                        {"File": "motions/00_Happy_01.motion3.json"},
+                        {"File": "motions/00_Wait_01.motion3.json"}
+                      ]
+                    }
+                  }
+                }
+                """.trimIndent()
+            )
+            val list = com.ecosystemku.costumestudio.data.MotionClipLoader.loadFromModelDir(tmpDir)
+            assertEquals(2, list.size)
+            assertEquals("Diam (Idle)", list[0].label)
+            assertEquals("Senang", list[1].label)
+        } finally {
+            tmpDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun uiLabelsTranslateKonofanPartsParamsAndMisnamedArmDeformers() {
+        assertEquals("Alis", com.ecosystemku.costumestudio.ui.friendlyPartName("PartEyebrow"))
+        assertEquals("Kaki", com.ecosystemku.costumestudio.ui.friendlyPartName("PartFoot"))
+        assertEquals("Angkat Bahu", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_SHOLDER_POSITION"))
+        assertEquals("Goyangan Baju Atas", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_UPPER_BODY_FLUFFY"))
+        assertEquals("Pose Tangan Kiri Layar 5", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_HAND_R_05"))
+
+        val leftShoulderDef = com.ecosystemku.costumestudio.model.DeformerInfo(
+            index = 161,
+            id = "B_ARM_R_71",
+            kind = "rotation",
+            parentDeformer = 160,
+            boundParams = listOf("PARAM_SHOULDER_L_ROTATE")
+        )
+        assertEquals("Bahu Kanan Layar", com.ecosystemku.costumestudio.ui.friendlyDeformerName(leftShoulderDef))
+        assertEquals("Pose Lucu Kanan", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Appeal_02_L.motion3.json"))
+    }
 }
+

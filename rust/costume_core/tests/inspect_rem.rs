@@ -525,3 +525,293 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
         "sleeve must remain visible across combined shoulder+elbow bounds"
     );
 }
+
+#[test]
+fn konofan_style_copy_pasted_left_arm_ids_and_dedicated_neck_head_resolution() {
+    use ayatsuri_format::model::{ArtMesh, Blend, WarpData};
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 1500.0,
+        origin_y: 2250.0,
+        width: 3000.0,
+        height: 4500.0,
+    };
+
+    let add_param = |m: &mut Model, id: &str, min: f32, max: f32| -> u32 {
+        let idx = m.parameters.len() as u32;
+        m.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+        idx
+    };
+    let p_ang_x = add_param(&mut model, "PARAM_ANGLE_X", -30.0, 30.0);
+    let p_ang_y = add_param(&mut model, "PARAM_ANGLE_Y", -30.0, 30.0);
+    let p_ang_z = add_param(&mut model, "PARAM_ANGLE_Z", -30.0, 30.0);
+    let p_body_x = add_param(&mut model, "PARAM_BODY_ANGLE_X", -10.0, 10.0);
+    let p_body_y = add_param(&mut model, "PARAM_BODY_ANGLE_Y", -10.0, 10.0);
+    let p_sholder_pos = add_param(&mut model, "PARAM_SHOLDER_POSITION", -10.0, 10.0);
+    let p_sh_l = add_param(&mut model, "PARAM_SHOULDER_L_ROTATE", -35.0, 20.0);
+    let p_arm_l = add_param(&mut model, "PARAM_ARM_L_ROTATE", -10.0, 60.0);
+    let p_hand_l_rot = add_param(&mut model, "PARAM_HAND_L_ROTATE", -30.0, 30.0);
+    let p_hand_l_01 = add_param(&mut model, "PARAM_HAND_L_01", 0.0, 1.0);
+    let p_arm_l_order = add_param(&mut model, "PARAM_ARM_L_ORDER", 0.0, 1.0);
+
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let part_head = add_part(&mut model, "PartHead");
+    let part_neck = add_part(&mut model, "PartNeck");
+    let part_upper = add_part(&mut model, "PartUpperBody");
+    let part_arm_l = add_part(&mut model, "PartArmL");
+    let part_hand_l = add_part(&mut model, "PartHandL");
+
+    let make_rot = |ox: f32, oy: f32, angles: Vec<f32>| -> DeformerKind {
+        let n = angles.len();
+        DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; n],
+            angles,
+            origins_x: vec![ox; n],
+            origins_y: vec![oy; n],
+            scales: vec![1.0; n],
+            reflect_x: vec![false; n],
+            reflect_y: vec![false; n],
+        })
+    };
+    let make_warp_box = |x0: f32, y0: f32, x1: f32, y1: f32, kf: usize| -> DeformerKind {
+        let mut pos = Vec::with_capacity(kf * 8);
+        for _ in 0..kf {
+            pos.extend_from_slice(&[x0, y0, x1, y0, x0, y1, x1, y1]);
+        }
+        DeformerKind::Warp(WarpData {
+            rows: 1,
+            cols: 1,
+            quad: true,
+            opacities: vec![1.0; kf],
+            positions: pos,
+        })
+    };
+    let add_def = |m: &mut Model,
+                   id: &str,
+                   pp: Option<u32>,
+                   pd: Option<u32>,
+                   axes: Vec<BindingAxis>,
+                   kind: DeformerKind|
+     -> u32 {
+        let idx = m.deformers.len() as u32;
+        m.deformers.push(Deformer {
+            id: id.into(),
+            parent_part: pp,
+            parent_deformer: pd,
+            visible: true,
+            enabled: true,
+            binding: Binding { axes, curves: Vec::new() },
+            kind,
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let add_mesh = |m: &mut Model, id: &str, pp: u32, pd: u32| {
+        m.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(pp),
+            parent_deformer: Some(pd),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![450.0],
+            positions: vec![0.0, 0.0, 10.0, 0.0, 0.0, -50.0],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    };
+
+    // Head: B_FACE_07 (ANGLE_Z) -> B_PSD_05 (tiny) + Warp42 (medium) + Warp9 (wide full-head)
+    let d_face = add_def(
+        &mut model,
+        "B_FACE_07",
+        Some(part_head),
+        None,
+        vec![BindingAxis { parameter: p_ang_z, keys: vec![-30.0, 0.0, 30.0] }],
+        make_rot(0.0, 0.0, vec![-30.0, 0.0, 30.0]),
+    );
+    let d_head_tiny = add_def(
+        &mut model,
+        "B_PSD_05",
+        Some(part_head),
+        Some(d_face),
+        vec![
+            BindingAxis { parameter: p_ang_x, keys: vec![-30.0, 0.0, 30.0] },
+            BindingAxis { parameter: p_ang_y, keys: vec![-30.0, 0.0, 30.0] },
+        ],
+        make_warp_box(-140.0, -180.0, -50.0, -100.0, 9),
+    );
+    let d_head_med = add_def(
+        &mut model,
+        "Warp42",
+        Some(part_head),
+        Some(d_face),
+        vec![
+            BindingAxis { parameter: p_ang_x, keys: vec![-30.0, 0.0, 30.0] },
+            BindingAxis { parameter: p_ang_y, keys: vec![-30.0, 0.0, 30.0] },
+        ],
+        make_warp_box(-310.0, -670.0, 280.0, 50.0, 9),
+    );
+    let d_head_wide = add_def(
+        &mut model,
+        "Warp9",
+        Some(part_head),
+        Some(d_face),
+        vec![
+            BindingAxis { parameter: p_ang_x, keys: vec![-30.0, 0.0, 30.0] },
+            BindingAxis { parameter: p_ang_y, keys: vec![-30.0, 0.0, 30.0] },
+        ],
+        make_warp_box(-415.0, -745.0, 415.0, 180.0, 9),
+    );
+    add_mesh(&mut model, "ArtMeshHeadTiny", part_head, d_head_tiny);
+    add_mesh(&mut model, "ArtMeshHeadFace1", part_head, d_head_med);
+    add_mesh(&mut model, "ArtMeshHeadFace2", part_head, d_head_med);
+    add_mesh(&mut model, "ArtMeshHeadBase", part_head, d_head_wide);
+
+    // Body vs Dedicated Neck
+    let d_body = add_def(
+        &mut model,
+        "B_BODY_07",
+        Some(part_upper),
+        None,
+        vec![
+            BindingAxis { parameter: p_body_x, keys: vec![-10.0, 0.0, 10.0] },
+            BindingAxis { parameter: p_body_y, keys: vec![-10.0, 0.0, 10.0] },
+        ],
+        make_warp_box(-400.0, -900.0, 400.0, -100.0, 9),
+    );
+    for i in 0..4 {
+        add_mesh(&mut model, &format!("ArtMeshBody{i}"), part_upper, d_body);
+    }
+    let d_neck_parent = add_def(
+        &mut model,
+        "Warp7",
+        Some(part_neck),
+        None,
+        vec![
+            BindingAxis { parameter: p_body_x, keys: vec![-10.0, 0.0, 10.0] },
+            BindingAxis { parameter: p_body_y, keys: vec![-10.0, 0.0, 10.0] },
+        ],
+        make_warp_box(-100.0, -250.0, 100.0, -100.0, 9),
+    );
+    let d_neck = add_def(
+        &mut model,
+        "Warp8",
+        Some(part_neck),
+        Some(d_neck_parent),
+        vec![BindingAxis { parameter: p_ang_z, keys: vec![-30.0, 0.0, 30.0] }],
+        make_warp_box(-100.0, -250.0, 100.0, -100.0, 3),
+    );
+    add_mesh(&mut model, "ArtMeshNeck", part_neck, d_neck);
+
+    // Left Arm (screen-right) with COPY-PASTED `B_ARM_R_*` IDs (exact Konofan Rem pattern!)
+    let d_arm_l_shoulder = add_def(
+        &mut model,
+        "B_ARM_R_71",
+        Some(part_arm_l),
+        None,
+        vec![BindingAxis { parameter: p_sh_l, keys: vec![-35.0, 0.0, 20.0] }],
+        make_rot(180.0, -200.0, vec![-35.0, 0.0, 20.0]),
+    );
+    let d_arm_l_leaf_warp = add_def(
+        &mut model,
+        "B_ARM_R_11",
+        Some(part_arm_l),
+        Some(d_arm_l_shoulder),
+        vec![
+            BindingAxis { parameter: p_sholder_pos, keys: vec![-10.0, 0.0, 10.0] },
+            BindingAxis { parameter: p_sh_l, keys: vec![-35.0, 0.0, 20.0] },
+        ],
+        make_warp_box(-200.0, -200.0, 200.0, 200.0, 9),
+    );
+    let d_arm_l_elbow = add_def(
+        &mut model,
+        "B_ARM_R_72",
+        Some(part_arm_l),
+        Some(d_arm_l_shoulder),
+        vec![BindingAxis { parameter: p_arm_l, keys: vec![-10.0, 0.0, 60.0] }],
+        make_rot(-60.0, -240.0, vec![-10.0, 0.0, 60.0]),
+    );
+    let d_arm_l_wrist = add_def(
+        &mut model,
+        "Rotation3",
+        Some(part_hand_l),
+        Some(d_arm_l_elbow),
+        vec![BindingAxis { parameter: p_hand_l_rot, keys: vec![-30.0, 0.0, 30.0] }],
+        make_rot(-20.0, -200.0, vec![-30.0, 0.0, 30.0]),
+    );
+    let d_hand_toggle = add_def(
+        &mut model,
+        "Rotation23",
+        Some(part_hand_l),
+        Some(d_arm_l_wrist),
+        vec![BindingAxis { parameter: p_hand_l_01, keys: vec![0.0, 1.0] }],
+        make_rot(0.0, 0.0, vec![0.0, 0.0]),
+    );
+    add_mesh(&mut model, "ArtMeshUpperArmL", part_arm_l, d_arm_l_leaf_warp);
+    add_mesh(&mut model, "ArtMeshForearmL", part_arm_l, d_arm_l_elbow);
+    add_mesh(&mut model, "ArtMeshHandL01", part_hand_l, d_hand_toggle);
+
+    assert!(costume_core::inspect::is_non_motion_arm_param("paramhandl01"));
+    assert!(costume_core::inspect::is_non_motion_arm_param("paramarmlorder"));
+    assert!(!costume_core::inspect::is_non_motion_arm_param("paramhandlrotate"));
+    assert!(!costume_core::inspect::is_non_motion_arm_param("paramarmlrotate"));
+    let _ = p_arm_l_order;
+
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Head), Some(d_head_wide as usize));
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Neck), Some(d_neck as usize));
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Body), Some(d_body as usize));
+    assert_eq!(
+        resolve_anchor_deformer(&model, &AttachTarget::ArmL),
+        Some(d_arm_l_shoulder as usize)
+    );
+    let chain = costume_core::inspect::resolve_arm_chain(&model, &AttachTarget::ArmL);
+    assert_eq!(chain.top_deformer, Some(d_arm_l_shoulder as usize));
+    assert_eq!(
+        chain.joints,
+        vec![
+            d_arm_l_shoulder as usize,
+            d_arm_l_elbow as usize,
+            d_arm_l_wrist as usize
+        ]
+    );
+}
+

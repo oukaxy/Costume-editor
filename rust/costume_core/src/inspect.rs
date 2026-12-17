@@ -244,85 +244,189 @@ pub fn resolve_anchor_with_custom(
     match target {
         AttachTarget::Root => None,
         AttachTarget::Custom => None,
-        AttachTarget::Head => find_best_deformer(
+        AttachTarget::Head => find_best_deformer_opts(
             model,
-            &["paramanglex", "paramangley", "paramanglez"],
-            &["head", "face", "fronthair", "hair"],
-            &["body", "arm", "leg", "foot"],
+            &FindDeformerOpts {
+                param_tokens: &["paramanglex", "paramangley", "paramanglez"],
+                prefer_part_tokens: &["head", "face", "fronthair", "hair"],
+                avoid_part_tokens: &[
+                    "body", "arm", "leg", "foot", "eye", "brow", "mouth", "cheek",
+                ],
+                require_param_hit: false,
+                require_part_or_id_hit: false,
+                prefer_rotation: false,
+                prefer_wide_warp: true,
+            },
         ),
-        AttachTarget::Body => find_best_deformer(
+        AttachTarget::Body => find_best_deformer_opts(
             model,
-            &["parambodyanglex", "parambodyangley", "parambodyanglez", "parambreath"],
-            &["upperbody", "body", "chest", "torso", "cloth", "dress"],
-            &["arm", "hand", "head", "eye", "mouth"],
+            &FindDeformerOpts {
+                param_tokens: &[
+                    "parambodyanglex",
+                    "parambodyangley",
+                    "parambodyanglez",
+                    "parambreath",
+                ],
+                prefer_part_tokens: &["upperbody", "body", "chest", "torso", "cloth", "dress"],
+                avoid_part_tokens: &["arm", "hand", "head", "eye", "mouth"],
+                require_param_hit: false,
+                require_part_or_id_hit: false,
+                prefer_rotation: false,
+                prefer_wide_warp: false,
+            },
         ),
-        AttachTarget::Neck => find_best_deformer(
+        AttachTarget::Neck => find_best_deformer_opts(
             model,
-            &["parambodyanglex", "parambodyangley", "paramanglex", "parambreath"],
-            &["neck", "collar", "upperbody"],
-            &["arm", "hand", "foot"],
-        ),
-        AttachTarget::ArmL => find_best_deformer_inner(
+            &FindDeformerOpts {
+                param_tokens: &[
+                    "parambodyanglex",
+                    "parambodyangley",
+                    "paramanglez",
+                    "parambreath",
+                ],
+                prefer_part_tokens: &["neck", "collar", "choker"],
+                avoid_part_tokens: &[
+                    "arm",
+                    "hand",
+                    "foot",
+                    "head",
+                    "eye",
+                    "brow",
+                    "mouth",
+                    "cheek",
+                    "hair",
+                    "expression",
+                    "upperbody",
+                    "lowerbody",
+                ],
+                require_param_hit: false,
+                require_part_or_id_hit: true,
+                prefer_rotation: false,
+                prefer_wide_warp: false,
+            },
+        )
+        .or_else(|| resolve_anchor_deformer(model, &AttachTarget::Body)),
+        AttachTarget::ArmL => find_best_deformer_opts(
             model,
-            &["paramshoulderl", "paramshoulderlrotate"],
-            &["arml", "leftarm", "shoulderl"],
-            &["armr", "hand", "head", "body"],
-            true,
+            &FindDeformerOpts {
+                param_tokens: &["paramshoulderl", "paramshoulderlrotate"],
+                prefer_part_tokens: &["arml", "leftarm", "shoulderl"],
+                avoid_part_tokens: &["armr", "handr", "head", "body"],
+                require_param_hit: true,
+                require_part_or_id_hit: false,
+                prefer_rotation: true,
+                prefer_wide_warp: false,
+            },
         )
         .or_else(|| {
-            find_best_deformer_inner(
+            find_best_deformer_opts(
                 model,
-                &["paramarml", "paramarmlrotate", "paramarml1", "paramarml2"],
-                &["arml", "leftarm"],
-                &["armr", "hand", "head"],
-                true,
+                &FindDeformerOpts {
+                    param_tokens: &["paramarml", "paramarmlrotate", "paramarml1", "paramarml2"],
+                    prefer_part_tokens: &["arml", "leftarm"],
+                    avoid_part_tokens: &["armr", "handr", "head"],
+                    require_param_hit: true,
+                    require_part_or_id_hit: false,
+                    prefer_rotation: true,
+                    prefer_wide_warp: false,
+                },
             )
         })
         .or_else(|| {
-            find_best_deformer_inner(
+            find_best_deformer_opts(
                 model,
-                &[
-                    "paramshoulderl",
-                    "paramshoulderlrotate",
-                    "paramarml",
-                    "paramarmlrotate",
-                ],
-                &["arml", "leftarm", "shoulderl"],
-                &["armr", "hand", "head", "body"],
-                false,
+                &FindDeformerOpts {
+                    param_tokens: &[
+                        "paramshoulderl",
+                        "paramshoulderlrotate",
+                        "paramarml",
+                        "paramarmlrotate",
+                    ],
+                    prefer_part_tokens: &["arml", "leftarm", "shoulderl"],
+                    avoid_part_tokens: &["armr", "handr", "head", "body"],
+                    require_param_hit: false,
+                    require_part_or_id_hit: false,
+                    prefer_rotation: true,
+                    prefer_wide_warp: false,
+                },
             )
         }),
-        AttachTarget::ArmR => find_best_deformer_inner(
+        AttachTarget::ArmR => find_best_deformer_opts(
             model,
-            &["paramshoulderr", "paramshoulderrrotate"],
-            &["armr", "rightarm", "shoulderr"],
-            &["arml", "hand", "head", "body"],
-            true,
+            &FindDeformerOpts {
+                param_tokens: &["paramshoulderr", "paramshoulderrrotate"],
+                prefer_part_tokens: &["armr", "rightarm", "shoulderr"],
+                avoid_part_tokens: &["arml", "handl", "head", "body"],
+                require_param_hit: true,
+                require_part_or_id_hit: false,
+                prefer_rotation: true,
+                prefer_wide_warp: false,
+            },
         )
         .or_else(|| {
-            find_best_deformer_inner(
+            find_best_deformer_opts(
                 model,
-                &["paramarmr", "paramarmrrotate", "paramarmr1", "paramarmr2"],
-                &["armr", "rightarm"],
-                &["arml", "hand", "head"],
-                true,
+                &FindDeformerOpts {
+                    param_tokens: &["paramarmr", "paramarmrrotate", "paramarmr1", "paramarmr2"],
+                    prefer_part_tokens: &["armr", "rightarm"],
+                    avoid_part_tokens: &["arml", "handl", "head"],
+                    require_param_hit: true,
+                    require_part_or_id_hit: false,
+                    prefer_rotation: true,
+                    prefer_wide_warp: false,
+                },
             )
         })
         .or_else(|| {
-            find_best_deformer_inner(
+            find_best_deformer_opts(
                 model,
-                &[
-                    "paramshoulderr",
-                    "paramshoulderrrotate",
-                    "paramarmr",
-                    "paramarmrrotate",
-                ],
-                &["armr", "rightarm", "shoulderr"],
-                &["arml", "hand", "head", "body"],
-                false,
+                &FindDeformerOpts {
+                    param_tokens: &[
+                        "paramshoulderr",
+                        "paramshoulderrrotate",
+                        "paramarmr",
+                        "paramarmrrotate",
+                    ],
+                    prefer_part_tokens: &["armr", "rightarm", "shoulderr"],
+                    avoid_part_tokens: &["arml", "handl", "head", "body"],
+                    require_param_hit: false,
+                    require_part_or_id_hit: false,
+                    prefer_rotation: true,
+                    prefer_wide_warp: false,
+                },
             )
         }),
     }
+}
+
+/// Returns true when a normalized parameter ID represents a discrete switch/order/variant
+/// (e.g. `PARAM_ARM_R_ORDER`, `PARAM_HAND_R_01`..`11`) rather than continuous limb rotation/bend.
+pub fn is_non_motion_arm_param(norm_pid: &str) -> bool {
+    if [
+        "order", "toggle", "switch", "display", "show", "hide", "visible", "opacity", "pose",
+        "mode", "type", "variant", "cloth", "outfit", "item",
+    ]
+    .iter()
+    .any(|tok| norm_pid.contains(tok))
+    {
+        return true;
+    }
+    for prefix in [
+        "paramhandr",
+        "paramhandl",
+        "handr",
+        "handl",
+        "paramrighthand",
+        "paramlefthand",
+    ] {
+        if let Some(rest) = norm_pid.strip_prefix(prefix)
+            && !rest.is_empty()
+            && rest.chars().all(|c| c.is_ascii_digit())
+        {
+            return true;
+        }
+    }
+    false
 }
 
 pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
@@ -531,32 +635,33 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
             continue;
         }
         let did = normalize_id(&def.id);
-        let has_opp_name = opp_tokens.iter().any(|t| did.contains(t))
-            || def.binding.axes.iter().any(|ax| {
-                param_norm
-                    .get(ax.parameter as usize)
-                    .is_some_and(|pid| opp_tokens.iter().any(|t| pid.contains(t)))
-            });
+        let has_opp_param = def.binding.axes.iter().any(|ax| {
+            param_norm
+                .get(ax.parameter as usize)
+                .is_some_and(|pid| opp_tokens.iter().any(|t| pid.contains(t)))
+        });
         let subtree_has_opp = def_part_ids
             .get(di)
             .is_some_and(|set| set.iter().any(|p| opp_tokens.iter().any(|t| p.contains(t))));
-        if has_opp_name || subtree_has_opp {
+        if has_opp_param || subtree_has_opp {
             continue;
         }
 
+        let is_primary = Some(di) == primary;
         let has_motion_axis = def.binding.axes.iter().any(|ax| {
-            model
+            let is_motion = model
                 .parameters
                 .get(ax.parameter as usize)
-                .is_some_and(|p| !p.blend_shape)
+                .is_some_and(|p| !p.blend_shape);
+            is_motion
+                && param_norm
+                    .get(ax.parameter as usize)
+                    .is_some_and(|pid| !is_non_motion_arm_param(pid))
         });
-        let is_primary = Some(di) == primary;
         if !has_motion_axis && !is_primary {
             continue;
         }
 
-        let anc_chain = ancestors_root_to_self(di);
-        let under_primary = primary.is_some_and(|p| anc_chain.contains(&p));
         let has_side_param = def.binding.axes.iter().any(|ax| {
             let is_motion = model
                 .parameters
@@ -564,13 +669,12 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
                 .is_some_and(|p| !p.blend_shape);
             is_motion
                 && param_norm.get(ax.parameter as usize).is_some_and(|pid| {
-                    side_param_tokens
-                        .iter()
-                        .any(|tok| pid == tok || pid.starts_with(tok))
+                    !is_non_motion_arm_param(pid)
+                        && side_param_tokens
+                            .iter()
+                            .any(|tok| pid == tok || pid.starts_with(tok))
                 })
         });
-        let has_side_name = side_arm_tokens.iter().any(|t| did.contains(t))
-            || side_hand_tokens.iter().any(|t| did.contains(t));
         let owns_this_arm = def_part_indices
             .get(di)
             .is_some_and(|s| arm_part.is_some_and(|ap| s.contains(&ap)))
@@ -578,6 +682,19 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
                 s.iter()
                     .any(|p| side_arm_tokens.iter().any(|t| p.contains(t)))
             });
+
+        // Authoritative parameters and subtree parts override copy-pasted deformer IDs
+        // (e.g. Live2D rigs where left-arm deformers are still named `B_ARM_R_71` / `B_ARM_R_72`).
+        let has_opp_id = opp_tokens.iter().any(|t| did.contains(t));
+        if has_opp_id && !has_side_param && !owns_this_arm && !is_primary {
+            continue;
+        }
+
+        let anc_chain = ancestors_root_to_self(di);
+        let under_primary = primary.is_some_and(|p| anc_chain.contains(&p));
+        let has_side_name = !has_opp_id
+            && (side_arm_tokens.iter().any(|t| did.contains(t))
+                || side_hand_tokens.iter().any(|t| did.contains(t)));
         let subtree_has_non_arm = def_part_ids.get(di).is_some_and(|s| {
             s.iter().any(|p| {
                 !side_arm_tokens.iter().any(|t| p.contains(t))
@@ -599,15 +716,57 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
             candidates.push(p);
         }
         let p_ancs = ancestors_root_to_self(p);
-        // If `primary` has an ancestor deformer (e.g. Body), drop unrelated root-level strays
-        // so the LCA does not unnecessarily jump to canvas root.
-        if p_ancs.len() > 1 {
+        // Keep only `primary` and its descendants when `primary` already sits below body/core,
+        // or its sibling chain if needed, without jumping up to unrelated core deformers.
+        let has_descendant_joint = candidates
+            .iter()
+            .any(|&c| c != p && ancestors_root_to_self(c).contains(&p));
+        if has_descendant_joint {
+            candidates.retain(|&c| c == p || ancestors_root_to_self(c).contains(&p));
+        } else if p_ancs.len() > 1 {
             candidates.retain(|&c| {
                 if c == p {
                     return true;
                 }
                 let c_ancs = ancestors_root_to_self(c);
                 c_ancs.contains(&p) || p_ancs.iter().any(|a| *a != c && c_ancs.contains(a))
+            });
+        }
+
+        // When `primary` and its descendants form a clean Rotation skeleton (e.g. Shoulder -> Elbow -> Wrist),
+        // drop redundant leaf Warp deformers whose parameters are already driven by `primary` or its ancestors,
+        // so the bone chain stays monotonic and smooth.
+        let rot_count = candidates
+            .iter()
+            .filter(|&&c| {
+                model
+                    .deformers
+                    .get(c)
+                    .is_some_and(|d| matches!(d.kind, DeformerKind::Rotation(_)))
+            })
+            .count();
+        if rot_count >= 2 {
+            let mut primary_and_anc_params: HashSet<u32> = HashSet::new();
+            for &anc in &p_ancs {
+                if let Some(def) = model.deformers.get(anc) {
+                    for ax in &def.binding.axes {
+                        primary_and_anc_params.insert(ax.parameter);
+                    }
+                }
+            }
+            candidates.retain(|&c| {
+                if c == p {
+                    return true;
+                }
+                match model.deformers.get(c) {
+                    Some(def) if matches!(def.kind, DeformerKind::Rotation(_)) => true,
+                    Some(def) => def
+                        .binding
+                        .axes
+                        .iter()
+                        .any(|ax| !primary_and_anc_params.contains(&ax.parameter)),
+                    None => false,
+                }
             });
         }
     }
@@ -641,29 +800,55 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
     }
 }
 
-fn normalize_id(s: &str) -> String {
+pub(crate) fn normalize_id(s: &str) -> String {
     s.chars()
         .filter(|c| c.is_ascii_alphanumeric())
         .map(|c| c.to_ascii_lowercase())
         .collect()
 }
 
-fn find_best_deformer(
-    model: &Model,
-    param_tokens: &[&str],
-    prefer_part_tokens: &[&str],
-    avoid_part_tokens: &[&str],
-) -> Option<usize> {
-    find_best_deformer_inner(model, param_tokens, prefer_part_tokens, avoid_part_tokens, false)
+struct FindDeformerOpts<'a> {
+    param_tokens: &'a [&'a str],
+    prefer_part_tokens: &'a [&'a str],
+    avoid_part_tokens: &'a [&'a str],
+    require_param_hit: bool,
+    require_part_or_id_hit: bool,
+    prefer_rotation: bool,
+    prefer_wide_warp: bool,
 }
 
-fn find_best_deformer_inner(
-    model: &Model,
-    param_tokens: &[&str],
-    prefer_part_tokens: &[&str],
-    avoid_part_tokens: &[&str],
-    require_param_hit: bool,
-) -> Option<usize> {
+fn warp_rest_area(def: &ayatsuri_format::model::Deformer) -> Option<f32> {
+    let DeformerKind::Warp(w) = &def.kind else {
+        return None;
+    };
+    let pts = w.grid_points();
+    let slice = w.positions.get(..pts.saturating_mul(2))?;
+    if slice.is_empty() {
+        return None;
+    }
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    for pair in slice.chunks_exact(2) {
+        if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1))
+            && x.is_finite()
+            && y.is_finite()
+        {
+            min_x = min_x.min(x);
+            max_x = max_x.max(x);
+            min_y = min_y.min(y);
+            max_y = max_y.max(y);
+        }
+    }
+    if min_x <= max_x && min_y <= max_y {
+        Some((max_x - min_x) * (max_y - min_y))
+    } else {
+        None
+    }
+}
+
+fn find_best_deformer_opts(model: &Model, opts: &FindDeformerOpts<'_>) -> Option<usize> {
     if model.deformers.is_empty() {
         return None;
     }
@@ -684,13 +869,13 @@ fn find_best_deformer_inner(
             continue;
         };
         if let Some(di) = m.parent_deformer.map(|v| v as usize) {
-            if prefer_part_tokens.iter().any(|tok| part_name.contains(tok))
-                && !avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
+            if opts.prefer_part_tokens.iter().any(|tok| part_name.contains(tok))
+                && !opts.avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
                 && let Some(cnt) = direct_pref_meshes.get_mut(di)
             {
                 *cnt += 1;
             }
-            if avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
+            if opts.avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
                 && let Some(cnt) = direct_avoid_meshes.get_mut(di)
             {
                 *cnt += 1;
@@ -733,12 +918,12 @@ fn find_best_deformer_inner(
         let mut score = 0i32;
 
         // Distinct matching target parameter tokens on self and across ancestor chain.
-        let mut self_matched = vec![false; param_tokens.len()];
-        let mut chain_matched = vec![false; param_tokens.len()];
+        let mut self_matched = vec![false; opts.param_tokens.len()];
+        let mut chain_matched = vec![false; opts.param_tokens.len()];
 
         for ax in &def.binding.axes {
             if let Some(pid) = param_norm.get(ax.parameter as usize) {
-                for (ti, tok) in param_tokens.iter().enumerate() {
+                for (ti, tok) in opts.param_tokens.iter().enumerate() {
                     if pid == tok || pid.starts_with(tok) {
                         if let Some(slot) = self_matched.get_mut(ti) {
                             *slot = true;
@@ -759,7 +944,7 @@ fn find_best_deformer_inner(
             if let Some(pdef) = model.deformers.get(pi as usize) {
                 for ax in &pdef.binding.axes {
                     if let Some(pid) = param_norm.get(ax.parameter as usize) {
-                        for (ti, tok) in param_tokens.iter().enumerate() {
+                        for (ti, tok) in opts.param_tokens.iter().enumerate() {
                             if (pid == tok || pid.starts_with(tok))
                                 && let Some(slot) = chain_matched.get_mut(ti)
                             {
@@ -779,46 +964,75 @@ fn find_best_deformer_inner(
         let chain_hits = chain_matched.iter().filter(|&&b| b).count() as i32;
         score += chain_hits * 35 + self_hits * 15;
 
-        // Deformer ID match
+        let (pref_hits, avoid_hits) = if let Some(parts) = def_parts.get(di) {
+            let ph = parts
+                .iter()
+                .filter(|p| opts.prefer_part_tokens.iter().any(|tok| p.contains(tok)))
+                .count() as i32;
+            let ah = parts
+                .iter()
+                .filter(|p| opts.avoid_part_tokens.iter().any(|tok| p.contains(tok)))
+                .count() as i32;
+            (ph, ah)
+        } else {
+            (0, 0)
+        };
+
+        // Deformer ID match (authoritative param/part matches override copy-pasted opposite IDs)
         let did = normalize_id(&def.id);
-        if prefer_part_tokens.iter().any(|tok| did.contains(tok)) {
+        let id_pref_hit = opts.prefer_part_tokens.iter().any(|tok| did.contains(tok));
+        let authoritative_match = self_hits > 0 || (pref_hits > 0 && avoid_hits == 0);
+        if id_pref_hit {
             score += 25;
         }
-        if avoid_part_tokens.iter().any(|tok| did.contains(tok)) {
+        if opts.avoid_part_tokens.iter().any(|tok| did.contains(tok)) && !authoritative_match {
             score -= 35;
         }
         if SUB_FEATURE_TOKENS
             .iter()
-            .any(|tok| did.contains(tok) && !prefer_part_tokens.iter().any(|pt| pt.contains(tok)))
+            .any(|tok| did.contains(tok) && !opts.prefer_part_tokens.iter().any(|pt| pt.contains(tok)))
         {
             score -= 40;
         }
 
+        if opts.require_part_or_id_hit && pref_hits == 0 && !id_pref_hit {
+            continue;
+        }
+
         // Direct mesh ownership and subtree part IDs match
-        let d_pref = direct_pref_meshes.get(di).copied().unwrap_or(0).min(6);
+        let d_pref_raw = direct_pref_meshes.get(di).copied().unwrap_or(0);
         let d_avoid = direct_avoid_meshes.get(di).copied().unwrap_or(0).min(4);
-        score += d_pref * 8 - d_avoid * 12;
+        if opts.prefer_wide_warp {
+            score += d_pref_raw.min(1) * 4 - d_avoid * 12;
+        } else {
+            score += d_pref_raw.min(6) * 8 - d_avoid * 12;
+        }
+        score += pref_hits * 14 - avoid_hits * 12;
 
-        if let Some(parts) = def_parts.get(di) {
-            let pref_hits = parts
-                .iter()
-                .filter(|p| prefer_part_tokens.iter().any(|tok| p.contains(tok)))
-                .count() as i32;
-            let avoid_hits = parts
-                .iter()
-                .filter(|p| avoid_part_tokens.iter().any(|tok| p.contains(tok)))
-                .count() as i32;
-            score += pref_hits * 12;
-            score -= avoid_hits * 10;
+        match &def.kind {
+            DeformerKind::Rotation(_) => {
+                score += if opts.prefer_rotation { 20 } else { 5 };
+            }
+            DeformerKind::Warp(_) => {
+                score += 5;
+                if opts.prefer_wide_warp
+                    && let Some(area) = warp_rest_area(def)
+                    && area > 100.0
+                {
+                    if area < 40_000.0 {
+                        score -= 20;
+                    } else {
+                        score += ((area.sqrt() / 22.0) as i32).min(45);
+                    }
+                }
+            }
+            DeformerKind::Bone(_) => {}
         }
 
-        if matches!(def.kind, DeformerKind::Warp(_) | DeformerKind::Rotation(_)) {
-            score += 5;
-        }
         let d = depth.get(di).copied().unwrap_or(0) as i32;
         score -= d * 2;
 
-        let qualifies = if require_param_hit {
+        let qualifies = if opts.require_param_hit {
             chain_hits > 0
         } else {
             chain_hits > 0 || score >= 25

@@ -1,5 +1,6 @@
 package com.ecosystemku.costumestudio.ui.tabs
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -8,13 +9,18 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Verified
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -24,6 +30,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.ecosystemku.costumestudio.data.MotionClip
 import com.ecosystemku.costumestudio.model.ParamInfo
 import java.util.Locale
 
@@ -38,17 +45,26 @@ private val CORE_TEST_SLIDERS = listOf(
     SliderSpec("Kepala Miring", listOf("PARAM_ANGLE_Z", "ParamAngleZ")),
     SliderSpec("Badan Kiri-Kanan", listOf("PARAM_BODY_ANGLE_X", "ParamBodyAngleX")),
     SliderSpec("Badan Atas-Bawah", listOf("PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")),
+    SliderSpec("Badan Miring", listOf("PARAM_BODY_ANGLE_Z", "ParamBodyAngleZ")),
     SliderSpec("Napas", listOf("PARAM_BREATH", "ParamBreath")),
+    SliderSpec("Angkat Bahu", listOf("PARAM_SHOLDER_POSITION", "PARAM_SHOULDER_POSITION", "ParamShoulderY")),
     SliderSpec("Bahu Kiri Layar", listOf("PARAM_SHOULDER_R_ROTATE", "ParamShoulderR")),
     SliderSpec("Bahu Kanan Layar", listOf("PARAM_SHOULDER_L_ROTATE", "ParamShoulderL")),
     SliderSpec("Siku Kiri Layar", listOf("PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")),
-    SliderSpec("Siku Kanan Layar", listOf("PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate"))
+    SliderSpec("Siku Kanan Layar", listOf("PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")),
+    SliderSpec("Tangan Kiri Layar", listOf("PARAM_HAND_R_ROTATE", "ParamHandR", "ParamHandRRotate")),
+    SliderSpec("Tangan Kanan Layar", listOf("PARAM_HAND_L_ROTATE", "ParamHandL", "ParamHandLRotate")),
+    SliderSpec("Lapisan Lengan Kiri Layar", listOf("PARAM_ARM_R_ORDER", "ParamArmROrder")),
+    SliderSpec("Lapisan Lengan Kanan Layar", listOf("PARAM_ARM_L_ORDER", "ParamArmLOrder"))
 )
 
 @Composable
 fun MotionTestTab(
     parameters: List<ParamInfo>,
     paramValues: Map<String, Float>,
+    motions: List<MotionClip>,
+    activeMotionId: String?,
+    onToggleMotion: (String) -> Unit,
     onParamChange: (String, Float) -> Unit,
     onResetPose: () -> Unit,
     onValidateWebView: () -> Unit
@@ -86,6 +102,32 @@ fun MotionTestTab(
                 Icon(Icons.Default.Verified, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
                 Text("Cek Hasil Akhir")
+            }
+        }
+
+        if (motions.isNotEmpty()) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 2.dp)
+            ) {
+                motions.forEach { clip ->
+                    val isPlaying = activeMotionId == clip.id
+                    FilterChip(
+                        selected = isPlaying,
+                        onClick = { onToggleMotion(clip.id) },
+                        leadingIcon = {
+                            Icon(
+                                if (isPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        label = { Text(clip.label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
             }
         }
 

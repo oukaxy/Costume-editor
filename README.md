@@ -128,7 +128,9 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │   └── java/com/ecosystemku/costumestudio/
             │       ├── MainActivity.kt
             │       ├── core/CostumeCoreBridge.kt
-            │       ├── data/ProjectRepository.kt
+            │       ├── data/
+            │       │   ├── MotionClipPlayer.kt
+            │       │   └── ProjectRepository.kt
             │       ├── gl/
             │       │   ├── Live2DPreviewRenderer.kt
             │       │   └── Live2DPreviewView.kt
@@ -188,12 +190,13 @@ Seluruh konfigurasi draf kostum diserialisasi sebagai JSON (`camelCase` di JSON,
 1. **`summarize_model(model)`:**
    - Menjalankan evaluasi `Puppet` pada pose istirahat untuk menghitung *bounding box* `(cx, cy)` setiap `Part` berdasarkan seluruh vertex `ArtMesh` di bawahnya.
    - Menghimpun daftar `PartInfo` (`meshCount`, rentang `minDrawOrder`..`maxDrawOrder`), `ArtMeshInfo`, `DeformerInfo` (`warp`, `rotation`, `bone`, plus `boundParams`), `ParamInfo`, serta `resolvedAnchors`.
-2. **Heuristik Pemilihan Deformer (`find_best_deformer_inner`):**
-   - Menilai setiap deformer berdasarkan kecocokan parameter pada dirinya maupun rantai leluhurnya (`chain_hits * 35 + self_hits * 15`), kecocokan ID deformer (`+25` / `-35`), kepemilikan mesh terhadap token bagian tubuh, penalti sub-fitur wajah (`-40` untuk token seperti `eye`, `brow`, `mouth` saat mencari induk kepala/badan), preferensi tipe `Warp`/`Rotation` (`+5`), dan kedalaman pohon (`-2 * depth`).
-   - Untuk `ArmL` dan `ArmR`, terdapat pencarian bertingkat: mencari sendi bahu dulu (`PARAM_SHOULDER_*` dengan `require_param_hit = true`), lalu *fallback* ke sendi siku (`PARAM_ARM_*_ROTATE`) agar deformer pembungkus kosong (*decoy wrapper*) tidak dipilih secara keliru.
+2. **Heuristik Pemilihan Deformer (`find_best_deformer_opts`):**
+   - Menilai setiap deformer berdasarkan kecocokan parameter pada dirinya maupun rantai leluhurnya (`chain_hits * 35 + self_hits * 15`), kecocokan ID deformer (`+25` / `-35` dengan *override* otoritatif bila parameter atau bagian di bawahnya cocok—tahan terhadap ID *copy-paste* seperti deformer lengan kiri yang masih bernama `B_ARM_R_*`), kepemilikan mesh terhadap token bagian tubuh, penalti sub-fitur wajah (`-40`), preferensi tipe `Rotation` (`+20` untuk lengan), luas jangkauan `Warp` (`prefer_wide_warp` untuk `HEAD` agar memilih warp kepala penuh bukan sub-warp kecil), dan kedalaman pohon (`-2 * depth`).
+   - Untuk `NECK`, mensyaratkan kecocokan bagian `PartNeck` / `collar` / `choker` (`require_part_or_id_hit = true`) sebelum *fallback* ke `BODY`.
+   - Untuk `ArmL` dan `ArmR`, terdapat pencarian bertingkat: mencari sendi bahu `Rotation` dulu (`PARAM_SHOULDER_*` dengan `require_param_hit = true`), lalu *fallback* ke sendi siku (`PARAM_ARM_*_ROTATE`).
 3. **Resolusi Rantai Sendi Lengan (`resolve_arm_chain` -> `ArmRigChain`):**
    - Mencari `arm_part` (mis. `PartArmR` / `PartArmL`) sambil mengecualikan sisi berlawanan (`opp_tokens`).
-   - Mengumpulkan hingga 6 deformer aktif di cabang lengan tersebut (yang terikat pada parameter gerak non-blendshape atau berada di bawah deformer utama lengan), lalu menghitung **Lowest Common Ancestor (LCA)** sebagai `top_deformer`.
+   - Menyaring sakelar pose tangan diskret (`PARAM_HAND_R/L_01..11`) dan sakelar urutan gambar (`PARAM_ARM_R/L_ORDER`) melalui `is_non_motion_arm_param`, menahan ID *copy-paste* sisi berlawanan bila parameter/bagian otoritatif cocok, serta memangkas warp daun yang redundan saat kerangka rotasi `Bahu -> Siku -> Pergelangan` sudah terbentuk, lalu menghitung **Lowest Common Ancestor (LCA)** sebagai `top_deformer`.
 
 ### 4.5 Normalisasi Gambar & Texture Atlas Packing (`atlas.rs`)
 1. **`decode_and_normalize_image(bytes, max_side)`:**
@@ -241,12 +244,12 @@ Proses inti `build_modified_model`:
    - Menserialisasi `model` menjadi `Character.moc3` format Cubism `4.2` (`ExportVersion::V4_02`, metode ZIP `Stored` agar cepat dimuat).
    - Menyalin `Character.physics3.json`, seluruh gambar tekstur asli (`textures/texture_00.png`), menambahkan halaman atlas baru (`textures/texture_01.png`, dst.), menyalin semua berkas animasi yang direferensikan (`motions/*.motion3.json`), serta memperbarui seluruh path di `Character.model3.json`.
 
-### 4.8 Evaluasi Frame Real-Time (`session.rs`)
-`PreviewSession` mempertahankan salinan `base_moc3` dan instance `Puppet`:
-- Saat pengguna mengedit item atau menyembunyikan bagian tubuh, `apply_project` membangun ulang model termodifikasi dan memperbarui `Puppet` + halaman atlas PNG di memori.
+### 4.8 Evaluasi Frame Real-Time & Fisika (`session.rs`)
+`PreviewSession` mempertahankan salinan `base_moc3`, `PhysicsRig` (dimuat otomatis dari `FileReferences.Physics` / `Character.physics3.json` via `ayatsuri_import::from_physics3`), dan instance `Puppet`:
+- Saat pengguna mengedit item atau menyembunyikan bagian tubuh, `apply_project` membangun ulang model termodifikasi dan memasang ulang `PhysicsRig` serta halaman atlas PNG di memori.
 - Pada setiap frame rendering, `evaluate_frame(param_overrides, dt_seconds)`:
-  1. Mengatur ulang semua parameter ke nilai default, lalu menerapkan `param_overrides` aktif (baik dari slider maupun animasi *idle*).
-  2. Jika `dt_seconds > 0` dan model memiliki fisika, memanggil `puppet.step_physics(dt.clamp(0.001, 0.05))`.
+  1. Mengatur ulang semua parameter ke nilai default, lalu menerapkan `param_overrides` aktif (dari slider manual, animasi `.motion3.json`, atau animasi *idle*).
+  2. Jika `dt_seconds > 0` dan model memiliki fisika, memanggil `puppet.step_physics(dt.clamp(0.001, 0.05))` agar rambut, pita, kalung, dan rok ikut berayun alami.
   3. Memanggil `puppet.update()` dan mengumpulkan seluruh `drawables` aktif beserta set unik `mask_geometries` yang dibutuhkan oleh clipping mask.
 
 ---
@@ -316,7 +319,10 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 - Mengelola `EditorUiState` via `StateFlow` yang dikonsumsi secara reaktif oleh Compose.
 - **Undo/Redo Stack:** Menyimpan hingga 30 snapshot `CostumeProject` pada `undoStack` dan `redoStack`.
 - **Debounced Session Sync:** Saat gesture sentuh mengubah transformasi item secara kontinu (`transformSelectedItem`), pembaruan UI terjadi seketika tanpa mencatat setiap piksel ke undo stack dan menunda sinkronisasi ulang model Rust selama `120ms` (`debounceMs`) agar interaksi layar tetap mulus.
-- **Animasi Idle Preview (`buildIdlePreviewParams`):** Menghasilkan gerakan sinusoidal halus pada napas (`PARAM_BREATH`), kepala (`PARAM_ANGLE_X/Y/Z`), badan (`PARAM_BODY_ANGLE_X/Y`), bahu, dan siku saat tombol putar di bilah atas aktif.
+- **Pemutar Animasi Bawaan (`.motion3.json`) & Idle Preview (`MotionClipPlayer.kt`, `EditorViewModel.kt`):**
+  - Saat proyek dibuka, `MotionClipLoader` membaca seluruh klip animasi yang direferensikan di `FileReferences.Motions` pada `model3.json` dan mengevaluasi kurva Cubism 3/4 (Linear, Cubic Bezier, Stepped, InverseStepped) secara *real-time*.
+  - Tombol Putar (`▶`) di bilah atas otomatis memutar animasi *Idle/Wait* bawaan karakter bila tersedia (atau *fallback* ke gerak prosedural sinusoidal napas, kepala, badan, bahu, siku, tangan, dan kedipan mata).
+  - Tombol *Taruh di Tengah Bagian Target* (`snapSelectedToCenter`) otomatis memusatkan item ke `PartHead`, `PartNeck`, `PartArmR`, `PartArmL`, atau `PartUpperBody` sesuai target gerak item yang dipilih.
 
 ### 6.4 Antarmuka Pengguna & Kamus Istilah Awam (`ui/`)
 - **`ProjectListScreen.kt`**: Daftar kostum tersimpan, impor paket ZIP baru, duplikasi proyek, dan hapus proyek.
@@ -327,9 +333,9 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
   - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Paling Dpn`, atau pemilih bebas `DrawOrderPartPickerDialog`).
   - Pilihan kelenturan lipatan (`Lipatan Ringan`, `Normal`, `Sangat Halus`), naik/turun urutan, balik kiri-kanan, skala/putar presisi, dan reset posisi.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
-- **`MotionTestTab.kt`**: Slider pose manual untuk menguji hasil pengikatan gerak kostum baru + tombol *Cek Hasil Akhir* untuk membuka validator WebView.
+- **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
 - **`ExportSheet.kt`**: Memilih nama file output dan resolusi kualitas gambar kostum (`1024` / `2048`), lalu menulis bundel `.zip` final melalui Android Storage Access Framework (`ActivityResultContracts.CreateDocument`).
-- **`UiLabels.kt`**: Kamus penerjemah identifier teknis Live2D (`Part*`, `ArtMesh*`, `PARAM_*`, `Deformer*`) ke label bahasa Indonesia yang intuitif dengan tetap mempertahankan indeks pencarian asli pada dialog pencarian.
+- **`UiLabels.kt`**: Kamus penerjemah identifier teknis Live2D (`Part*`, `ArtMesh*`, `PARAM_*`, `Deformer*`, nama file `.motion3.json`) ke label bahasa Indonesia yang intuitif, termasuk deteksi otomatis konflik sisi kiri/kanan pada deformer hasil *copy-paste*.
 
 ### 6.5 Validator Runtime Cubism 4 Offline (`WebViewValidatorDialog.kt`)
 - Menggunakan `androidx.webkit.WebViewAssetLoader` untuk menyajikan aset lokal dari `/assets/validator/` (`AssetsPathHandler`) dan folder hasil ekspor sementara (`/model/`, `InternalStoragePathHandler`) lewat origin aman `https://appassets.androidplatform.net` tanpa membuka akses file sembarangan (`allowFileAccess = false`).
@@ -347,7 +353,8 @@ Dijalankan dengan `cargo test -p costume_core --verbose`:
    - Verifikasi deteksi part/deformer/draw-order pada model asli (jika tersedia) serta model sintetis.
    - Uji fallback resolver saat sendi bahu tidak ada dan hanya tersedia sendi siku (`arm_chain_resolves_fallback_when_shoulder_missing`).
    - Uji **multi-joint elbow bending + moc3 roundtrip** (`arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3`): memverifikasi pangkal bahu tetap tertambat (`< 5.0` unit), ujung lengan baju ikut berayun saat siku digerakkan (`> 40.0` unit), dan mesh tetap terlihat di seluruh batas ekstrem kombinasi bahu + siku.
-4. **`session_and_psd.rs`**: Pengujian `PreviewSession`, evaluasi `FramePacket`, dan pembacaan/ekstraksi layer `.psd`.
+   - Uji resolusi rig model nyata bergaya Konofan (`konofan_style_copy_pasted_left_arm_ids_and_dedicated_neck_head_resolution`): memverifikasi lengan kiri dengan ID *copy-paste* `B_ARM_R_*`, penyaringan sakelar pose tangan diskret, resolusi `PartNeck`, serta pemilihan warp kepala penuh.
+4. **`session_and_psd.rs`**: Pengujian `PreviewSession`, pemuatan & persistensi `Character.physics3.json`, evaluasi `FramePacket`, dan pembacaan/ekstraksi layer `.psd`.
 
 ### Android (`android/app/src/test/java/.../ProjectRepositoryTest.kt`)
 Dijalankan dengan `gradle :app:testDebugUnitTest`:
@@ -355,6 +362,8 @@ Dijalankan dengan `gradle :app:testDebugUnitTest`:
 - `createSaveDuplicateAndDeleteProjectRoundtrip`: memastikan siklus simpan, muat, duplikasi (termasuk remapping path item), dan hapus proyek berjalan benar.
 - `parseFramePacketDecodesBinaryLayout`: memverifikasi parser Little-Endian `FramePacketDecoder`.
 - `flattenedTextureInZipIsRepairedAndMissingTextureIsRejected`: memverifikasi fitur auto-repair tekstur datar dan penolakan ZIP yang kehilangan tekstur.
+- `pngCropPixelRectAndAutoTrimComputeExpectedBounds` & `autoZoomViewRectFramesCropWithPaddingAndClampsToImageBounds`: memverifikasi pemotongan gambar PNG, auto-trim margin transparan, dan pembesaran otomatis area crop.
+- `motionClipEvaluatesLinearBezierSteppedAndLoopsFromModelDir` & `uiLabelsTranslateKonofanPartsParamsAndMisnamedArmDeformers`: memverifikasi pemutar klip `.motion3.json` dan kamus istilah awam termasuk koreksi nama deformer *copy-paste*.
 
 ---
 
