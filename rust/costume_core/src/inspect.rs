@@ -217,6 +217,13 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     }
 }
 
+#[derive(Debug, Clone, Default)]
+pub struct ArmRigChain {
+    pub top_deformer: Option<usize>,
+    pub joints: Vec<usize>,
+    pub arm_part: Option<usize>,
+}
+
 pub fn resolve_anchor_deformer(model: &Model, target: &AttachTarget) -> Option<usize> {
     resolve_anchor_with_custom(model, target, None)
 }
@@ -255,34 +262,382 @@ pub fn resolve_anchor_with_custom(
             &["neck", "collar", "upperbody"],
             &["arm", "hand", "foot"],
         ),
-        AttachTarget::ArmL => find_best_deformer(
+        AttachTarget::ArmL => find_best_deformer_inner(
             model,
             &["paramshoulderl", "paramshoulderlrotate"],
             &["arml", "leftarm", "shoulderl"],
             &["armr", "hand", "head", "body"],
+            true,
         )
         .or_else(|| {
-            find_best_deformer(
+            find_best_deformer_inner(
                 model,
                 &["paramarml", "paramarmlrotate", "paramarml1", "paramarml2"],
                 &["arml", "leftarm"],
                 &["armr", "hand", "head"],
+                true,
+            )
+        })
+        .or_else(|| {
+            find_best_deformer_inner(
+                model,
+                &[
+                    "paramshoulderl",
+                    "paramshoulderlrotate",
+                    "paramarml",
+                    "paramarmlrotate",
+                ],
+                &["arml", "leftarm", "shoulderl"],
+                &["armr", "hand", "head", "body"],
+                false,
             )
         }),
-        AttachTarget::ArmR => find_best_deformer(
+        AttachTarget::ArmR => find_best_deformer_inner(
             model,
             &["paramshoulderr", "paramshoulderrrotate"],
             &["armr", "rightarm", "shoulderr"],
             &["arml", "hand", "head", "body"],
+            true,
         )
         .or_else(|| {
-            find_best_deformer(
+            find_best_deformer_inner(
                 model,
                 &["paramarmr", "paramarmrrotate", "paramarmr1", "paramarmr2"],
                 &["armr", "rightarm"],
                 &["arml", "hand", "head"],
+                true,
+            )
+        })
+        .or_else(|| {
+            find_best_deformer_inner(
+                model,
+                &[
+                    "paramshoulderr",
+                    "paramshoulderrrotate",
+                    "paramarmr",
+                    "paramarmrrotate",
+                ],
+                &["armr", "rightarm", "shoulderr"],
+                &["arml", "hand", "head", "body"],
+                false,
             )
         }),
+    }
+}
+
+pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
+    let is_left = match target {
+        AttachTarget::ArmL => true,
+        AttachTarget::ArmR => false,
+        _ => return ArmRigChain::default(),
+    };
+
+    let side_arm_tokens: &[&str] = if is_left {
+        &[
+            "arml",
+            "leftarm",
+            "larm",
+            "shoulderl",
+            "leftshoulder",
+            "lshoulder",
+            "forearml",
+            "elbowl",
+            "wristl",
+            "sleevel",
+        ]
+    } else {
+        &[
+            "armr",
+            "rightarm",
+            "rarm",
+            "shoulderr",
+            "rightshoulder",
+            "rshoulder",
+            "forearmr",
+            "elbowr",
+            "wristr",
+            "sleever",
+        ]
+    };
+
+    let side_hand_tokens: &[&str] = if is_left {
+        &["handl", "lefthand", "lhand"]
+    } else {
+        &["handr", "righthand", "rhand"]
+    };
+
+    let opp_tokens: &[&str] = if is_left {
+        &[
+            "armr",
+            "rightarm",
+            "rarm",
+            "shoulderr",
+            "rightshoulder",
+            "rshoulder",
+            "forearmr",
+            "elbowr",
+            "wristr",
+            "sleever",
+            "handr",
+            "righthand",
+            "rhand",
+        ]
+    } else {
+        &[
+            "arml",
+            "leftarm",
+            "larm",
+            "shoulderl",
+            "leftshoulder",
+            "lshoulder",
+            "forearml",
+            "elbowl",
+            "wristl",
+            "sleevel",
+            "handl",
+            "lefthand",
+            "lhand",
+        ]
+    };
+
+    let side_param_tokens: &[&str] = if is_left {
+        &[
+            "paramshoulderl",
+            "paramarml",
+            "paramforearml",
+            "paramelbowl",
+            "paramwristl",
+            "paramhandl",
+        ]
+    } else {
+        &[
+            "paramshoulderr",
+            "paramarmr",
+            "paramforearmr",
+            "paramelbowr",
+            "paramwristr",
+            "paramhandr",
+        ]
+    };
+
+    let mut part_mesh_counts = vec![0usize; model.parts.len()];
+    for m in &model.art_meshes {
+        if let Some(pi) = m.parent_part.map(|v| v as usize)
+            && let Some(cnt) = part_mesh_counts.get_mut(pi)
+        {
+            *cnt += 1;
+        }
+    }
+
+    let mut best_part: Option<(i32, usize)> = None;
+    for (pi, part) in model.parts.iter().enumerate() {
+        let pid = normalize_id(&part.id);
+        if opp_tokens.iter().any(|t| pid.contains(t)) {
+            continue;
+        }
+        let mut score = if side_arm_tokens.iter().any(|t| pid.contains(t)) {
+            50
+        } else if side_hand_tokens.iter().any(|t| pid.contains(t)) {
+            20
+        } else {
+            continue;
+        };
+        if pid == if is_left { "partarml" } else { "partarmr" }
+            || pid == if is_left { "arml" } else { "armr" }
+        {
+            score += 25;
+        }
+        if part.visible && part.enabled {
+            score += 10;
+        }
+        if part_mesh_counts.get(pi).copied().unwrap_or(0) > 0 {
+            score += 15;
+        }
+        if best_part.is_none_or(|(bscore, _)| score > bscore) {
+            best_part = Some((score, pi));
+        }
+    }
+    let arm_part = best_part.map(|(_, pi)| pi);
+
+    let primary = resolve_anchor_deformer(model, target);
+    if model.deformers.is_empty() {
+        return ArmRigChain {
+            top_deformer: primary,
+            joints: Vec::new(),
+            arm_part,
+        };
+    }
+
+    let mut def_part_ids: Vec<HashSet<String>> = vec![HashSet::new(); model.deformers.len()];
+    let mut def_part_indices: Vec<HashSet<usize>> = vec![HashSet::new(); model.deformers.len()];
+    for m in &model.art_meshes {
+        let Some(pi) = m.parent_part.map(|v| v as usize) else {
+            continue;
+        };
+        let Some(part_name) = model.parts.get(pi).map(|p| normalize_id(&p.id)) else {
+            continue;
+        };
+        let mut at = m.parent_deformer;
+        let mut hops = 0usize;
+        while let Some(di) = at
+            && hops < model.deformers.len()
+        {
+            if let Some(set) = def_part_ids.get_mut(di as usize) {
+                set.insert(part_name.clone());
+            }
+            if let Some(idx_set) = def_part_indices.get_mut(di as usize) {
+                idx_set.insert(pi);
+            }
+            at = model
+                .deformers
+                .get(di as usize)
+                .and_then(|d| d.parent_deformer);
+            hops += 1;
+        }
+    }
+
+    let param_norm: Vec<String> = model
+        .parameters
+        .iter()
+        .map(|p| normalize_id(&p.id))
+        .collect();
+
+    let ancestors_root_to_self = |start: usize| -> Vec<usize> {
+        let mut chain = Vec::new();
+        let mut cur = Some(start);
+        let mut hops = 0usize;
+        while let Some(di) = cur
+            && hops < model.deformers.len()
+        {
+            chain.push(di);
+            cur = model
+                .deformers
+                .get(di)
+                .and_then(|d| d.parent_deformer.map(|p| p as usize));
+            hops += 1;
+        }
+        chain.reverse();
+        chain
+    };
+
+    let mut depth = vec![0usize; model.deformers.len()];
+    for (i, slot) in depth.iter_mut().enumerate() {
+        *slot = ancestors_root_to_self(i).len().saturating_sub(1);
+    }
+
+    let mut candidates: Vec<usize> = Vec::new();
+    for (di, def) in model.deformers.iter().enumerate() {
+        if !def.visible || !def.enabled {
+            continue;
+        }
+        let did = normalize_id(&def.id);
+        let has_opp_name = opp_tokens.iter().any(|t| did.contains(t))
+            || def.binding.axes.iter().any(|ax| {
+                param_norm
+                    .get(ax.parameter as usize)
+                    .is_some_and(|pid| opp_tokens.iter().any(|t| pid.contains(t)))
+            });
+        let subtree_has_opp = def_part_ids
+            .get(di)
+            .is_some_and(|set| set.iter().any(|p| opp_tokens.iter().any(|t| p.contains(t))));
+        if has_opp_name || subtree_has_opp {
+            continue;
+        }
+
+        let has_motion_axis = def.binding.axes.iter().any(|ax| {
+            model
+                .parameters
+                .get(ax.parameter as usize)
+                .is_some_and(|p| !p.blend_shape)
+        });
+        let is_primary = Some(di) == primary;
+        if !has_motion_axis && !is_primary {
+            continue;
+        }
+
+        let anc_chain = ancestors_root_to_self(di);
+        let under_primary = primary.is_some_and(|p| anc_chain.contains(&p));
+        let has_side_param = def.binding.axes.iter().any(|ax| {
+            let is_motion = model
+                .parameters
+                .get(ax.parameter as usize)
+                .is_some_and(|p| !p.blend_shape);
+            is_motion
+                && param_norm.get(ax.parameter as usize).is_some_and(|pid| {
+                    side_param_tokens
+                        .iter()
+                        .any(|tok| pid == tok || pid.starts_with(tok))
+                })
+        });
+        let has_side_name = side_arm_tokens.iter().any(|t| did.contains(t))
+            || side_hand_tokens.iter().any(|t| did.contains(t));
+        let owns_this_arm = def_part_indices
+            .get(di)
+            .is_some_and(|s| arm_part.is_some_and(|ap| s.contains(&ap)))
+            || def_part_ids.get(di).is_some_and(|s| {
+                s.iter()
+                    .any(|p| side_arm_tokens.iter().any(|t| p.contains(t)))
+            });
+        let subtree_has_non_arm = def_part_ids.get(di).is_some_and(|s| {
+            s.iter().any(|p| {
+                !side_arm_tokens.iter().any(|t| p.contains(t))
+                    && !side_hand_tokens.iter().any(|t| p.contains(t))
+            })
+        });
+
+        let keep = is_primary
+            || (under_primary && (owns_this_arm || has_side_param || has_side_name))
+            || (!subtree_has_non_arm && (owns_this_arm || has_side_param || has_side_name))
+            || (has_side_param && !subtree_has_non_arm);
+        if keep {
+            candidates.push(di);
+        }
+    }
+
+    if let Some(p) = primary {
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+        let p_ancs = ancestors_root_to_self(p);
+        // If `primary` has an ancestor deformer (e.g. Body), drop unrelated root-level strays
+        // so the LCA does not unnecessarily jump to canvas root.
+        if p_ancs.len() > 1 {
+            candidates.retain(|&c| {
+                if c == p {
+                    return true;
+                }
+                let c_ancs = ancestors_root_to_self(c);
+                c_ancs.contains(&p) || p_ancs.iter().any(|a| *a != c && c_ancs.contains(a))
+            });
+        }
+    }
+
+    candidates.sort_by_key(|&di| (depth.get(di).copied().unwrap_or(0), di));
+    candidates.dedup();
+    candidates.truncate(6);
+
+    let top_deformer = if let Some(&first) = candidates.first() {
+        let first_path = ancestors_root_to_self(first);
+        let mut lca = None;
+        for &anc in &first_path {
+            if candidates
+                .iter()
+                .all(|&c| ancestors_root_to_self(c).contains(&anc))
+            {
+                lca = Some(anc);
+            } else {
+                break;
+            }
+        }
+        lca.or(primary)
+    } else {
+        primary
+    };
+
+    ArmRigChain {
+        top_deformer,
+        joints: candidates,
+        arm_part,
     }
 }
 
@@ -298,6 +653,16 @@ fn find_best_deformer(
     param_tokens: &[&str],
     prefer_part_tokens: &[&str],
     avoid_part_tokens: &[&str],
+) -> Option<usize> {
+    find_best_deformer_inner(model, param_tokens, prefer_part_tokens, avoid_part_tokens, false)
+}
+
+fn find_best_deformer_inner(
+    model: &Model,
+    param_tokens: &[&str],
+    prefer_part_tokens: &[&str],
+    avoid_part_tokens: &[&str],
+    require_param_hit: bool,
 ) -> Option<usize> {
     if model.deformers.is_empty() {
         return None;
@@ -375,8 +740,12 @@ fn find_best_deformer(
             if let Some(pid) = param_norm.get(ax.parameter as usize) {
                 for (ti, tok) in param_tokens.iter().enumerate() {
                     if pid == tok || pid.starts_with(tok) {
-                        self_matched[ti] = true;
-                        chain_matched[ti] = true;
+                        if let Some(slot) = self_matched.get_mut(ti) {
+                            *slot = true;
+                        }
+                        if let Some(slot) = chain_matched.get_mut(ti) {
+                            *slot = true;
+                        }
                     }
                 }
             }
@@ -391,8 +760,10 @@ fn find_best_deformer(
                 for ax in &pdef.binding.axes {
                     if let Some(pid) = param_norm.get(ax.parameter as usize) {
                         for (ti, tok) in param_tokens.iter().enumerate() {
-                            if pid == tok || pid.starts_with(tok) {
-                                chain_matched[ti] = true;
+                            if (pid == tok || pid.starts_with(tok))
+                                && let Some(slot) = chain_matched.get_mut(ti)
+                            {
+                                *slot = true;
                             }
                         }
                     }
@@ -447,10 +818,13 @@ fn find_best_deformer(
         let d = depth.get(di).copied().unwrap_or(0) as i32;
         score -= d * 2;
 
-        if chain_hits > 0 || score >= 25 {
-            if best.is_none_or(|(bscore, _)| score > bscore) {
-                best = Some((score, di));
-            }
+        let qualifies = if require_param_hit {
+            chain_hits > 0
+        } else {
+            chain_hits > 0 || score >= 25
+        };
+        if qualifies && best.is_none_or(|(bscore, _)| score > bscore) {
+            best = Some((score, di));
         }
     }
 

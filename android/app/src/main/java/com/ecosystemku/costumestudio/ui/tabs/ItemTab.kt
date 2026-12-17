@@ -29,6 +29,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.ZoomIn
@@ -42,6 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.CostumeProject
+import com.ecosystemku.costumestudio.model.DeformerInfo
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.MeshPreset
@@ -140,7 +143,9 @@ fun ItemTab(
     }
 
     var anchorDialogItemId by remember { mutableStateOf<String?>(null) }
+    var deformerDialogItemId by remember { mutableStateOf<String?>(null) }
     val partIds = remember(summary) { summary?.parts?.map { it.id }.orEmpty() }
+    val deformers = remember(summary) { summary?.deformers.orEmpty() }
     val presets = remember(partIds) { buildLayerPresets(partIds) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -200,6 +205,7 @@ fun ItemTab(
                         isSelected = isSelected,
                         presets = presets,
                         hasParts = partIds.isNotEmpty(),
+                        hasDeformers = deformers.isNotEmpty(),
                         onSelect = { onSelectItem(if (isSelected) null else item.id) },
                         onToggleVisible = { onUpdateItem(item.id) { it.copy(visible = !it.visible) } },
                         onMoveUp = { onMoveOrder(item.id, -1) },
@@ -209,6 +215,7 @@ fun ItemTab(
                                 it.copy(attachTarget = target, targetDeformerId = null)
                             }
                         },
+                        onOpenDeformerPicker = { deformerDialogItemId = item.id },
                         onSetMesh = { preset -> onUpdateItem(item.id) { it.copy(meshPreset = preset) } },
                         onSetAnchor = { anchor ->
                             onUpdateItem(item.id) { it.copy(drawOrderAnchor = anchor) }
@@ -256,6 +263,115 @@ fun ItemTab(
             onDismiss = { anchorDialogItemId = null }
         )
     }
+
+    val deformerTargetItem = project.customItems.find { it.id == deformerDialogItemId }
+    if (deformerTargetItem != null && deformers.isNotEmpty()) {
+        DeformerPickerDialog(
+            currentDeformerId = deformerTargetItem.targetDeformerId,
+            deformers = deformers,
+            onSelect = { deformerId ->
+                onUpdateItem(deformerTargetItem.id) {
+                    it.copy(attachTarget = AttachTarget.CUSTOM, targetDeformerId = deformerId)
+                }
+                deformerDialogItemId = null
+            },
+            onDismiss = { deformerDialogItemId = null }
+        )
+    }
+}
+
+@Composable
+private fun DeformerPickerDialog(
+    currentDeformerId: String?,
+    deformers: List<DeformerInfo>,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var category by remember { mutableStateOf("Semua") }
+    var query by remember { mutableStateOf("") }
+
+    val filtered = remember(deformers, category, query) {
+        val q = query.trim()
+        deformers.filter { d ->
+            val hay = (d.id + " " + d.boundParams.joinToString(" ")).lowercase()
+            val matchesCat = when (category) {
+                "Lengan" -> listOf("arm", "shoulder", "elbow", "wrist", "hand", "sleeve").any { it in hay }
+                "Badan" -> listOf("body", "chest", "torso", "waist", "skirt", "breath", "neck").any { it in hay }
+                "Kepala" -> listOf("head", "face", "hair", "angle", "ear", "eye", "mouth").any { it in hay }
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() || hay.contains(q.lowercase())
+            matchesCat && matchesQuery
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Pilih Sendi / Deformer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf("Semua", "Lengan", "Badan", "Kepala").forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = { Text("Cari ID sendi / parameter...") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                ) {
+                    items(filtered, key = { it.index }) { def ->
+                        val isCurrent = currentDeformerId == def.id
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(def.id) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                "${def.id} (${def.kind})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (def.boundParams.isNotEmpty()) {
+                                Text(
+                                    def.boundParams.joinToString(", "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Composable
@@ -325,11 +441,13 @@ private fun ItemRowCard(
     isSelected: Boolean,
     presets: List<LayerPreset>,
     hasParts: Boolean,
+    hasDeformers: Boolean,
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onMoveUp: () -> Unit,
     onMoveDown: () -> Unit,
     onSetAttach: (AttachTarget) -> Unit,
+    onOpenDeformerPicker: () -> Unit,
     onSetMesh: (MeshPreset) -> Unit,
     onSetAnchor: (DrawOrderAnchor) -> Unit,
     onOpenCustomAnchorPicker: () -> Unit,
@@ -414,6 +532,25 @@ private fun ItemRowCard(
                         selected = item.attachTarget == target,
                         onClick = { onSetAttach(target) },
                         label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+                if (hasDeformers) {
+                    val customDefLabel = if (item.attachTarget == AttachTarget.CUSTOM && !item.targetDeformerId.isNullOrBlank()) {
+                        "Sendi: ${item.targetDeformerId}"
+                    } else {
+                        "Pilih Sendi..."
+                    }
+                    FilterChip(
+                        selected = item.attachTarget == AttachTarget.CUSTOM,
+                        onClick = onOpenDeformerPicker,
+                        label = {
+                            Text(
+                                customDefLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
             }
