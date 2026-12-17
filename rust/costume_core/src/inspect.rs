@@ -289,8 +289,11 @@ fn find_best_deformer(
 
     let param_norm: Vec<String> = model.parameters.iter().map(|p| normalize_id(&p.id)).collect();
 
-    // Map each deformer -> set of part IDs (normalized) used by meshes directly or indirectly under it.
+    // Map each deformer -> set of part IDs (normalized) used by meshes directly or indirectly under it,
+    // plus count of meshes directly parented to this deformer whose part matches prefer/avoid tokens.
     let mut def_parts: Vec<HashSet<String>> = vec![HashSet::new(); model.deformers.len()];
+    let mut direct_pref_meshes = vec![0i32; model.deformers.len()];
+    let mut direct_avoid_meshes = vec![0i32; model.deformers.len()];
     for m in &model.art_meshes {
         let Some(part_name) = m
             .parent_part
@@ -299,6 +302,19 @@ fn find_best_deformer(
         else {
             continue;
         };
+        if let Some(di) = m.parent_deformer.map(|v| v as usize) {
+            if prefer_part_tokens.iter().any(|tok| part_name.contains(tok))
+                && !avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
+                && let Some(cnt) = direct_pref_meshes.get_mut(di)
+            {
+                *cnt += 1;
+            }
+            if avoid_part_tokens.iter().any(|tok| part_name.contains(tok))
+                && let Some(cnt) = direct_avoid_meshes.get_mut(di)
+            {
+                *cnt += 1;
+            }
+        }
         let mut at = m.parent_deformer;
         let mut hops = 0usize;
         while let Some(di) = at
@@ -312,7 +328,7 @@ fn find_best_deformer(
         }
     }
 
-    // Also compute depth in deformer tree (prefer higher-level wrapper deformer when tied).
+    // Compute depth in deformer tree (prefer shallower wrapper deformers when tied).
     let mut depth = vec![0usize; model.deformers.len()];
     for i in 0..model.deformers.len() {
         let mut d = 0usize;
@@ -328,20 +344,53 @@ fn find_best_deformer(
         }
     }
 
+    const SUB_FEATURE_TOKENS: [&str; 8] =
+        ["eye", "brow", "mouth", "nose", "ear", "cheek", "tear", "sweat"];
+
     let mut best: Option<(i32, usize)> = None;
     for (di, def) in model.deformers.iter().enumerate() {
         let mut score = 0i32;
 
-        // Parameter binding match
-        let mut param_hits = 0i32;
+        // Distinct matching target parameter tokens on self and across ancestor chain.
+        let mut self_matched = vec![false; param_tokens.len()];
+        let mut chain_matched = vec![false; param_tokens.len()];
+
         for ax in &def.binding.axes {
             if let Some(pid) = param_norm.get(ax.parameter as usize) {
-                if param_tokens.iter().any(|tok| pid == tok || pid.starts_with(tok)) {
-                    param_hits += 1;
+                for (ti, tok) in param_tokens.iter().enumerate() {
+                    if pid == tok || pid.starts_with(tok) {
+                        self_matched[ti] = true;
+                        chain_matched[ti] = true;
+                    }
                 }
             }
         }
-        score += param_hits * 40;
+
+        let mut at = def.parent_deformer;
+        let mut hops = 0usize;
+        while let Some(pi) = at
+            && hops < model.deformers.len()
+        {
+            if let Some(pdef) = model.deformers.get(pi as usize) {
+                for ax in &pdef.binding.axes {
+                    if let Some(pid) = param_norm.get(ax.parameter as usize) {
+                        for (ti, tok) in param_tokens.iter().enumerate() {
+                            if pid == tok || pid.starts_with(tok) {
+                                chain_matched[ti] = true;
+                            }
+                        }
+                    }
+                }
+                at = pdef.parent_deformer;
+            } else {
+                break;
+            }
+            hops += 1;
+        }
+
+        let self_hits = self_matched.iter().filter(|&&b| b).count() as i32;
+        let chain_hits = chain_matched.iter().filter(|&&b| b).count() as i32;
+        score += chain_hits * 35 + self_hits * 15;
 
         // Deformer ID match
         let did = normalize_id(&def.id);
@@ -349,10 +398,20 @@ fn find_best_deformer(
             score += 25;
         }
         if avoid_part_tokens.iter().any(|tok| did.contains(tok)) {
-            score -= 30;
+            score -= 35;
+        }
+        if SUB_FEATURE_TOKENS
+            .iter()
+            .any(|tok| did.contains(tok) && !prefer_part_tokens.iter().any(|pt| pt.contains(tok)))
+        {
+            score -= 40;
         }
 
-        // Owned part IDs match
+        // Direct mesh ownership and subtree part IDs match
+        let d_pref = direct_pref_meshes.get(di).copied().unwrap_or(0).min(6);
+        let d_avoid = direct_avoid_meshes.get(di).copied().unwrap_or(0).min(4);
+        score += d_pref * 8 - d_avoid * 12;
+
         if let Some(parts) = def_parts.get(di) {
             let pref_hits = parts
                 .iter()
@@ -362,18 +421,17 @@ fn find_best_deformer(
                 .iter()
                 .filter(|p| avoid_part_tokens.iter().any(|tok| p.contains(tok)))
                 .count() as i32;
-            score += pref_hits * 15;
+            score += pref_hits * 12;
             score -= avoid_hits * 10;
         }
 
-        // Slightly prefer Rotation/Warp over Bone, and shallower parent deformers
         if matches!(def.kind, DeformerKind::Warp(_) | DeformerKind::Rotation(_)) {
             score += 5;
         }
         let d = depth.get(di).copied().unwrap_or(0) as i32;
-        score -= d;
+        score -= d * 2;
 
-        if param_hits > 0 || score >= 25 {
+        if chain_hits > 0 || score >= 25 {
             if best.is_none_or(|(bscore, _)| score > bscore) {
                 best = Some((score, di));
             }

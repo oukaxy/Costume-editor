@@ -27,6 +27,56 @@ fn inspect_real_rem_swimsuit_if_present() {
     assert!(body.is_some(), "expected body deformer on rem_swimsuit");
     assert_ne!(head, body, "head and body anchors should map to different deformers");
     assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Root), None);
+
+    // Verify Head anchor actually responds to both PARAM_ANGLE_X and PARAM_ANGLE_Y (via ancestor chain + warp).
+    let measure_delta = |di: usize, cx: f32, cy: f32, param_id: &str, val: f32| -> f32 {
+        let mut m = model.clone();
+        let mesh = ayatsuri_format::model::ArtMesh {
+            id: "VerifyMesh".into(),
+            parent_part: None,
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: ayatsuri_format::model::Blend::NORMAL,
+            vertex_count: 1,
+            uvs: vec![0.5, 0.5],
+            indices: vec![0],
+            masks: vec![],
+            clip_group: None,
+            clip_inherit: false,
+            binding: ayatsuri_format::model::Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![500.0],
+            positions: vec![cx, cy],
+            blend_shapes: vec![],
+            multiply: vec![],
+            screen: vec![],
+            skin: None,
+        };
+        let mi = ayatsuri_core::edit::insert_art_mesh(&mut m, mesh, None, None);
+        ayatsuri_core::edit::set_parent(&mut m, ayatsuri_core::edit::Child::Mesh(mi), Some(di));
+        let mut p = ayatsuri_core::Puppet::new(m.clone());
+        p.update();
+        let r0 = p.mesh_geometry(mi).unwrap().positions.to_vec();
+        if let Some(pi) = m.parameters.iter().position(|x| x.id == param_id) {
+            p.set_value(pi, val);
+        }
+        p.update();
+        let r1 = p.mesh_geometry(mi).unwrap().positions.to_vec();
+        ((r1[0] - r0[0]).powi(2) + (r1[1] - r0[1]).powi(2)).sqrt()
+    };
+
+    let head_idx = head.unwrap();
+    let dx_head = measure_delta(head_idx, 0.0, -1470.0, "PARAM_ANGLE_X", 30.0);
+    let dy_head = measure_delta(head_idx, 0.0, -1470.0, "PARAM_ANGLE_Y", 30.0);
+    assert!(dx_head > 20.0, "Head anchor must deform on PARAM_ANGLE_X, got {dx_head}");
+    assert!(dy_head > 10.0, "Head anchor must deform on PARAM_ANGLE_Y, got {dy_head}");
+
+    let body_idx = body.unwrap();
+    let dx_body = measure_delta(body_idx, 0.0, -740.0, "PARAM_BODY_ANGLE_X", 10.0);
+    assert!(dx_body > 20.0, "Body anchor must deform on PARAM_BODY_ANGLE_X, got {dx_body}");
 }
 
 #[test]
