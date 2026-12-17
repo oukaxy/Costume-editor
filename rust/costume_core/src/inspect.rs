@@ -734,7 +734,7 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
         }
 
         // When `primary` and its descendants form a clean Rotation skeleton (e.g. Shoulder -> Elbow -> Wrist),
-        // drop redundant leaf Warp deformers whose parameters are already driven by `primary` or its ancestors,
+        // drop sibling leaf Warp deformers (local skin-correction warps that do not parent any other joint)
         // so the bone chain stays monotonic and smooth.
         let rot_count = candidates
             .iter()
@@ -746,25 +746,16 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
             })
             .count();
         if rot_count >= 2 {
-            let mut primary_and_anc_params: HashSet<u32> = HashSet::new();
-            for &anc in &p_ancs {
-                if let Some(def) = model.deformers.get(anc) {
-                    for ax in &def.binding.axes {
-                        primary_and_anc_params.insert(ax.parameter);
-                    }
-                }
-            }
+            let snapshot = candidates.clone();
             candidates.retain(|&c| {
                 if c == p {
                     return true;
                 }
                 match model.deformers.get(c) {
-                    Some(def) if matches!(def.kind, DeformerKind::Rotation(_)) => true,
-                    Some(def) => def
-                        .binding
-                        .axes
+                    Some(def) if !matches!(def.kind, DeformerKind::Warp(_)) => true,
+                    Some(_) => snapshot
                         .iter()
-                        .any(|ax| !primary_and_anc_params.contains(&ax.parameter)),
+                        .any(|&other| other != c && ancestors_root_to_self(other).contains(&c)),
                     None => false,
                 }
             });
