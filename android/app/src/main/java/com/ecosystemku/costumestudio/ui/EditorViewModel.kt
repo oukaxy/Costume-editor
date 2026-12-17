@@ -30,6 +30,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import kotlin.math.sin
 
 data class EditorUiState(
     val projects: List<CostumeProject> = emptyList(),
@@ -47,7 +48,8 @@ data class EditorUiState(
     val psdImportPath: String? = null,
     val psdLayers: List<PsdLayerInfo> = emptyList(),
     val exportReport: ExportReport? = null,
-    val validatorModelDir: String? = null
+    val validatorModelDir: String? = null,
+    val isPreviewPlaying: Boolean = false
 )
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
@@ -65,11 +67,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var currentParams: Map<String, Float> = emptyMap()
 
+    @Volatile
+    private var previewPlaying: Boolean = false
+
+    @Volatile
+    private var previewTimeSec: Float = 0f
+
     private var applyJob: Job? = null
 
     val previewRenderer = Live2DPreviewRenderer { dt ->
         val h = sessionHandle
-        if (h == 0L) null else CostumeCoreBridge.evaluateFrame(h, currentParams, dt)
+        if (h == 0L) {
+            null
+        } else {
+            val params = if (previewPlaying) {
+                previewTimeSec += dt
+                buildIdlePreviewParams(previewTimeSec)
+            } else {
+                currentParams
+            }
+            CostumeCoreBridge.evaluateFrame(h, params, dt)
+        }
     }
 
     fun refreshProjects() {
@@ -168,6 +186,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     sessionHandle = handle
                     val defaults = summary.parameters.associate { it.id to it.default }
                     currentParams = defaults
+                    previewPlaying = false
+                    previewTimeSec = 0f
                     _uiState.update {
                         it.copy(
                             activeProject = project,
@@ -178,7 +198,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             canUndo = false,
                             canRedo = false,
                             isBusy = false,
-                            busyMessage = null
+                            busyMessage = null,
+                            isPreviewPlaying = false
                         )
                     }
                 },
@@ -197,6 +218,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeEditor() {
         applyJob?.cancel()
+        previewPlaying = false
+        previewTimeSec = 0f
         viewModelScope.launch(Dispatchers.IO) {
             destroySessionLocked()
         }
@@ -205,6 +228,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeProject = null,
                 modelSummary = null,
                 selectedItemId = null,
+                isPreviewPlaying = false,
                 projects = repo.listProjects()
             )
         }
@@ -231,17 +255,48 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(selectedItemId = itemId) }
     }
 
+    fun togglePreviewPlay() {
+        val next = !previewPlaying
+        if (next) previewTimeSec = 0f
+        previewPlaying = next
+        _uiState.update { it.copy(isPreviewPlaying = next) }
+    }
+
+    private fun buildIdlePreviewParams(t: Float): Map<String, Float> {
+        val base = currentParams
+        if (base.isEmpty()) return base
+        val out = base.toMutableMap()
+        fun setIfPresent(value: Float, vararg ids: String) {
+            for (k in base.keys) {
+                if (ids.any { it.equals(k, ignoreCase = true) }) {
+                    out[k] = value
+                }
+            }
+        }
+        setIfPresent(sin(t * 2.2f) * 0.5f + 0.5f, "PARAM_BREATH", "ParamBreath")
+        setIfPresent(sin(t * 1.15f) * 20f, "PARAM_ANGLE_X", "ParamAngleX")
+        setIfPresent(sin(t * 0.85f) * 10f, "PARAM_ANGLE_Y", "ParamAngleY")
+        setIfPresent(sin(t * 0.7f) * 7f, "PARAM_ANGLE_Z", "ParamAngleZ")
+        setIfPresent(sin(t * 0.9f) * 8f, "PARAM_BODY_ANGLE_X", "ParamBodyAngleX")
+        setIfPresent(sin(t * 1.1f) * 4f, "PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")
+        setIfPresent(sin(t * 1.3f) * 6f, "PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")
+        setIfPresent(-sin(t * 1.3f) * 6f, "PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")
+        return out
+    }
+
     fun setParamValue(paramId: String, value: Float) {
+        previewPlaying = false
         val next = currentParams.toMutableMap()
         next[paramId] = value
         currentParams = next
-        _uiState.update { it.copy(paramValues = next) }
+        _uiState.update { it.copy(paramValues = next, isPreviewPlaying = false) }
     }
 
     fun resetPoseNeutral() {
+        previewPlaying = false
         val defaults = _uiState.value.modelSummary?.parameters?.associate { it.id to it.default } ?: return
         currentParams = defaults
-        _uiState.update { it.copy(paramValues = defaults) }
+        _uiState.update { it.copy(paramValues = defaults, isPreviewPlaying = false) }
     }
 
     fun togglePartHidden(partId: String) {

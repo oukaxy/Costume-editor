@@ -82,7 +82,12 @@ fun WebViewValidatorDialog(
                                 "ValidatorBridge"
                             )
                             webChromeClient = object : WebChromeClient() {
-                                override fun onConsoleMessage(cm: ConsoleMessage): Boolean = true
+                                override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
+                                    if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                                        post { statusText = "WebView Error: ${cm.message()}" }
+                                    }
+                                    return true
+                                }
                             }
                             webViewClient = object : WebViewClient() {
                                 override fun shouldInterceptRequest(

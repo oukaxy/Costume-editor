@@ -9,9 +9,10 @@ Jetpack Compose + Material 3 + OpenGL ES 3.0 frontend for Rem Costume Studio.
 - `gl/Live2DPreviewRenderer.kt` & `Live2DPreviewView.kt`: OpenGL ES 3.0 renderer (alpha masks, additive/multiply blends) + touch transform gestures & gizmo overlay.
 - `ui/`: `ProjectListScreen`, `EditorScreen`, `tabs/{ItemTab,PartTab (per-part & per-mesh visibility),MotionTestTab}`, `PsdLayerPickerDialog`, `ExportSheet`, `WebViewValidatorDialog`.
 
-## Build
+## Build & Signing
 
-Requires `arm64-v8a/libcostume_core.so` in `app/src/main/jniLibs/arm64-v8a/` (built via `rust/` or CI):
+Requires `arm64-v8a/libcostume_core.so` in `app/src/main/jniLibs/arm64-v8a/` (built via `rust/` or CI).
+Debug builds sign with the committed `app/debug.keystore` (PKCS12, alias `androiddebugkey`, pass `android`) so CI APK updates install cleanly over existing builds without uninstalling:
 
 ```bash
 gradle :app:testDebugUnitTest :app:assembleDebug --no-daemon

@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,8 +90,16 @@ fun EditorScreen(
                     IconButton(onClick = viewModel::redo, enabled = state.canRedo) {
                         Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
                     }
-                    IconButton(onClick = { selectedTab = 2 }) {
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Uji Gerak")
+                    IconButton(onClick = viewModel::togglePreviewPlay) {
+                        Icon(
+                            if (state.isPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
+                            contentDescription = if (state.isPreviewPlaying) "Hentikan Preview" else "Putar Preview",
+                            tint = if (state.isPreviewPlaying) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
                     }
                     IconButton(onClick = { showExportSheet = true }) {
                         Icon(Icons.Default.Download, contentDescription = "Export ZIP")

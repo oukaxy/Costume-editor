@@ -16,24 +16,35 @@
   <script>
     (async function () {
       const bridge = window.ValidatorBridge;
+      const reportError = (err) => {
+        const msg = err && err.message ? err.message : String(err);
+        bridge?.onStatus('Error Cubism 4: ' + msg);
+      };
+      window.addEventListener('error', (e) => reportError(e.error || e.message));
+      window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
       try {
         if (window.PIXI && window.PixiLive2dDisplay) {
           window.PIXI.live2d = window.PixiLive2dDisplay;
         }
         const canvas = document.getElementById('stage');
+        const w = Math.max(240, window.innerWidth || canvas.clientWidth || 320);
+        const h = Math.max(240, window.innerHeight || canvas.clientHeight || 340);
         const app = new PIXI.Application({
           view: canvas,
-          width: window.innerWidth || 320,
-          height: window.innerHeight || 340,
+          width: w,
+          height: h,
           backgroundAlpha: 0,
           antialias: true,
           autoDensity: true,
           resolution: Math.min(window.devicePixelRatio || 1, 2)
         });
         const model = await PIXI.live2d.Live2DModel.from('/model/Character.model3.json', {
-          autoInteract: false
+          autoInteract: false,
+          idleMotionGroup: 'none'
         });
-        const scale = Math.min(app.screen.width / model.width, app.screen.height / model.height) * 0.9;
+        const mw = Math.max(1, model.width || 1000);
+        const mh = Math.max(1, model.height || 1000);
+        const scale = Math.min(app.screen.width / mw, app.screen.height / mh) * 0.9;
         model.scale.set(scale);
         model.anchor.set(0.5, 0.5);
         model.x = app.screen.width * 0.5;
@@ -47,13 +58,14 @@
           if (core) {
             core.setParameterValueById('PARAM_ANGLE_X', Math.sin(t) * 20);
             core.setParameterValueById('PARAM_BODY_ANGLE_X', Math.sin(t * 0.7) * 8);
+            core.setParameterValueById('PARAM_BREATH', Math.sin(t * 1.4) * 0.5 + 0.5);
           }
         });
 
         const texCount = (model.textures || []).length;
         bridge?.onStatus('Valid Cubism 4 OK (' + texCount + ' halaman tekstur)');
       } catch (err) {
-        bridge?.onStatus('Error Cubism 4: ' + (err && err.message ? err.message : String(err)));
+        reportError(err);
       }
     })();
   </script>
