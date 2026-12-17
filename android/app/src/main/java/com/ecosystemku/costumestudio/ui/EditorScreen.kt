@@ -85,15 +85,15 @@ fun EditorScreen(
                 },
                 actions = {
                     IconButton(onClick = viewModel::undo, enabled = state.canUndo) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Urungkan")
                     }
                     IconButton(onClick = viewModel::redo, enabled = state.canRedo) {
-                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo")
+                        Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Ulangi")
                     }
                     IconButton(onClick = viewModel::togglePreviewPlay) {
                         Icon(
                             if (state.isPreviewPlaying) Icons.Default.Stop else Icons.Default.PlayArrow,
-                            contentDescription = if (state.isPreviewPlaying) "Hentikan Preview" else "Putar Preview",
+                            contentDescription = if (state.isPreviewPlaying) "Hentikan Gerakan" else "Gerakkan Karakter",
                             tint = if (state.isPreviewPlaying) {
                                 MaterialTheme.colorScheme.primary
                             } else {
@@ -102,7 +102,7 @@ fun EditorScreen(
                         )
                     }
                     IconButton(onClick = { showExportSheet = true }) {
-                        Icon(Icons.Default.Download, contentDescription = "Export ZIP")
+                        Icon(Icons.Default.Download, contentDescription = "Simpan Hasil (ZIP)")
                     }
                 }
             )
@@ -144,14 +144,14 @@ fun EditorScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                "Mode Geser: ${selectedItem.name} • Ketuk untuk Kamera",
+                                "Menggeser: ${selectedItem.name} • Ketuk untuk Geser Layar",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Spacer(Modifier.width(6.dp))
                             Icon(
                                 Icons.Default.Close,
-                                contentDescription = "Mode Kamera",
+                                contentDescription = "Geser Layar",
                                 tint = Color.White
                             )
                         }
@@ -166,14 +166,14 @@ fun EditorScreen(
                         .padding(10.dp)
                 ) {
                     FilledTonalIconButton(onClick = viewModel::toggleGizmo) {
-                        Icon(Icons.Default.OpenWith, contentDescription = "Toggle Gizmo")
+                        Icon(Icons.Default.OpenWith, contentDescription = "Tampilkan/Sembunyikan Kotak Pengatur")
                     }
                     FilledTonalIconButton(onClick = viewModel::resetCamera) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Reset Zoom Kamera")
+                        Icon(Icons.Default.Refresh, contentDescription = "Kembalikan Posisi Layar")
                     }
                     if (selectedItem != null) {
                         FilledTonalIconButton(onClick = viewModel::snapSelectedToCenter) {
-                            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Snap ke Tengah")
+                            Icon(Icons.Default.CenterFocusStrong, contentDescription = "Taruh di Tengah Badan")
                         }
                     }
                 }
@@ -196,12 +196,12 @@ fun EditorScreen(
                         Tab(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            text = { Text("Part Asli") }
+                            text = { Text("Bagian Asli") }
                         )
                         Tab(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
-                            text = { Text("Uji Gerak") }
+                            text = { Text("Tes Gerak") }
                         )
                     }
 

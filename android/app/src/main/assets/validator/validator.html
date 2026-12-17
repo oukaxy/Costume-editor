@@ -18,7 +18,7 @@
       const bridge = window.ValidatorBridge;
       const reportError = (err) => {
         const msg = err && err.message ? err.message : String(err);
-        bridge?.onStatus('Error Cubism 4: ' + msg);
+        bridge?.onStatus('Gagal memuat hasil: ' + msg);
       };
       window.addEventListener('error', (e) => reportError(e.error || e.message));
       window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
@@ -63,7 +63,7 @@
         });
 
         const texCount = (model.textures || []).length;
-        bridge?.onStatus('Valid Cubism 4 OK (' + texCount + ' halaman tekstur)');
+        bridge?.onStatus('Hasil siap dipakai! (' + texCount + ' lembar gambar)');
       } catch (err) {
         reportError(err);
       }

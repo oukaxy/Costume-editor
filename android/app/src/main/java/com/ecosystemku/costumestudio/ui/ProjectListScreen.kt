@@ -81,7 +81,7 @@ fun ProjectListScreen(
                     Column {
                         Text("Rem Costume Studio", fontWeight = FontWeight.SemiBold)
                         Text(
-                            "Live2D .moc3 Costume Modder",
+                            "Aplikasi Ganti Baju Karakter",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -113,12 +113,12 @@ fun ProjectListScreen(
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        "Belum ada draf kostum",
+                        "Belum ada kostum tersimpan",
                         style = MaterialTheme.typography.titleMedium
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        "Impor paket model dasar (.zip berisi Character.model3.json + Character.moc3) untuk mulai mengganti baju dan menambahkan aksesoris.",
+                        "Masukkan file ZIP karakter untuk mulai mengganti baju dan memasang aksesoris.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -130,7 +130,7 @@ fun ProjectListScreen(
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
-                        Text("Buat Kostum Baru (Import ZIP)")
+                        Text("Buat Kostum Baru (Pilih File ZIP)")
                     }
                 }
             }
@@ -157,7 +157,7 @@ fun ProjectListScreen(
     if (pendingZipUri != null) {
         AlertDialog(
             onDismissRequest = { pendingZipUri = null },
-            title = { Text("Nama Proyek Kostum") },
+            title = { Text("Nama Kostum") },
             text = {
                 OutlinedTextField(
                     value = newProjectName,
@@ -175,7 +175,7 @@ fun ProjectListScreen(
                         onCreateFromZip(newProjectName.trim().ifBlank { "Kostum Baru" }, uri)
                     }
                 ) {
-                    Text("Buat Proyek")
+                    Text("Mulai Edit")
                 }
             },
             dismissButton = {
@@ -190,8 +190,8 @@ fun ProjectListScreen(
         val target = deleteCandidate!!
         AlertDialog(
             onDismissRequest = { deleteCandidate = null },
-            title = { Text("Hapus Draf?") },
-            text = { Text("Draf \"${target.name}\" beserta aset lokalnya akan dihapus permanen.") },
+            title = { Text("Hapus Kostum Ini?") },
+            text = { Text("Kostum \"${target.name}\" dan semua gambarnya akan dihapus permanen.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -256,7 +256,7 @@ private fun ProjectCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "${project.customItems.size} item kustom • ${project.hiddenPartIds.size} part disembunyikan",
+                    "${project.customItems.size} tempelan • ${project.hiddenPartIds.size} bagian disembunyikan",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

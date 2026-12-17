@@ -32,6 +32,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.ecosystemku.costumestudio.model.ArtMeshInfo
 import com.ecosystemku.costumestudio.model.PartInfo
+import com.ecosystemku.costumestudio.ui.friendlyMeshName
+import com.ecosystemku.costumestudio.ui.friendlyPartName
 
 @Composable
 fun PartTab(
@@ -97,18 +99,18 @@ fun PartTab(
                                 IconButton(onClick = { expandedParts[part.index] = !isExpanded }) {
                                     Icon(
                                         if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = if (isExpanded) "Tutup mesh" else "Lihat mesh"
+                                        contentDescription = if (isExpanded) "Tutup rincian" else "Lihat rincian"
                                     )
                                 }
                             } else {
                                 Spacer(Modifier.width(12.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(part.id, style = MaterialTheme.typography.bodyMedium)
+                                Text(friendlyPartName(part.id), style = MaterialTheme.typography.bodyMedium)
                                 val hiddenSuffix =
-                                    if (hiddenChildCount > 0) " • $hiddenChildCount mesh off" else ""
+                                    if (hiddenChildCount > 0) " • $hiddenChildCount disembunyikan" else ""
                                 Text(
-                                    "${part.meshCount} mesh • order ${part.minDrawOrder.toInt()}..${part.maxDrawOrder.toInt()}$hiddenSuffix",
+                                    "${part.meshCount} potongan • urutan lapis ${part.minDrawOrder.toInt()}–${part.maxDrawOrder.toInt()}$hiddenSuffix",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -139,11 +141,11 @@ fun PartTab(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                mesh.id,
+                                                friendlyMeshName(mesh.id),
                                                 style = MaterialTheme.typography.bodySmall
                                             )
                                             Text(
-                                                "order ${mesh.drawOrder.toInt()}",
+                                                "urutan lapis ${mesh.drawOrder.toInt()}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -154,7 +156,7 @@ fun PartTab(
                                         ) {
                                             Icon(
                                                 if (meshHidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                                contentDescription = if (meshHidden) "Tampilkan mesh" else "Sembunyikan mesh",
+                                                contentDescription = if (meshHidden) "Tampilkan potongan" else "Sembunyikan potongan",
                                                 tint = if (meshHidden) {
                                                     MaterialTheme.colorScheme.outline
                                                 } else {

@@ -37,7 +37,7 @@ fun PsdLayerPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pilih Layer PSD (${layers.size})") },
+        title = { Text("Pilih Bagian dari File PSD (${layers.size})") },
         text = {
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -76,7 +76,7 @@ fun PsdLayerPickerDialog(
                     onConfirm(selected)
                 }
             ) {
-                Text("Impor Terpilih")
+                Text("Masukkan yang Dipilih")
             }
         },
         dismissButton = {

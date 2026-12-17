@@ -108,11 +108,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun createProjectFromZip(name: String, uri: Uri) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Mengimpor model ZIP...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membuka paket karakter (ZIP)...") }
             val result = withContext(Dispatchers.IO) {
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { stream ->
                     repo.createProjectFromZip(name, stream)
-                } ?: Result.failure(IllegalStateException("Tidak dapat membuka file ZIP"))
+                } ?: Result.failure(IllegalStateException("File ZIP tidak bisa dibuka"))
             }
             result.fold(
                 onSuccess = { project ->
@@ -130,7 +130,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Gagal impor ZIP"
+                            errorMessage = err.message ?: "Gagal membuka file ZIP"
                         )
                     }
                 }
@@ -154,7 +154,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openProject(project: CostumeProject) {
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Memuat rig .moc3...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Memuat karakter...") }
             undoStack.clear()
             redoStack.clear()
 
@@ -163,7 +163,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val handle = CostumeCoreBridge.createSession(project.baseModelDir)
                 if (handle == 0L) {
                     return@withContext Result.failure<Pair<Long, ModelSummary>>(
-                        IllegalStateException("Gagal membuka model di ${project.baseModelDir}")
+                        IllegalStateException("Gagal membuka data karakter")
                     )
                 }
                 val summary = CostumeCoreBridge.getSessionSummary(handle).getOrElse {
@@ -208,7 +208,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Gagal membuka proyek"
+                            errorMessage = err.message ?: "Gagal membuka kostum"
                         )
                     }
                 }
@@ -341,7 +341,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun importPngItem(uri: Uri) {
         val proj = _uiState.value.activeProject ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Memproses gambar PNG...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan gambar...") }
             val res = withContext(Dispatchers.IO) {
                 val itemsDir = repo.itemsDir(proj.id)
                 val itemId = UUID.randomUUID().toString().take(8)
@@ -392,7 +392,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Gagal memproses PNG"
+                            errorMessage = err.message ?: "Gagal menyiapkan gambar"
                         )
                     }
                 }
@@ -403,7 +403,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun openPsdPicker(uri: Uri) {
         val proj = _uiState.value.activeProject ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Membaca layer .psd...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Membaca isi file PSD...") }
             val res = withContext(Dispatchers.IO) {
                 val psdTemp = File(repo.itemsDir(proj.id), "import_source.psd")
                 getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
@@ -429,7 +429,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Gagal membaca PSD"
+                            errorMessage = err.message ?: "Gagal membaca file PSD"
                         )
                     }
                 }
@@ -449,7 +449,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (selectedIndices.isEmpty()) return
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Mengekstrak layer PSD...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Mengambil gambar dari file PSD...") }
             val res = withContext(Dispatchers.IO) {
                 val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
                 CostumeCoreBridge.extractPsdLayers(
@@ -492,7 +492,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Gagal ekstrak PSD"
+                            errorMessage = err.message ?: "Gagal mengambil gambar dari PSD"
                         )
                     }
                 }
@@ -625,14 +625,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun exportToSafUri(uri: Uri, atlasSize: Int) {
         val proj = _uiState.value.activeProject ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Mengekspor .moc3 v4.2 & paket .zip...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyimpan kostum ke file ZIP...") }
             val res = withContext(Dispatchers.IO) {
                 val updated = repo.saveProject(proj.copy(maxAtlasSize = atlasSize))
                 val tmpZip = File(getApplication<Application>().cacheDir, "${updated.id}_export.zip")
                 CostumeCoreBridge.exportZip(updated.baseModelDir, updated, tmpZip.absolutePath).map { report ->
                     getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
                         tmpZip.inputStream().use { inp -> inp.copyTo(out) }
-                    } ?: error("Tidak dapat menulis ke tujuan SAF")
+                    } ?: error("Gagal menyimpan file ke folder tujuan")
                     tmpZip.delete()
                     report
                 }
@@ -652,7 +652,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Ekspor gagal"
+                            errorMessage = err.message ?: "Gagal menyimpan kostum"
                         )
                     }
                 }
@@ -663,7 +663,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun runCubismWebValidator() {
         val proj = _uiState.value.activeProject ?: return
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan pratinjau Cubism 4...") }
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan pratinjau hasil akhir...") }
             val res = withContext(Dispatchers.IO) {
                 val valDir = File(getApplication<Application>().filesDir, "validator_model")
                 valDir.deleteRecursively()
@@ -686,7 +686,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             isBusy = false,
                             busyMessage = null,
-                            errorMessage = err.message ?: "Validasi gagal"
+                            errorMessage = err.message ?: "Pratinjau gagal dimuat"
                         )
                     }
                 }

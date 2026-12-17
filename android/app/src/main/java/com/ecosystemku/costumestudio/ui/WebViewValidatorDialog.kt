@@ -36,11 +36,11 @@ fun WebViewValidatorDialog(
     modelDirPath: String,
     onDismiss: () -> Unit
 ) {
-    var statusText by remember { mutableStateOf("Memuat di Cubism 4 WebView...") }
+    var statusText by remember { mutableStateOf("Menyiapkan pratinjau karakter...") }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Validasi Runtime Cubism 4") },
+        title = { Text("Pratinjau Hasil Akhir") },
         text = {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(statusText, style = MaterialTheme.typography.labelMedium)
@@ -84,7 +84,7 @@ fun WebViewValidatorDialog(
                             webChromeClient = object : WebChromeClient() {
                                 override fun onConsoleMessage(cm: ConsoleMessage): Boolean {
                                     if (cm.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                                        post { statusText = "WebView Error: ${cm.message()}" }
+                                        post { statusText = "Gagal menampilkan pratinjau: ${cm.message()}" }
                                     }
                                     return true
                                 }

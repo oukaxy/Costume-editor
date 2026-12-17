@@ -64,6 +64,10 @@ import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
+import com.ecosystemku.costumestudio.ui.friendlyDeformerKind
+import com.ecosystemku.costumestudio.ui.friendlyDeformerName
+import com.ecosystemku.costumestudio.ui.friendlyParamName
+import com.ecosystemku.costumestudio.ui.friendlyPartName
 
 private data class LayerPreset(
     val id: String,
@@ -161,7 +165,7 @@ fun ItemTab(
             ) {
                 Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("+ Tambah PNG")
+                Text("+ Tambah Gambar")
             }
             OutlinedButton(
                 onClick = { psdPicker.launch(arrayOf("image/vnd.adobe.photoshop", "application/octet-stream", "*/*")) },
@@ -169,7 +173,7 @@ fun ItemTab(
             ) {
                 Icon(Icons.Default.Layers, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("+ Impor PSD")
+                Text("+ Dari File PSD")
             }
         }
 
@@ -182,12 +186,12 @@ fun ItemTab(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    "Belum ada item kostum atau aksesoris.",
+                    "Belum ada baju atau aksesoris tambahan.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    "Tambahkan PNG transparan atau file .psd berlapis.",
+                    "Tambahkan gambar baju (PNG transparan) atau file desain berlapis (PSD).",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -205,7 +209,7 @@ fun ItemTab(
                         isSelected = isSelected,
                         presets = presets,
                         hasParts = partIds.isNotEmpty(),
-                        hasDeformers = deformers.isNotEmpty(),
+                        deformers = deformers,
                         onSelect = { onSelectItem(if (isSelected) null else item.id) },
                         onToggleVisible = { onUpdateItem(item.id) { it.copy(visible = !it.visible) } },
                         onMoveUp = { onMoveOrder(item.id, -1) },
@@ -291,23 +295,25 @@ private fun DeformerPickerDialog(
     var query by remember { mutableStateOf("") }
 
     val filtered = remember(deformers, category, query) {
-        val q = query.trim()
+        val q = query.trim().lowercase()
         deformers.filter { d ->
-            val hay = (d.id + " " + d.boundParams.joinToString(" ")).lowercase()
+            val friendlyTitle = friendlyDeformerName(d)
+            val friendlyParams = d.boundParams.joinToString(" ") { friendlyParamName(it) }
+            val hay = (d.id + " " + friendlyTitle + " " + d.boundParams.joinToString(" ") + " " + friendlyParams).lowercase()
             val matchesCat = when (category) {
-                "Lengan" -> listOf("arm", "shoulder", "elbow", "wrist", "hand", "sleeve").any { it in hay }
-                "Badan" -> listOf("body", "chest", "torso", "waist", "skirt", "breath", "neck").any { it in hay }
-                "Kepala" -> listOf("head", "face", "hair", "angle", "ear", "eye", "mouth").any { it in hay }
+                "Lengan" -> listOf("arm", "shoulder", "elbow", "wrist", "hand", "sleeve", "lengan", "bahu", "siku", "tangan").any { it in hay }
+                "Badan" -> listOf("body", "chest", "torso", "waist", "skirt", "breath", "neck", "badan", "dada", "rok", "napas", "leher").any { it in hay }
+                "Kepala" -> listOf("head", "face", "hair", "angle", "ear", "eye", "mouth", "kepala", "wajah", "rambut", "poni", "mata", "mulut").any { it in hay }
                 else -> true
             }
-            val matchesQuery = q.isEmpty() || hay.contains(q.lowercase())
+            val matchesQuery = q.isEmpty() || hay.contains(q)
             matchesCat && matchesQuery
         }
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pilih Sendi / Deformer") },
+        title = { Text("Ikuti Gerakan Bagian Mana?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
@@ -329,7 +335,7 @@ private fun DeformerPickerDialog(
                     onValueChange = { query = it },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("Cari ID sendi / parameter...") },
+                    placeholder = { Text("Cari bagian (misal: lengan, bahu, kepala)...") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 LazyColumn(
@@ -340,6 +346,16 @@ private fun DeformerPickerDialog(
                 ) {
                     items(filtered, key = { it.index }) { def ->
                         val isCurrent = currentDeformerId == def.id
+                        val paramSummary = def.boundParams
+                            .map(::friendlyParamName)
+                            .distinct()
+                            .take(3)
+                            .joinToString(", ")
+                        val subtitle = if (paramSummary.isNotEmpty()) {
+                            "Gerak ${friendlyDeformerKind(def.kind)} • Mengikuti: $paramSummary"
+                        } else {
+                            "Gerak ${friendlyDeformerKind(def.kind)}"
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -347,22 +363,20 @@ private fun DeformerPickerDialog(
                                 .padding(horizontal = 8.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                "${def.id} (${def.kind})",
+                                friendlyDeformerName(def),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                                 color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            if (def.boundParams.isNotEmpty()) {
-                                Text(
-                                    def.boundParams.joinToString(", "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Text(
+                                subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -388,19 +402,19 @@ private fun DrawOrderPartPickerDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Pilih Posisi Layer Part") },
+        title = { Text("Taruh di Depan / Belakang Mana?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = side == DrawAnchorSide.BEFORE,
                         onClick = { side = DrawAnchorSide.BEFORE },
-                        label = { Text("Di Belakang Part") }
+                        label = { Text("Di Belakang") }
                     )
                     FilterChip(
                         selected = side == DrawAnchorSide.AFTER,
                         onClick = { side = DrawAnchorSide.AFTER },
-                        label = { Text("Di Depan Part") }
+                        label = { Text("Di Depan") }
                     )
                 }
                 LazyColumn(
@@ -419,7 +433,7 @@ private fun DrawOrderPartPickerDialog(
                                 .padding(horizontal = 8.dp, vertical = 10.dp)
                         ) {
                             Text(
-                                pid,
+                                friendlyPartName(pid),
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
                                 color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
@@ -441,7 +455,7 @@ private fun ItemRowCard(
     isSelected: Boolean,
     presets: List<LayerPreset>,
     hasParts: Boolean,
-    hasDeformers: Boolean,
+    deformers: List<DeformerInfo>,
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onMoveUp: () -> Unit,
@@ -495,17 +509,17 @@ private fun ItemRowCard(
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = onMoveUp) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Naik Layer")
+                    Icon(Icons.Default.ArrowUpward, contentDescription = "Geser ke Atas")
                 }
                 IconButton(onClick = onMoveDown) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = "Turun Layer")
+                    Icon(Icons.Default.ArrowDownward, contentDescription = "Geser ke Bawah")
                 }
                 IconButton(onClick = onMirror) {
-                    Icon(Icons.Default.Flip, contentDescription = "Mirror Horizontal")
+                    Icon(Icons.Default.Flip, contentDescription = "Balik Kiri-Kanan")
                 }
                 if (isSelected) {
                     IconButton(onClick = onResetTransform) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = "Reset Transform")
+                        Icon(Icons.Default.RestartAlt, contentDescription = "Kembalikan Ukuran Awal")
                     }
                 }
                 IconButton(onClick = onDelete) {
@@ -526,7 +540,7 @@ private fun ItemRowCard(
                     AttachTarget.NECK to "Leher",
                     AttachTarget.ARM_R to "Lgn Kiri Layar",
                     AttachTarget.ARM_L to "Lgn Kanan Layar",
-                    AttachTarget.ROOT to "Statis"
+                    AttachTarget.ROOT to "Diam"
                 ).forEach { (target, label) ->
                     FilterChip(
                         selected = item.attachTarget == target,
@@ -534,11 +548,13 @@ private fun ItemRowCard(
                         label = { Text(label, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
-                if (hasDeformers) {
-                    val customDefLabel = if (item.attachTarget == AttachTarget.CUSTOM && !item.targetDeformerId.isNullOrBlank()) {
-                        "Sendi: ${item.targetDeformerId}"
+                if (deformers.isNotEmpty()) {
+                    val defId = item.targetDeformerId?.takeIf { it.isNotBlank() }
+                    val matchedDef = defId?.let { id -> deformers.firstOrNull { it.id == id } }
+                    val customDefLabel = if (item.attachTarget == AttachTarget.CUSTOM && defId != null) {
+                        "Ikuti: ${matchedDef?.let(::friendlyDeformerName) ?: friendlyPartName(defId)}"
                     } else {
-                        "Pilih Sendi..."
+                        "Pilih Bagian Lain..."
                     }
                     FilterChip(
                         selected = item.attachTarget == AttachTarget.CUSTOM,
@@ -573,9 +589,10 @@ private fun ItemRowCard(
                 if (hasParts) {
                     val customTxt = if (matchedPreset == null) {
                         val sideTxt = if (item.drawOrderAnchor.side == DrawAnchorSide.BEFORE) "Blkg" else "Dpn"
-                        "$sideTxt ${item.drawOrderAnchor.partId ?: "Part"}"
+                        val partLabel = item.drawOrderAnchor.partId?.let(::friendlyPartName) ?: "Bagian"
+                        "$sideTxt $partLabel"
                     } else {
-                        "Pilih Part..."
+                        "Pilih Posisi..."
                     }
                     FilterChip(
                         selected = matchedPreset == null,
@@ -585,7 +602,7 @@ private fun ItemRowCard(
                 }
             }
 
-            // Kepadatan Mesh + Kontrol Ukuran/Putar Halus
+            // Kelenturan Lipatan + Kontrol Ukuran/Putar Halus
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -594,9 +611,9 @@ private fun ItemRowCard(
                     .horizontalScroll(rememberScrollState())
             ) {
                 listOf(
-                    MeshPreset.LIGHT to "Ringan",
-                    MeshPreset.STANDARD to "Standar",
-                    MeshPreset.DENSE to "Halus"
+                    MeshPreset.LIGHT to "Lipatan Ringan",
+                    MeshPreset.STANDARD to "Normal",
+                    MeshPreset.DENSE to "Sangat Halus"
                 ).forEach { (preset, label) ->
                     FilterChip(
                         selected = item.meshPreset == preset,

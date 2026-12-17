@@ -77,7 +77,7 @@ fun MotionTestTab(
             ) {
                 Icon(Icons.Default.RestartAlt, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Reset Pose")
+                Text("Pose Awal")
             }
             Button(
                 onClick = onValidateWebView,
@@ -85,7 +85,7 @@ fun MotionTestTab(
             ) {
                 Icon(Icons.Default.Verified, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("Tes Cubism 4")
+                Text("Cek Hasil Akhir")
             }
         }
 

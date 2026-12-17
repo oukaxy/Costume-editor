@@ -86,7 +86,7 @@ class ProjectRepository(private val projectsRoot: File) {
         return runCatching {
             extractZipSafely(zipStream, baseDir)
             val modelRoot = locateModelRoot(baseDir)
-                ?: error("ZIP tidak mengandung file *.model3.json dan *.moc3 yang valid.")
+                ?: error("File ZIP ini bukan paket karakter yang lengkap.")
             validateAndRepairTextures(modelRoot, baseDir)
             val project = CostumeProject(
                 id = id,
@@ -125,8 +125,8 @@ class ProjectRepository(private val projectsRoot: File) {
                 candidate.copyTo(expected, overwrite = true)
             } else {
                 error(
-                    "ZIP tidak lengkap: tekstur '$texRel' tidak ditemukan di dalam ZIP. " +
-                        "Pastikan folder textures/ ikut dikompres bersama Character.moc3 dan Character.model3.json."
+                    "File ZIP kurang lengkap: gambar '$texRel' tidak ditemukan. " +
+                        "Pastikan semua file dan folder gambar karakter ikut masuk ke dalam ZIP."
                 )
             }
         }
