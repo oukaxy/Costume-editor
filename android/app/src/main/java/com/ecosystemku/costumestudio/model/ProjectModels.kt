@@ -119,9 +119,19 @@ data class ParamInfo(
 )
 
 @Serializable
+data class ArtMeshInfo(
+    val index: Int,
+    val id: String,
+    val parentPart: Int? = null,
+    val drawOrder: Float = 500f,
+    val visible: Boolean = true
+)
+
+@Serializable
 data class ModelSummary(
     val canvas: CanvasSummary,
     val parts: List<PartInfo>,
+    val meshes: List<ArtMeshInfo> = emptyList(),
     val deformers: List<DeformerInfo>,
     val parameters: List<ParamInfo>,
     val resolvedAnchors: Map<String, Int?> = emptyMap()

@@ -215,8 +215,11 @@ fun EditorScreen(
                         )
                         1 -> PartTab(
                             parts = summary?.parts.orEmpty(),
+                            meshes = summary?.meshes.orEmpty(),
                             hiddenPartIds = project.hiddenPartIds,
+                            hiddenMeshIds = project.hiddenMeshIds,
                             onTogglePart = viewModel::togglePartHidden,
+                            onToggleMesh = viewModel::toggleMeshHidden,
                             onQuickHideClothes = viewModel::toggleQuickHideOldClothes
                         )
                         2 -> MotionTestTab(

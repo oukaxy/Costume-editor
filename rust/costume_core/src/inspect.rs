@@ -51,9 +51,20 @@ pub struct ParamInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct ArtMeshInfo {
+    pub index: usize,
+    pub id: String,
+    pub parent_part: Option<u32>,
+    pub draw_order: f32,
+    pub visible: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ModelSummary {
     pub canvas: CanvasSummary,
     pub parts: Vec<PartInfo>,
+    pub meshes: Vec<ArtMeshInfo>,
     pub deformers: Vec<DeformerInfo>,
     pub parameters: Vec<ParamInfo>,
     pub resolved_anchors: HashMap<String, Option<usize>>,
@@ -69,14 +80,22 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     let mut puppet = ayatsuri_core::Puppet::new(model.clone());
     puppet.update();
 
+    let mut meshes = Vec::with_capacity(model.art_meshes.len());
     for (mi, m) in model.art_meshes.iter().enumerate() {
+        let order = m.draw_orders.first().copied().unwrap_or(500.0);
+        meshes.push(ArtMeshInfo {
+            index: mi,
+            id: m.id.clone(),
+            parent_part: m.parent_part,
+            draw_order: order,
+            visible: m.visible && m.enabled && !m.indices.is_empty(),
+        });
         let Some(pi) = m.parent_part.map(|v| v as usize) else {
             continue;
         };
         if let Some(c) = part_mesh_count.get_mut(pi) {
             *c += 1;
         }
-        let order = m.draw_orders.first().copied().unwrap_or(500.0);
         if let Some(mn) = part_min_order.get_mut(pi) {
             *mn = mn.min(order);
         }
@@ -191,6 +210,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
             pixels_per_unit: model.canvas.pixels_per_unit,
         },
         parts,
+        meshes,
         deformers,
         parameters,
         resolved_anchors,

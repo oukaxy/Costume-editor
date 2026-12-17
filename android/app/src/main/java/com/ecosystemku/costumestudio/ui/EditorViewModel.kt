@@ -252,6 +252,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleMeshHidden(meshId: String) {
+        mutateProject { proj ->
+            val next = proj.hiddenMeshIds.toMutableList()
+            if (meshId in next) next.remove(meshId) else next.add(meshId)
+            proj.copy(hiddenMeshIds = next)
+        }
+    }
+
     fun toggleQuickHideOldClothes() {
         val summary = _uiState.value.modelSummary ?: return
         val clothingPartIds = summary.parts
