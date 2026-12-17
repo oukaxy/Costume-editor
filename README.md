@@ -15,4 +15,5 @@ Standalone Android `.moc3` Live2D Costume Modder powered by an MIT-licensed Rust
 
 - [`rust/`](rust/README.md) — Vendored MIT `ayatsuri_2d` crates, `costume_core` engine, and `costume_core_jni` bridge.
 - [`android/`](android/README.md) — Jetpack Compose + OpenGL ES 3.0 Android app (`com.ecosystemku.costumestudio`).
+- [`docs/DOKUMENTASI_LENGKAP.md`](docs/DOKUMENTASI_LENGKAP.md) — Dokumentasi teknis lengkap (arsitektur, pipeline Rust, protokol JNI biner, OpenGL ES 3.0, keamanan, testing, & CI/CD).
 - [`docs/superpowers/plans/`](docs/superpowers/plans/2026-12-16-rem-costume-studio.md) — Implementation plan.
