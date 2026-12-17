@@ -271,7 +271,7 @@ pub fn build_modified_model(
         let mut positions = Vec::with_capacity(points.len() * 2);
         let mut uvs = Vec::with_capacity(points.len() * 2);
 
-        let rad = (-item.transform.rotation_deg).to_radians();
+        let rad = item.transform.rotation_deg.to_radians();
         let (sin_r, cos_r) = rad.sin_cos();
         let half_w = *w as f32 * 0.5;
         let half_h = *h as f32 * 0.5;
@@ -281,7 +281,7 @@ pub fn build_modified_model(
             if item.mirror_x {
                 lx = -lx;
             }
-            let ly = -((py - half_h) * item.transform.scale_y / ppu);
+            let ly = (py - half_h) * item.transform.scale_y / ppu;
             let mx = item.transform.center_x + lx * cos_r - ly * sin_r;
             let my = item.transform.center_y + lx * sin_r + ly * cos_r;
             positions.push(mx);
@@ -291,7 +291,7 @@ pub fn build_modified_model(
             let cpx = px.clamp(-2.0, *w as f32 + 2.0);
             let cpy = py.clamp(-2.0, *h as f32 + 2.0);
             let u = ((placement.x as f32 + cpx) / placement.page_width as f32).clamp(0.0, 1.0);
-            let v = (1.0 - (placement.y as f32 + cpy) / placement.page_height as f32).clamp(0.0, 1.0);
+            let v = ((placement.y as f32 + cpy) / placement.page_height as f32).clamp(0.0, 1.0);
             uvs.push(u);
             uvs.push(v);
         }

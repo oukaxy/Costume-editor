@@ -301,9 +301,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         sourcePngPath = finalPng.absolutePath,
                         transform = ItemTransform(
                             centerX = bodyPart?.centerX ?: 0f,
-                            centerY = bodyPart?.centerY ?: 500f,
-                            scaleX = 1.5f,
-                            scaleY = 1.5f
+                            centerY = bodyPart?.centerY ?: -500f,
+                            scaleX = 1.0f,
+                            scaleY = 1.0f
                         ),
                         attachTarget = AttachTarget.BODY,
                         meshPreset = MeshPreset.STANDARD,
@@ -486,8 +486,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun snapSelectedToCenter() {
         val selectedId = _uiState.value.selectedItemId ?: return
+        val bodyPart = _uiState.value.modelSummary?.parts?.find { p ->
+            p.id.contains("UpperBody", ignoreCase = true)
+        }
         updateItem(selectedId) {
-            it.copy(transform = it.transform.copy(centerX = 0f, centerY = 500f))
+            it.copy(transform = it.transform.copy(centerX = bodyPart?.centerX ?: 0f, centerY = bodyPart?.centerY ?: -500f))
         }
     }
 

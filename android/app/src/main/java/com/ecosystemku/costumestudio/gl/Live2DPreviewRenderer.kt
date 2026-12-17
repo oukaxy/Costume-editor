@@ -360,8 +360,9 @@ class Live2DPreviewRenderer(
             camera: CameraState
         ): ViewTransform {
             val aspect = viewWidth.toFloat() / max(1, viewHeight).toFloat()
-            val sy = (1.85f * camera.zoom) / max(1f, canvasHeight)
-            val sx = sy / aspect
+            val scaleY = (1.85f * camera.zoom) / max(1e-3f, canvasHeight)
+            val sy = -scaleY
+            val sx = scaleY / aspect
             val ox = -camera.panX * sx
             val oy = -camera.panY * sy
             return ViewTransform(sx, sy, ox, oy)
@@ -402,8 +403,8 @@ class Live2DPreviewRenderer(
             out vec2 vUv;
             void main() {
                 gl_Position = vec4(aPos.x * uScale.x + uOffset.x, aPos.y * uScale.y + uOffset.y, 0.0, 1.0);
-                // BitmapFactory loads top-down (t=0 at top), while .moc3 UVs have v=1 at top.
-                vUv = vec2(aUv.x, 1.0 - aUv.y);
+                // ayatsuri/moc3 UVs and Bitmap pixel buffers are both top-down (v=0 at top).
+                vUv = aUv;
             }
         """
 

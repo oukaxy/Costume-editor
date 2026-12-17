@@ -98,7 +98,7 @@ fun Live2DPreviewView(
                 val t = selectedItem.transform
                 val halfW = 140f * t.scaleX
                 val halfH = 140f * t.scaleY
-                val rad = Math.toRadians((-t.rotationDeg).toDouble())
+                val rad = Math.toRadians(t.rotationDeg.toDouble())
                 val cosR = cos(rad).toFloat()
                 val sinR = sin(rad).toFloat()
 

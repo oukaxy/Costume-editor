@@ -125,13 +125,13 @@ pub fn extract_psd_layers_to_png(
         let out_path = out_dir.join(&file_name);
         fs::write(&out_path, final_png)?;
 
-        // Map layer center from PSD pixel space (top-down) to Cubism model units (+Y up).
+        // Map layer center from PSD pixel space (top-down) to moc3/ayatsuri canvas units (-Y up).
         let layer_cx_px = layer.x as f32 + min_x as f32 + tw as f32 * 0.5;
         let layer_cy_px = layer.y as f32 + min_y as f32 + th as f32 * 0.5;
         let dw = doc.width.max(1) as f32;
         let dh = doc.height.max(1) as f32;
         let norm_x = (layer_cx_px / dw) - 0.5;
-        let norm_y = 0.5 - (layer_cy_px / dh);
+        let norm_y = (layer_cy_px / dh) - 0.5;
 
         results.push(ExtractedLayerPng {
             index: idx,

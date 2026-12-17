@@ -104,8 +104,8 @@ fn psd_lists_and_extracts_selected_layers_to_png() {
     assert_eq!(extracted[0].width, 4);
     assert_eq!(extracted[0].height, 4);
     assert!(Path::new(&extracted[0].png_path).is_file());
-    // Glasses is near the top (y=2..6 of 32), so suggested_center_y should be positive (+Y up)
-    assert!(extracted[0].suggested_center_y > 1000.0);
+    // Glasses is near the top (y=2..6 of 32), so suggested_center_y should be negative (-Y up)
+    assert!(extracted[0].suggested_center_y < -1000.0);
 }
 
 #[test]

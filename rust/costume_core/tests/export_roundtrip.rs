@@ -50,7 +50,7 @@ fn roundtrip_rem_swimsuit_hide_upper_body_and_bind_hoodie() {
             visible: true,
             transform: ItemTransform {
                 center_x: 0.0,
-                center_y: 650.0,
+                center_y: -650.0,
                 scale_x: 1.5,
                 scale_y: 1.5,
                 rotation_deg: 0.0,
