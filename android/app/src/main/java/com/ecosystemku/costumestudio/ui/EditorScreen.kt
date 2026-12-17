@@ -132,7 +132,8 @@ fun EditorScreen(
                 // Status badge if an item is selected for gesture transform
                 if (selectedItem != null) {
                     Surface(
-                        color = Color.Black.copy(alpha = 0.55f),
+                        onClick = { viewModel.selectItem(null) },
+                        color = Color.Black.copy(alpha = 0.65f),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -140,24 +141,19 @@ fun EditorScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Text(
-                                "Mode Geser: ${selectedItem.name}",
+                                "Mode Geser: ${selectedItem.name} • Ketuk untuk Kamera",
                                 color = Color.White,
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Spacer(Modifier.width(6.dp))
-                            IconButton(
-                                onClick = { viewModel.selectItem(null) },
-                                modifier = Modifier.width(20.dp)
-                            ) {
-                                Icon(
-                                    Icons.Default.Close,
-                                    contentDescription = "Mode Kamera",
-                                    tint = Color.White
-                                )
-                            }
+                            Icon(
+                                Icons.Default.Close,
+                                contentDescription = "Mode Kamera",
+                                tint = Color.White
+                            )
                         }
                     }
                 }

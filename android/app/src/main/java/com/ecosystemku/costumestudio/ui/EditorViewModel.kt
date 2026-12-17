@@ -265,22 +265,26 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private fun buildIdlePreviewParams(t: Float): Map<String, Float> {
         val base = currentParams
         if (base.isEmpty()) return base
+        val paramBounds = _uiState.value.modelSummary?.parameters?.associateBy { it.id } ?: emptyMap()
         val out = base.toMutableMap()
         fun setIfPresent(value: Float, vararg ids: String) {
             for (k in base.keys) {
                 if (ids.any { it.equals(k, ignoreCase = true) }) {
-                    out[k] = value
+                    val info = paramBounds[k]
+                    out[k] = if (info != null) value.coerceIn(info.min, info.max) else value
                 }
             }
         }
         setIfPresent(sin(t * 2.2f) * 0.5f + 0.5f, "PARAM_BREATH", "ParamBreath")
-        setIfPresent(sin(t * 1.15f) * 20f, "PARAM_ANGLE_X", "ParamAngleX")
-        setIfPresent(sin(t * 0.85f) * 10f, "PARAM_ANGLE_Y", "ParamAngleY")
-        setIfPresent(sin(t * 0.7f) * 7f, "PARAM_ANGLE_Z", "ParamAngleZ")
-        setIfPresent(sin(t * 0.9f) * 8f, "PARAM_BODY_ANGLE_X", "ParamBodyAngleX")
-        setIfPresent(sin(t * 1.1f) * 4f, "PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")
-        setIfPresent(sin(t * 1.3f) * 6f, "PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")
-        setIfPresent(-sin(t * 1.3f) * 6f, "PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")
+        setIfPresent(sin(t * 1.15f) * 18f, "PARAM_ANGLE_X", "ParamAngleX")
+        setIfPresent(sin(t * 0.85f) * 9f, "PARAM_ANGLE_Y", "ParamAngleY")
+        setIfPresent(sin(t * 0.7f) * 6f, "PARAM_ANGLE_Z", "ParamAngleZ")
+        setIfPresent(sin(t * 0.9f) * 7f, "PARAM_BODY_ANGLE_X", "ParamBodyAngleX")
+        setIfPresent(sin(t * 1.1f) * 3.5f, "PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")
+        setIfPresent(sin(t * 1.2f) * 3.5f, "PARAM_SHOULDER_R_ROTATE", "ParamShoulderR")
+        setIfPresent(sin(t * 1.2f) * 3.5f, "PARAM_SHOULDER_L_ROTATE", "ParamShoulderL")
+        setIfPresent((sin(t * 1.2f) * 0.5f + 0.5f) * 2.5f, "PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")
+        setIfPresent((sin(t * 1.2f + 0.4f) * 0.5f + 0.5f) * 2.5f, "PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")
         return out
     }
 

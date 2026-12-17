@@ -257,16 +257,32 @@ pub fn resolve_anchor_with_custom(
         ),
         AttachTarget::ArmL => find_best_deformer(
             model,
-            &["paramarml", "paramarmlrotate", "paramarml1", "paramarml2"],
-            &["arml", "handl", "leftarm"],
-            &["armr", "head"],
-        ),
+            &["paramshoulderl", "paramshoulderlrotate"],
+            &["arml", "leftarm", "shoulderl"],
+            &["armr", "hand", "head", "body"],
+        )
+        .or_else(|| {
+            find_best_deformer(
+                model,
+                &["paramarml", "paramarmlrotate", "paramarml1", "paramarml2"],
+                &["arml", "leftarm"],
+                &["armr", "hand", "head"],
+            )
+        }),
         AttachTarget::ArmR => find_best_deformer(
             model,
-            &["paramarmr", "paramarmrrotate", "paramarmr1", "paramarmr2"],
-            &["armr", "handr", "rightarm"],
-            &["arml", "head"],
-        ),
+            &["paramshoulderr", "paramshoulderrrotate"],
+            &["armr", "rightarm", "shoulderr"],
+            &["arml", "hand", "head", "body"],
+        )
+        .or_else(|| {
+            find_best_deformer(
+                model,
+                &["paramarmr", "paramarmrrotate", "paramarmr1", "paramarmr2"],
+                &["armr", "rightarm"],
+                &["arml", "hand", "head"],
+            )
+        }),
     }
 }
 

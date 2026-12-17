@@ -39,8 +39,10 @@ private val CORE_TEST_SLIDERS = listOf(
     SliderSpec("Badan Kiri-Kanan", listOf("PARAM_BODY_ANGLE_X", "ParamBodyAngleX")),
     SliderSpec("Badan Atas-Bawah", listOf("PARAM_BODY_ANGLE_Y", "ParamBodyAngleY")),
     SliderSpec("Napas", listOf("PARAM_BREATH", "ParamBreath")),
-    SliderSpec("Lengan Kiri", listOf("PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate")),
-    SliderSpec("Lengan Kanan", listOf("PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate"))
+    SliderSpec("Bahu Kiri Layar", listOf("PARAM_SHOULDER_R_ROTATE", "ParamShoulderR")),
+    SliderSpec("Bahu Kanan Layar", listOf("PARAM_SHOULDER_L_ROTATE", "ParamShoulderL")),
+    SliderSpec("Siku Kiri Layar", listOf("PARAM_ARM_R_ROTATE", "ParamArmR", "ParamArmRRotate")),
+    SliderSpec("Siku Kanan Layar", listOf("PARAM_ARM_L_ROTATE", "ParamArmL", "ParamArmLRotate"))
 )
 
 @Composable

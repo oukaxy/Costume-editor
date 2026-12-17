@@ -75,7 +75,7 @@ fn inspect_real_rem_swimsuit_if_present() {
     let front_ribbon_idx = front_mod.model.art_meshes.len() - 1;
     assert_eq!(front_order.last().copied(), Some(front_ribbon_idx), "Exact(950) must draw last (in front of everything)");
 
-    // Verify Head anchor actually responds to both PARAM_ANGLE_X and PARAM_ANGLE_Y (via ancestor chain + warp).
+    // Verify Head, Body, ArmL, ArmR anchors deform as expected.
     let measure_delta = |di: usize, cx: f32, cy: f32, param_id: &str, val: f32| -> f32 {
         let mut m = model.clone();
         let mesh = ayatsuri_format::model::ArtMesh {
@@ -124,6 +124,14 @@ fn inspect_real_rem_swimsuit_if_present() {
     let body_idx = body.unwrap();
     let dx_body = measure_delta(body_idx, 0.0, -740.0, "PARAM_BODY_ANGLE_X", 10.0);
     assert!(dx_body > 20.0, "Body anchor must deform on PARAM_BODY_ANGLE_X, got {dx_body}");
+
+    let arm_r = resolve_anchor_deformer(&model, &AttachTarget::ArmR).expect("ArmR anchor");
+    let arm_l = resolve_anchor_deformer(&model, &AttachTarget::ArmL).expect("ArmL anchor");
+    assert_ne!(arm_r, arm_l);
+    let d_arm_r = measure_delta(arm_r, -300.0, -650.0, "PARAM_SHOULDER_R_ROTATE", 10.0);
+    let d_arm_l = measure_delta(arm_l, 300.0, -650.0, "PARAM_SHOULDER_L_ROTATE", 10.0);
+    assert!(d_arm_r > 20.0, "ArmR shoulder anchor must deform on PARAM_SHOULDER_R_ROTATE, got {d_arm_r}");
+    assert!(d_arm_l > 20.0, "ArmL shoulder anchor must deform on PARAM_SHOULDER_L_ROTATE, got {d_arm_l}");
 }
 
 #[test]
