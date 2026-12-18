@@ -761,6 +761,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
             AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
             AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+            AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
             else -> listOf("PartUpperBody", "UpperBody", "Body")
         }
         val targetPart = preferredTokens.firstNotNullOfOrNull { tok ->

@@ -69,17 +69,23 @@ import com.ecosystemku.costumestudio.ui.friendlyDeformerName
 import com.ecosystemku.costumestudio.ui.friendlyParamName
 import com.ecosystemku.costumestudio.ui.friendlyPartName
 
-private data class LayerPreset(
+internal data class LayerPreset(
     val id: String,
     val label: String,
     val anchor: DrawOrderAnchor
 )
 
-private fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
+internal fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
     val backHair = partIds.firstOrNull { it.equals("PartBackHair", ignoreCase = true) }
     val headPart = partIds.firstOrNull { it.equals("PartHead", ignoreCase = true) }
     val frontHair = partIds.firstOrNull { it.equals("PartFrontHair", ignoreCase = true) }
     val upperBody = partIds.firstOrNull { it.equals("PartUpperBody", ignoreCase = true) }
+    val footOrLeg = partIds.firstOrNull { it.equals("PartFoot", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.equals("PartLeg", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.contains("foot", ignoreCase = true) || it.contains("leg", ignoreCase = true) }
+    val lowerOrSkirt = partIds.firstOrNull { it.equals("PartLowerBody", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.equals("PartSkirt", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.contains("lowerbody", ignoreCase = true) || it.contains("skirt", ignoreCase = true) }
 
     return listOf(
         LayerPreset(
@@ -116,6 +122,24 @@ private fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
                 DrawOrderAnchor(DrawAnchorSide.AFTER, upperBody, 435f)
             } else {
                 DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
+            }
+        ),
+        LayerPreset(
+            id = "front_leg",
+            label = "Dpn Kaki",
+            anchor = if (footOrLeg != null) {
+                DrawOrderAnchor(DrawAnchorSide.AFTER, footOrLeg, 300f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 300f)
+            }
+        ),
+        LayerPreset(
+            id = "behind_skirt",
+            label = "Blkg Rok",
+            anchor = if (lowerOrSkirt != null) {
+                DrawOrderAnchor(DrawAnchorSide.BEFORE, lowerOrSkirt, 340f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 340f)
             }
         ),
         LayerPreset(
@@ -302,6 +326,7 @@ private fun DeformerPickerDialog(
             val hay = (d.id + " " + friendlyTitle + " " + d.boundParams.joinToString(" ") + " " + friendlyParams).lowercase()
             val matchesCat = when (category) {
                 "Lengan" -> listOf("arm", "shoulder", "elbow", "wrist", "hand", "sleeve", "lengan", "bahu", "siku", "tangan").any { it in hay }
+                "Kaki" -> listOf("foot", "leg", "thigh", "calf", "knee", "ankle", "shoe", "sock", "lower", "skirt", "kaki", "paha", "lutut", "sepatu", "kaus", "rok").any { it in hay }
                 "Badan" -> listOf("body", "chest", "torso", "waist", "skirt", "breath", "neck", "badan", "dada", "rok", "napas", "leher").any { it in hay }
                 "Kepala" -> listOf("head", "face", "hair", "angle", "ear", "eye", "mouth", "kepala", "wajah", "rambut", "poni", "mata", "mulut").any { it in hay }
                 else -> true
@@ -322,7 +347,7 @@ private fun DeformerPickerDialog(
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
                 ) {
-                    listOf("Semua", "Lengan", "Badan", "Kepala").forEach { cat ->
+                    listOf("Semua", "Lengan", "Kaki", "Badan", "Kepala").forEach { cat ->
                         FilterChip(
                             selected = category == cat,
                             onClick = { category = cat },
@@ -335,7 +360,7 @@ private fun DeformerPickerDialog(
                     onValueChange = { query = it },
                     singleLine = true,
                     leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    placeholder = { Text("Cari bagian (misal: lengan, bahu, kepala)...") },
+                    placeholder = { Text("Cari bagian (misal: lengan, kaki, bahu, kepala)...") },
                     modifier = Modifier.fillMaxWidth()
                 )
                 LazyColumn(
@@ -540,6 +565,7 @@ private fun ItemRowCard(
                     AttachTarget.NECK to "Leher",
                     AttachTarget.ARM_R to "Lgn Kiri Layar",
                     AttachTarget.ARM_L to "Lgn Kanan Layar",
+                    AttachTarget.LEG to "Kaki",
                     AttachTarget.ROOT to "Diam"
                 ).forEach { (target, label) ->
                     FilterChip(

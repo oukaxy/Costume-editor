@@ -180,7 +180,7 @@ Seluruh konfigurasi draf kostum diserialisasi sebagai JSON (`camelCase` di JSON,
 - `CostumeProject`: menyimpan `id`, `name`, `baseModelDir`, `hiddenPartIds`, `hiddenMeshIds`, `customItems`, `maxAtlasSize` (default `2048`), dan `updatedAtEpochMs`.
 - `CostumeItem`:
   - `transform` (`ItemTransform`): `centerX`, `centerY`, `scaleX`, `scaleY`, `rotationDeg`.
-  - `attachTarget` (`AttachTarget`): `HEAD`, `BODY`, `NECK`, `ARM_L`, `ARM_R`, `ROOT`, `CUSTOM`.
+  - `attachTarget` (`AttachTarget`): `HEAD`, `BODY`, `NECK`, `ARM_L`, `ARM_R`, `LEG`, `ROOT`, `CUSTOM`.
   - `targetDeformerId`: ID deformer spesifik jika `attachTarget == CUSTOM`.
   - `meshPreset` (`MeshPreset`): `LIGHT`, `STANDARD`, `DENSE`.
   - `drawOrderAnchor` (`DrawOrderAnchor`): `side` (`BEFORE`, `AFTER`, `EXACT`), `partId`, `value`.
@@ -322,15 +322,15 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 - **Pemutar Animasi Bawaan (`.motion3.json`) & Idle Preview (`MotionClipPlayer.kt`, `EditorViewModel.kt`):**
   - Saat proyek dibuka, `MotionClipLoader` membaca seluruh klip animasi yang direferensikan di `FileReferences.Motions` pada `model3.json` dan mengevaluasi kurva Cubism 3/4 (Linear, Cubic Bezier, Stepped, InverseStepped) secara *real-time*.
   - Tombol Putar (`▶`) di bilah atas otomatis memutar animasi *Idle/Wait* bawaan karakter bila tersedia (atau *fallback* ke gerak prosedural sinusoidal napas, kepala, badan, bahu, siku, tangan, dan kedipan mata).
-  - Tombol *Taruh di Tengah Bagian Target* (`snapSelectedToCenter`) otomatis memusatkan item ke `PartHead`, `PartNeck`, `PartArmR`, `PartArmL`, atau `PartUpperBody` sesuai target gerak item yang dipilih.
+  - Tombol *Taruh di Tengah Bagian Target* (`snapSelectedToCenter`) otomatis memusatkan item ke `PartHead`, `PartNeck`, `PartArmR`, `PartArmL`, `PartFoot`/`PartLeg`, atau `PartUpperBody` sesuai target gerak item yang dipilih.
 
 ### 6.4 Antarmuka Pengguna & Kamus Istilah Awam (`ui/`)
 - **`ProjectListScreen.kt`**: Daftar kostum tersimpan, impor paket ZIP baru, duplikasi proyek, dan hapus proyek.
 - **`EditorScreen.kt`**: Tata letak terbagi 62% viewport kanvas Live2D di atas dan 38% panel kontrol 3 tab di bawah (`Item`, `Bagian Asli`, `Tes Gerak`).
 - **`ItemTab.kt` & `PngCropDialog.kt`**:
   - Impor gambar PNG dengan layar potong gambar (*crop* manual sudut/sisi/geser kotak, *auto-zoom* halus ke area potongan, kaca pembesar *loupe* saat menarik ujung/sisi agar tidak terhalang jari, serta tombol otomatis *Potong Area Kosong* untuk memangkas margin transparan) atau memilih layer dari file `.psd` (`PsdLayerPickerDialog`).
-  - Pengaturan pengikatan gerak cepat (`Badan`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori & pencarian.
-  - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Paling Dpn`, atau pemilih bebas `DrawOrderPartPickerDialog`).
+  - Pengaturan pengikatan gerak cepat (`Badan`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Kaki`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori (`Semua`, `Lengan`, `Kaki`, `Badan`, `Kepala`) & pencarian.
+  - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Dpn Kaki`, `Blkg Rok`, `Paling Dpn`, atau pemilih bebas `DrawOrderPartPickerDialog`).
   - Pilihan kelenturan lipatan (`Lipatan Ringan`, `Normal`, `Sangat Halus`), naik/turun urutan, balik kiri-kanan, skala/putar presisi, dan reset posisi.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
 - **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.

@@ -815,3 +815,124 @@ fn konofan_style_copy_pasted_left_arm_ids_and_dedicated_neck_head_resolution() {
     );
 }
 
+#[test]
+fn leg_anchor_resolves_dedicated_foot_deformer_and_falls_back_to_lower_body() {
+    use ayatsuri_format::model::{ArtMesh, Blend, WarpData};
+
+    let mut model = Model::new();
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let part_upper = add_part(&mut model, "PartUpperBody");
+    let part_lower = add_part(&mut model, "PartLowerBody");
+    let part_foot = add_part(&mut model, "PartFoot");
+
+    model.parameters.push(Parameter {
+        id: "PARAM_BODY_ANGLE_X".into(),
+        min: -10.0,
+        max: 10.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    let make_warp = |x0: f32, y0: f32, x1: f32, y1: f32, kf: usize| -> DeformerKind {
+        let mut pos = Vec::with_capacity(kf * 8);
+        for _ in 0..kf {
+            pos.extend_from_slice(&[x0, y0, x1, y0, x0, y1, x1, y1]);
+        }
+        DeformerKind::Warp(WarpData {
+            rows: 1,
+            cols: 1,
+            quad: true,
+            opacities: vec![1.0; kf],
+            positions: pos,
+        })
+    };
+    let add_def = |m: &mut Model, id: &str, pp: u32, axes: Vec<BindingAxis>, kind: DeformerKind| -> u32 {
+        let idx = m.deformers.len() as u32;
+        m.deformers.push(Deformer {
+            id: id.into(),
+            parent_part: Some(pp),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            binding: Binding { axes, curves: Vec::new() },
+            kind,
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let add_mesh = |m: &mut Model, id: &str, pp: u32, pd: u32| {
+        m.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(pp),
+            parent_deformer: Some(pd),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![300.0],
+            positions: vec![0.0, 0.0, 10.0, 0.0, 0.0, -50.0],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    };
+
+    let d_body = add_def(
+        &mut model,
+        "B_BODY_07",
+        part_upper,
+        vec![BindingAxis { parameter: 0, keys: vec![-10.0, 0.0, 10.0] }],
+        make_warp(-300.0, -600.0, 300.0, 0.0, 3),
+    );
+    let d_lower = add_def(
+        &mut model,
+        "WarpLowerBody",
+        part_lower,
+        vec![BindingAxis { parameter: 0, keys: vec![-10.0, 0.0, 10.0] }],
+        make_warp(-300.0, -1200.0, 300.0, -600.0, 3),
+    );
+    add_mesh(&mut model, "ArtMeshBody", part_upper, d_body);
+    add_mesh(&mut model, "ArtMeshSkirt", part_lower, d_lower);
+
+    // Without a dedicated PartFoot deformer, AttachTarget::Leg falls back to PartLowerBody
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Leg), Some(d_lower as usize));
+
+    // Once a dedicated PartFoot deformer exists (even without body-angle axes), AttachTarget::Leg picks it
+    let d_foot = add_def(
+        &mut model,
+        "WarpFoot",
+        part_foot,
+        Vec::new(),
+        make_warp(-250.0, -2000.0, 250.0, -1000.0, 1),
+    );
+    add_mesh(&mut model, "ArtMeshFoot", part_foot, d_foot);
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Leg), Some(d_foot as usize));
+}
+
+

@@ -9,6 +9,7 @@ enum class AttachTarget {
     NECK,
     ARM_L,
     ARM_R,
+    LEG,
     ROOT,
     CUSTOM
 }

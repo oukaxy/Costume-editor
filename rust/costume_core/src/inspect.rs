@@ -196,6 +196,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         ("NECK", AttachTarget::Neck),
         ("ARM_L", AttachTarget::ArmL),
         ("ARM_R", AttachTarget::ArmR),
+        ("LEG", AttachTarget::Leg),
         ("ROOT", AttachTarget::Root),
     ] {
         resolved_anchors.insert(key.to_string(), resolve_anchor_deformer(model, &target));
@@ -396,6 +397,77 @@ pub fn resolve_anchor_with_custom(
                 },
             )
         }),
+        AttachTarget::Leg => find_best_deformer_opts(
+            model,
+            &FindDeformerOpts {
+                param_tokens: &[
+                    "paramleg",
+                    "paramfoot",
+                    "paramlowerbody",
+                    "parambodyanglex",
+                    "parambodyangley",
+                    "parambodyanglez",
+                    "paramstretch",
+                    "parambreath",
+                ],
+                prefer_part_tokens: &[
+                    "foot", "leg", "thigh", "calf", "knee", "ankle", "shoe", "sock",
+                ],
+                avoid_part_tokens: &[
+                    "arm",
+                    "hand",
+                    "head",
+                    "face",
+                    "eye",
+                    "brow",
+                    "mouth",
+                    "cheek",
+                    "hair",
+                    "neck",
+                    "expression",
+                    "upperbody",
+                ],
+                require_param_hit: false,
+                require_part_or_id_hit: true,
+                prefer_rotation: false,
+                prefer_wide_warp: true,
+            },
+        )
+        .or_else(|| {
+            find_best_deformer_opts(
+                model,
+                &FindDeformerOpts {
+                    param_tokens: &[
+                        "paramlowerbody",
+                        "parambodyanglex",
+                        "parambodyangley",
+                        "parambodyanglez",
+                        "paramstretch",
+                        "parambreath",
+                    ],
+                    prefer_part_tokens: &["lowerbody", "skirt", "waist", "hip"],
+                    avoid_part_tokens: &[
+                        "arm",
+                        "hand",
+                        "head",
+                        "face",
+                        "eye",
+                        "brow",
+                        "mouth",
+                        "cheek",
+                        "hair",
+                        "neck",
+                        "expression",
+                        "upperbody",
+                    ],
+                    require_param_hit: false,
+                    require_part_or_id_hit: true,
+                    prefer_rotation: false,
+                    prefer_wide_warp: true,
+                },
+            )
+        })
+        .or_else(|| resolve_anchor_deformer(model, &AttachTarget::Body)),
     }
 }
 
@@ -1026,7 +1098,9 @@ fn find_best_deformer_opts(model: &Model, opts: &FindDeformerOpts<'_>) -> Option
         let qualifies = if opts.require_param_hit {
             chain_hits > 0
         } else {
-            chain_hits > 0 || score >= 25
+            chain_hits > 0
+                || score >= 25
+                || (opts.require_part_or_id_hit && (pref_hits > 0 || id_pref_hit) && avoid_hits == 0)
         };
         if qualifies && best.is_none_or(|(bscore, _)| score > bscore) {
             best = Some((score, di));

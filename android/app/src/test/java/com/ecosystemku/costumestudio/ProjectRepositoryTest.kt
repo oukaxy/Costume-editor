@@ -344,6 +344,26 @@ class ProjectRepositoryTest {
         )
         assertEquals("Bahu Kanan Layar", com.ecosystemku.costumestudio.ui.friendlyDeformerName(leftShoulderDef))
         assertEquals("Pose Lucu Kanan", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Appeal_02_L.motion3.json"))
+        assertEquals("Kaki Kiri Layar", com.ecosystemku.costumestudio.ui.friendlyPartName("PartFootR"))
+        assertEquals("Kaki Kanan Layar", com.ecosystemku.costumestudio.ui.friendlyPartName("PartLegL"))
+    }
+
+    @Test
+    fun legLayerPresetsTargetFootAndLowerBodyParts() {
+        val presets = com.ecosystemku.costumestudio.ui.tabs.buildLayerPresets(
+            listOf("PartBackHair", "PartHead", "PartFrontHair", "PartUpperBody", "PartLowerBody", "PartFoot")
+        )
+        val frontLeg = presets.firstOrNull { it.id == "front_leg" }
+        val behindSkirt = presets.firstOrNull { it.id == "behind_skirt" }
+        assertNotNull(frontLeg)
+        assertNotNull(behindSkirt)
+        assertEquals("Dpn Kaki", frontLeg!!.label)
+        assertEquals(com.ecosystemku.costumestudio.model.DrawAnchorSide.AFTER, frontLeg.anchor.side)
+        assertEquals("PartFoot", frontLeg.anchor.partId)
+        assertEquals("Blkg Rok", behindSkirt!!.label)
+        assertEquals(com.ecosystemku.costumestudio.model.DrawAnchorSide.BEFORE, behindSkirt.anchor.side)
+        assertEquals("PartLowerBody", behindSkirt.anchor.partId)
     }
 }
+
 

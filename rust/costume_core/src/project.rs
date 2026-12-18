@@ -8,6 +8,7 @@ pub enum AttachTarget {
     Neck,
     ArmL,
     ArmR,
+    Leg,
     Root,
     Custom,
 }
