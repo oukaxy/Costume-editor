@@ -8,7 +8,8 @@ use serde::Serialize;
 
 use crate::CoreError;
 use crate::atlas::encode_rgba_to_png;
-use crate::inspect::normalize_id;
+use crate::inspect::{is_non_motion_arm_param, normalize_id, resolve_arm_chain};
+use crate::project::AttachTarget;
 
 pub const ZONE_NONE: u8 = 0;
 pub const ZONE_HEAD: u8 = 1;
@@ -18,6 +19,16 @@ pub const ZONE_ARM_L: u8 = 4; // Screen-right arm on Live2D front-facing model
 pub const ZONE_SKIRT: u8 = 5;
 pub const ZONE_LEG_R: u8 = 6; // Screen-left leg
 pub const ZONE_LEG_L: u8 = 7; // Screen-right leg
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ArmUnrotateTransform {
+    pub apose_center_x: f32,
+    pub apose_center_y: f32,
+    pub rest_center_x: f32,
+    pub rest_center_y: f32,
+    pub rot_deg: f32,
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct CanonicalTemplateFrame {
@@ -47,6 +58,10 @@ pub struct TemplateRenderMeta {
     pub pixels_per_unit: f32,
     pub guide_png_path: String,
     pub zone_map_path: String,
+    pub use_a_pose: bool,
+    pub a_pose_supported: bool,
+    pub arm_r_unrotate: Option<ArmUnrotateTransform>,
+    pub arm_l_unrotate: Option<ArmUnrotateTransform>,
 }
 
 pub struct RenderedReferenceTemplate {
@@ -55,6 +70,10 @@ pub struct RenderedReferenceTemplate {
     pub frame: CanonicalTemplateFrame,
     pub zone_width: u32,
     pub zone_height: u32,
+    pub use_a_pose: bool,
+    pub a_pose_supported: bool,
+    pub arm_r_unrotate: Option<ArmUnrotateTransform>,
+    pub arm_l_unrotate: Option<ArmUnrotateTransform>,
 }
 
 struct LoadedTexture {
@@ -119,8 +138,275 @@ impl LoadedTexture {
     }
 }
 
-pub fn compute_canonical_template_frame(
+struct APosePlan {
+    param_overrides: Vec<(usize, f32)>,
+    arm_r_unrotate: Option<ArmUnrotateTransform>,
+    arm_l_unrotate: Option<ArmUnrotateTransform>,
+}
+
+fn deformer_descends_from(model: &Model, start: usize, ancestor: usize) -> bool {
+    let mut cur = Some(start);
+    for _ in 0..=model.deformers.len() {
+        let Some(di) = cur else {
+            return false;
+        };
+        if di == ancestor {
+            return true;
+        }
+        cur = model
+            .deformers
+            .get(di)
+            .and_then(|d| d.parent_deformer.map(|p| p as usize));
+    }
+    false
+}
+
+fn collect_visible_arm_meshes(
     model: &Model,
+    rest_puppet: &Puppet,
+    top_def: usize,
+    arm_part: Option<usize>,
+) -> Vec<usize> {
+    let mut visible_set = vec![false; model.art_meshes.len()];
+    for d in rest_puppet.drawables() {
+        if d.opacity > 0.05
+            && let Some(slot) = visible_set.get_mut(d.mesh)
+        {
+            *slot = true;
+        }
+    }
+
+    let mut meshes = Vec::new();
+    for (mi, mesh) in model.art_meshes.iter().enumerate() {
+        if !visible_set.get(mi).copied().unwrap_or(false) {
+            continue;
+        }
+        let under_def = mesh
+            .parent_deformer
+            .is_some_and(|pd| deformer_descends_from(model, pd as usize, top_def));
+        let under_part = arm_part.is_some_and(|ap| mesh.parent_part == Some(ap as u32));
+        if under_def || under_part {
+            meshes.push(mi);
+        }
+    }
+    meshes
+}
+
+fn collect_mesh_points(puppet: &Puppet, mesh_indices: &[usize]) -> Vec<(f32, f32)> {
+    let mut pts = Vec::new();
+    for &mi in mesh_indices {
+        let Some(geom) = puppet.mesh_geometry(mi) else {
+            continue;
+        };
+        for pair in geom.positions.chunks_exact(2) {
+            if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1)) {
+                pts.push((x, y));
+            }
+        }
+    }
+    pts
+}
+
+fn compute_rigid_2d_apose_to_rest(
+    apose_pts: &[(f32, f32)],
+    rest_pts: &[(f32, f32)],
+) -> Option<ArmUnrotateTransform> {
+    let n = apose_pts.len().min(rest_pts.len());
+    if n < 3 {
+        return None;
+    }
+
+    let mut ap_sx = 0.0f64;
+    let mut ap_sy = 0.0f64;
+    let mut rs_sx = 0.0f64;
+    let mut rs_sy = 0.0f64;
+    let mut valid_cnt = 0usize;
+
+    for (ap, rs) in apose_pts.iter().zip(rest_pts.iter()) {
+        if ap.0.is_finite() && ap.1.is_finite() && rs.0.is_finite() && rs.1.is_finite() {
+            ap_sx += ap.0 as f64;
+            ap_sy += ap.1 as f64;
+            rs_sx += rs.0 as f64;
+            rs_sy += rs.1 as f64;
+            valid_cnt += 1;
+        }
+    }
+    if valid_cnt < 3 {
+        return None;
+    }
+
+    let inv_n = 1.0 / valid_cnt as f64;
+    let ap_cx = ap_sx * inv_n;
+    let ap_cy = ap_sy * inv_n;
+    let rs_cx = rs_sx * inv_n;
+    let rs_cy = rs_sy * inv_n;
+
+    let mut c = 0.0f64;
+    let mut s = 0.0f64;
+    for (ap, rs) in apose_pts.iter().zip(rest_pts.iter()) {
+        if !(ap.0.is_finite() && ap.1.is_finite() && rs.0.is_finite() && rs.1.is_finite()) {
+            continue;
+        }
+        let ux = ap.0 as f64 - ap_cx;
+        let uy = ap.1 as f64 - ap_cy;
+        let vx = rs.0 as f64 - rs_cx;
+        let vy = rs.1 as f64 - rs_cy;
+        c += ux * vx + uy * vy;
+        s += ux * vy - uy * vx;
+    }
+
+    if c.hypot(s) < 1e-4 {
+        return None;
+    }
+
+    let rot_deg = s.atan2(c).to_degrees() as f32;
+    Some(ArmUnrotateTransform {
+        apose_center_x: ap_cx as f32,
+        apose_center_y: ap_cy as f32,
+        rest_center_x: rs_cx as f32,
+        rest_center_y: rs_cy as f32,
+        rot_deg,
+    })
+}
+
+fn solve_single_arm_a_pose(
+    model: &Model,
+    rest_puppet: &Puppet,
+    target: &AttachTarget,
+) -> Option<(usize, f32, ArmUnrotateTransform)> {
+    let chain = resolve_arm_chain(model, target);
+    let top_def = chain.top_deformer?;
+    let arm_meshes = collect_visible_arm_meshes(model, rest_puppet, top_def, chain.arm_part);
+    if arm_meshes.is_empty() {
+        return None;
+    }
+    let rest_pts = collect_mesh_points(rest_puppet, &arm_meshes);
+    if rest_pts.len() < 3 {
+        return None;
+    }
+
+    let mut candidate_params: Vec<usize> = Vec::new();
+    if let Some(def) = model.deformers.get(top_def) {
+        for ax in &def.binding.axes {
+            let pi = ax.parameter as usize;
+            if let Some(param) = model.parameters.get(pi) {
+                let norm = normalize_id(&param.id);
+                if !is_non_motion_arm_param(&norm)
+                    && !norm.contains("position")
+                    && !candidate_params.contains(&pi)
+                {
+                    candidate_params.push(pi);
+                }
+            }
+        }
+    }
+
+    // Fallback scan for shoulder rotate parameter if top_def had no direct non-position axis
+    if candidate_params.is_empty() {
+        let side_tokens: &[&str] = match target {
+            AttachTarget::ArmR => &["paramshoulderr", "shoulderr", "paramarmr"],
+            AttachTarget::ArmL => &["paramshoulderl", "shoulderl", "paramarml"],
+            _ => &[],
+        };
+        for (pi, param) in model.parameters.iter().enumerate() {
+            let norm = normalize_id(&param.id);
+            if !is_non_motion_arm_param(&norm)
+                && !norm.contains("position")
+                && side_tokens.iter().any(|t| norm.contains(t))
+                && !candidate_params.contains(&pi)
+            {
+                candidate_params.push(pi);
+            }
+        }
+    }
+
+    let is_screen_left = matches!(target, AttachTarget::ArmR);
+    let mut best: Option<(f32, usize, f32, ArmUnrotateTransform)> = None;
+
+    for pi in candidate_params {
+        let Some(param) = model.parameters.get(pi) else {
+            continue;
+        };
+        for extreme in [param.min, param.max] {
+            if (extreme - param.default).abs() < 1e-4 {
+                continue;
+            }
+            let mut probe = Puppet::new(model.clone());
+            probe.set_value(pi, extreme);
+            probe.update();
+            let cand_pts = collect_mesh_points(&probe, &arm_meshes);
+            let Some(unrot) = compute_rigid_2d_apose_to_rest(&cand_pts, &rest_pts) else {
+                continue;
+            };
+            let dx = unrot.apose_center_x - unrot.rest_center_x;
+            let dy = unrot.apose_center_y - unrot.rest_center_y;
+            let outward_score = if is_screen_left {
+                -dx + 0.35 * -dy
+            } else {
+                dx + 0.35 * -dy
+            };
+            let abs_deg = unrot.rot_deg.abs();
+            if outward_score <= 1.5 || abs_deg < 3.0 {
+                continue;
+            }
+
+            // Cap extreme overhead swings to a natural ~42 degree A-pose for clean cloth draping
+            let (final_val, final_unrot) = if abs_deg > 48.0 {
+                let frac = (42.0 / abs_deg).clamp(0.1, 1.0);
+                let dialed = param.default + (extreme - param.default) * frac;
+                let mut dialed_probe = Puppet::new(model.clone());
+                dialed_probe.set_value(pi, dialed);
+                dialed_probe.update();
+                let dialed_pts = collect_mesh_points(&dialed_probe, &arm_meshes);
+                if let Some(du) = compute_rigid_2d_apose_to_rest(&dialed_pts, &rest_pts) {
+                    (dialed, du)
+                } else {
+                    (extreme, unrot)
+                }
+            } else {
+                (extreme, unrot)
+            };
+
+            let replace = match &best {
+                None => true,
+                Some((prev_score, _, _, _)) => outward_score > *prev_score,
+            };
+            if replace {
+                best = Some((outward_score, pi, final_val, final_unrot));
+            }
+        }
+    }
+
+    best.map(|(_, pi, val, unrot)| (pi, val, unrot))
+}
+
+fn compute_a_pose_plan(model: &Model) -> APosePlan {
+    let mut rest_puppet = Puppet::new(model.clone());
+    rest_puppet.update();
+
+    let mut overrides = Vec::new();
+    let arm_r = solve_single_arm_a_pose(model, &rest_puppet, &AttachTarget::ArmR);
+    let arm_l = solve_single_arm_a_pose(model, &rest_puppet, &AttachTarget::ArmL);
+
+    if let Some((pi, val, _)) = &arm_r {
+        overrides.push((*pi, *val));
+    }
+    if let Some((pi, val, _)) = &arm_l {
+        if !overrides.iter().any(|(existing, _)| existing == pi) {
+            overrides.push((*pi, *val));
+        }
+    }
+
+    APosePlan {
+        param_overrides: overrides,
+        arm_r_unrotate: arm_r.map(|(_, _, u)| u),
+        arm_l_unrotate: arm_l.map(|(_, _, u)| u),
+    }
+}
+
+pub fn compute_canonical_template_frame_with_params(
+    model: &Model,
+    param_overrides: &[(usize, f32)],
     out_width: u32,
     out_height: u32,
 ) -> CanonicalTemplateFrame {
@@ -133,6 +419,9 @@ pub fn compute_canonical_template_frame(
     };
 
     let mut puppet = Puppet::new(model.clone());
+    for &(pi, val) in param_overrides {
+        puppet.set_value(pi, val);
+    }
     puppet.update();
 
     let mut min_x = f32::MAX;
@@ -200,6 +489,14 @@ pub fn compute_canonical_template_frame(
         model_max_y: max_y,
         pixels_per_unit: ppu,
     }
+}
+
+pub fn compute_canonical_template_frame(
+    model: &Model,
+    out_width: u32,
+    out_height: u32,
+) -> CanonicalTemplateFrame {
+    compute_canonical_template_frame_with_params(model, &[], out_width, out_height)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -618,9 +915,31 @@ pub fn render_reference_template(
     zone_width: u32,
     zone_height: u32,
     solid_white_bg: bool,
+    use_a_pose: bool,
 ) -> Result<RenderedReferenceTemplate, CoreError> {
     let base_model = from_moc3(base_moc3)?;
-    let frame = compute_canonical_template_frame(&base_model, out_width, out_height);
+    let a_pose_plan = if use_a_pose {
+        compute_a_pose_plan(&base_model)
+    } else {
+        APosePlan {
+            param_overrides: Vec::new(),
+            arm_r_unrotate: None,
+            arm_l_unrotate: None,
+        }
+    };
+    let a_pose_supported = if use_a_pose {
+        a_pose_plan.arm_r_unrotate.is_some() || a_pose_plan.arm_l_unrotate.is_some()
+    } else {
+        resolve_arm_chain(&base_model, &AttachTarget::ArmR).top_deformer.is_some()
+            || resolve_arm_chain(&base_model, &AttachTarget::ArmL).top_deformer.is_some()
+    };
+
+    let frame = compute_canonical_template_frame_with_params(
+        &base_model,
+        &a_pose_plan.param_overrides,
+        out_width,
+        out_height,
+    );
     let safe_w = frame.image_width;
     let safe_h = frame.image_height;
     let safe_zw = zone_width.clamp(64, 512);
@@ -628,7 +947,7 @@ pub fn render_reference_template(
 
     let textures = load_textures(base_texture_paths);
 
-    // 1. Render visual reference guide PNG (optionally applying user's hidden parts/meshes)
+    // 1. Render visual reference guide PNG (optionally applying user's hidden parts/meshes and A-pose)
     let mut display_model = base_model.clone();
     if !hidden_part_ids.is_empty() || !hidden_mesh_ids.is_empty() {
         for part in &mut display_model.parts {
@@ -650,6 +969,9 @@ pub fn render_reference_template(
     }
 
     let mut display_puppet = Puppet::new(display_model);
+    for &(pi, val) in &a_pose_plan.param_overrides {
+        display_puppet.set_value(pi, val);
+    }
     display_puppet.update();
 
     let frame_w = (frame.frame_max_x - frame.frame_min_x).max(1e-4);
@@ -849,8 +1171,11 @@ pub fn render_reference_template(
 
     let guide_png_bytes = encode_rgba_to_png(safe_w, safe_h, &out_rgba)?;
 
-    // 2. Rasterize body-part zone map from the FULL unmodified rest-pose base model
+    // 2. Rasterize body-part zone map from the FULL unmodified base model (in matching pose!)
     let mut base_puppet = Puppet::new(base_model);
+    for &(pi, val) in &a_pose_plan.param_overrides {
+        base_puppet.set_value(pi, val);
+    }
     base_puppet.update();
     let base_ref = base_puppet.model();
     let to_zone_px = |mx: f32, my: f32| -> (f32, f32) {
@@ -960,5 +1285,9 @@ pub fn render_reference_template(
         frame,
         zone_width: safe_zw,
         zone_height: safe_zh,
+        use_a_pose: use_a_pose && a_pose_supported,
+        a_pose_supported,
+        arm_r_unrotate: a_pose_plan.arm_r_unrotate,
+        arm_l_unrotate: a_pose_plan.arm_l_unrotate,
     })
 }

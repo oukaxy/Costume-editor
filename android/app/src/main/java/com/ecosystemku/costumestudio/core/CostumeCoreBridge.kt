@@ -137,7 +137,8 @@ object CostumeCoreBridge {
         outHeight: Int,
         zoneWidth: Int,
         zoneHeight: Int,
-        solidWhiteBg: Boolean
+        solidWhiteBg: Boolean,
+        useAPose: Boolean
     ): String
 
     private fun <T> decodeEnvelope(raw: String, serializer: KSerializer<T>): Result<T> {
@@ -233,7 +234,8 @@ object CostumeCoreBridge {
         outHeight: Int = 1536,
         zoneWidth: Int = 256,
         zoneHeight: Int = 384,
-        solidWhiteBg: Boolean = false
+        solidWhiteBg: Boolean = false,
+        useAPose: Boolean = false
     ): Result<TemplateRenderMeta> {
         if (handle == 0L) return Result.failure(IllegalStateException("Sesi karakter belum aktif"))
         ensureLoaded()
@@ -250,7 +252,8 @@ object CostumeCoreBridge {
                 outHeight = outHeight,
                 zoneWidth = zoneWidth,
                 zoneHeight = zoneHeight,
-                solidWhiteBg = solidWhiteBg
+                solidWhiteBg = solidWhiteBg,
+                useAPose = useAPose
             ),
             TemplateRenderMeta.serializer()
         )

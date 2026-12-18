@@ -1944,6 +1944,7 @@ fn reference_template_renders_png_and_classifies_voronoi_body_zones() {
         64,
         96,
         false,
+        false,
     )
     .expect("render transparent guide");
 
@@ -1989,6 +1990,7 @@ fn reference_template_renders_png_and_classifies_voronoi_body_zones() {
         64,
         96,
         true,
+        false,
     )
     .expect("render white bg guide");
 
@@ -2001,6 +2003,232 @@ fn reference_template_renders_png_and_classifies_voronoi_body_zones() {
     assert!((hidden_white.frame.frame_max_x - transparent.frame.frame_max_x).abs() < 1e-4);
     assert!((hidden_white.frame.frame_max_y - transparent.frame.frame_max_y).abs() < 1e-4);
 }
+
+#[test]
+fn reference_template_a_pose_opens_arms_and_unrotates_back_to_rest_accurately() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, Parameter,
+        RotationData,
+    };
+    use costume_core::atlas::encode_rgba_to_png;
+    use costume_core::template::render_reference_template;
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 1000.0,
+        width: 1000.0,
+        height: 2000.0,
+    };
+
+    let p_shoulder_r = 0u32;
+    let p_shoulder_l = 1u32;
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_R_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_L_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+
+    let part_body = add_part(&mut model, "PartUpperBody");
+    let part_arm_r = add_part(&mut model, "PartArmR");
+    let part_arm_l = add_part(&mut model, "PartArmL");
+
+    // Shoulder rotation deformers:
+    // +Y is down, so for screen-left arm (ARM_R, hanging down from (-110, -450)),
+    // rotating clockwise (+30 deg) swings the arm outward to the LEFT (-X).
+    // For screen-right arm (ARM_L, hanging down from (+110, -450)),
+    // rotating counter-clockwise (-30 deg) swings the arm outward to the RIGHT (+X).
+    model.deformers.push(Deformer {
+        id: "DeformerShoulderR".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_shoulder_r,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![-110.0; 3],
+            origins_y: vec![-450.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    model.deformers.push(Deformer {
+        id: "DeformerShoulderL".into(),
+        parent_part: Some(part_arm_l),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_shoulder_l,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![110.0; 3],
+            origins_y: vec![-450.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    let add_quad = |m: &mut Model,
+                    id: &str,
+                    part: u32,
+                    def: Option<u32>,
+                    order: f32,
+                    x0: f32,
+                    y0: f32,
+                    x1: f32,
+                    y1: f32| {
+        m.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(part),
+            parent_deformer: def,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 4,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![order],
+            positions: vec![x0, y0, x1, y0, x1, y1, x0, y1],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    };
+
+    add_quad(&mut model, "MeshBody", part_body, None, 500.0, -100.0, -500.0, 100.0, 200.0);
+    // Arms hanging straight down at rest (local coords relative to shoulder origin):
+    add_quad(&mut model, "MeshArmR", part_arm_r, Some(0), 520.0, -30.0, 0.0, 30.0, 320.0);
+    add_quad(&mut model, "MeshArmL", part_arm_l, Some(1), 520.0, -30.0, 0.0, 30.0, 320.0);
+
+    let moc_bytes =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("moc3");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let tex_path = tmp.path().join("tex0.png");
+    let tex_rgba = vec![180u8, 210, 240, 255].repeat(16 * 16);
+    let tex_png = encode_rgba_to_png(16, 16, &tex_rgba).expect("encode tex");
+    std::fs::write(&tex_path, tex_png).expect("write tex");
+    let tex_paths = vec![tex_path.to_string_lossy().to_string()];
+
+    let rendered = render_reference_template(
+        &moc_bytes,
+        &tex_paths,
+        &[],
+        &[],
+        256,
+        384,
+        64,
+        96,
+        false,
+        true,
+    )
+    .expect("render A-pose guide");
+
+    assert!(rendered.use_a_pose);
+    assert!(rendered.a_pose_supported);
+    let unrot_r = rendered.arm_r_unrotate.expect("ARM_R unrotate transform");
+    let unrot_l = rendered.arm_l_unrotate.expect("ARM_L unrotate transform");
+
+    // Screen-left ARM_R must swing outward toward -X; screen-right ARM_L must swing outward toward +X
+    assert!(
+        unrot_r.apose_center_x < unrot_r.rest_center_x - 30.0,
+        "ARM_R should open leftwards: apose_x={}, rest_x={}",
+        unrot_r.apose_center_x,
+        unrot_r.rest_center_x
+    );
+    assert!(
+        unrot_l.apose_center_x > unrot_l.rest_center_x + 30.0,
+        "ARM_L should open rightwards: apose_x={}, rest_x={}",
+        unrot_l.apose_center_x,
+        unrot_l.rest_center_x
+    );
+    assert!(unrot_r.rot_deg.abs() > 20.0 && unrot_r.rot_deg.abs() < 40.0);
+    assert!(unrot_l.rot_deg.abs() > 20.0 && unrot_l.rot_deg.abs() < 40.0);
+
+    // Verify exact rigid roundtrip: applying ArmUnrotateTransform to the A-pose centroid recovers rest centroid
+    let apply = |u: costume_core::template::ArmUnrotateTransform, px: f32, py: f32| -> (f32, f32) {
+        let rad = u.rot_deg.to_radians();
+        let (s, c) = rad.sin_cos();
+        let dx = px - u.apose_center_x;
+        let dy = py - u.apose_center_y;
+        (u.rest_center_x + dx * c - dy * s, u.rest_center_y + dx * s + dy * c)
+    };
+    let (rx, ry) = apply(unrot_r, unrot_r.apose_center_x, unrot_r.apose_center_y);
+    assert!((rx - unrot_r.rest_center_x).abs() < 0.01);
+    assert!((ry - unrot_r.rest_center_y).abs() < 0.01);
+
+    // Also verify the shoulder pivot itself stays invariant under unrotation
+    let (sx_r, sy_r) = apply(unrot_r, -110.0, -450.0);
+    assert!((sx_r - (-110.0)).abs() < 0.25, "ARM_R shoulder pivot mismatch: ({sx_r}, {sy_r})");
+    assert!((sy_r - (-450.0)).abs() < 0.25, "ARM_R shoulder pivot mismatch: ({sx_r}, {sy_r})");
+    let (sx_l, sy_l) = apply(unrot_l, 110.0, -450.0);
+    assert!((sx_l - 110.0).abs() < 0.25, "ARM_L shoulder pivot mismatch: ({sx_l}, {sy_l})");
+    assert!((sy_l - (-450.0)).abs() < 0.25, "ARM_L shoulder pivot mismatch: ({sx_l}, {sy_l})");
+}
+
 
 
 

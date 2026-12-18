@@ -367,8 +367,12 @@ fun EditorScreen(
         ReferenceGuideDialog(
             projectName = project.name,
             guide = state.pendingReferenceGuide,
-            onUpdateOptions = { applyHidden, solidWhite ->
-                viewModel.openReferenceGuide(applyHiddenParts = applyHidden, solidWhiteBg = solidWhite)
+            onUpdateOptions = { applyHidden, solidWhite, useAPose ->
+                viewModel.openReferenceGuide(
+                    applyHiddenParts = applyHidden,
+                    solidWhiteBg = solidWhite,
+                    useAPose = useAPose
+                )
             },
             onSaveToUri = viewModel::saveReferenceGuideToUri,
             onDismiss = viewModel::dismissReferenceGuide
@@ -379,6 +383,7 @@ fun EditorScreen(
         FullCostumeSplitterDialog(
             pending = state.pendingFullCostumeSplit,
             aiSettings = state.aiProviderSettings,
+            onTogglePose = viewModel::switchFullCostumeSplitPose,
             onSaveAiSettings = viewModel::saveAiProviderSettings,
             onTestAiConnection = viewModel::testAiProviderConnection,
             onRunAiDetection = viewModel::runAiZoneDetection,

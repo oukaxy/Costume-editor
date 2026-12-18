@@ -102,6 +102,7 @@ private enum class BrushSizePreset(val label: String, val radiusNormX: Float) {
 fun FullCostumeSplitterDialog(
     pending: PendingFullCostumeSplit,
     aiSettings: AiProviderSettings,
+    onTogglePose: (useAPose: Boolean) -> Unit,
     onSaveAiSettings: (AiProviderSettings) -> Unit,
     onTestAiConnection: suspend (AiProviderConfig) -> Result<String>,
     onRunAiDetection: suspend (
@@ -125,9 +126,10 @@ fun FullCostumeSplitterDialog(
     var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
 
     // Step 2: Editable zone grid + brush state + view zoom + AI detection state
-    val workingZoneGrid = remember(pending.sourceFilePath) { pending.initialZoneGrid.copyOf() }
-    val zoneUndoStack = remember(pending.sourceFilePath) { ArrayDeque<ByteArray>() }
-    var zoneRevision by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+    val poseKey = pending.templateMeta.guidePngPath
+    val workingZoneGrid = remember(pending.sourceFilePath, poseKey) { pending.initialZoneGrid.copyOf() }
+    val zoneUndoStack = remember(pending.sourceFilePath, poseKey) { ArrayDeque<ByteArray>() }
+    var zoneRevision by remember(pending.sourceFilePath, poseKey) { mutableIntStateOf(0) }
     var activeBrush by remember(pending.sourceFilePath) { mutableStateOf(CostumeZone.ARM_R) }
     var brushSize by remember(pending.sourceFilePath) { mutableStateOf(BrushSizePreset.MEDIUM) }
     var overlapPreset by remember(pending.sourceFilePath) { mutableStateOf(JointOverlapPreset.MEDIUM) }
@@ -202,7 +204,7 @@ fun FullCostumeSplitterDialog(
     var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(zoneTintBitmap.asImageBitmap()) }
     var activeZoneCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
 
-    LaunchedEffect(step, overlayNorm, zoneRevision) {
+    LaunchedEffect(step, overlayNorm, zoneRevision, poseKey) {
         if (step == 2) {
             val w = pending.costumePreviewBitmap.width
             val h = pending.costumePreviewBitmap.height
@@ -305,6 +307,8 @@ fun FullCostumeSplitterDialog(
                         Text(
                             if (step == 1) {
                                 "Geser atau cubit gambar jika hasil AI sedikit bergeser dari tubuh karakter."
+                            } else if (pending.templateMeta.useAPose) {
+                                "Mode A-Pose aktif (lengan otomatis diputar balik saat dipasang). Usap jari jika perlu memoles batas."
                             } else {
                                 "Warna menunjukkan potongan otomatis. Usap jari untuk memperbaiki batas jika ada bagian longgar."
                             },
@@ -320,7 +324,7 @@ fun FullCostumeSplitterDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(pending.sourceFilePath, step, isZoomPanMode) {
+                        .pointerInput(pending.sourceFilePath, poseKey, step, isZoomPanMode) {
                             if (step == 1) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val tr = latestTplRect
@@ -385,7 +389,7 @@ fun FullCostumeSplitterDialog(
                                 )
                             }
                         }
-                        .pointerInput(pending.sourceFilePath, step, isZoomPanMode) {
+                        .pointerInput(pending.sourceFilePath, poseKey, step, isZoomPanMode) {
                             if (step == 2 && !isZoomPanMode) {
                                 detectTapGestures { pos ->
                                     if (latestStep != 2 || latestZoomMode) return@detectTapGestures
@@ -541,6 +545,43 @@ fun FullCostumeSplitterDialog(
 
                 // Controls below canvas
                 if (step == 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "Pose Panduan:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilterChip(
+                            selected = !pending.templateMeta.useAPose,
+                            onClick = {
+                                if (pending.templateMeta.useAPose) onTogglePose(false)
+                            },
+                            label = { Text("Pose Normal", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = pending.templateMeta.useAPose,
+                            enabled = pending.templateMeta.aPoseSupported || pending.templateMeta.useAPose,
+                            onClick = {
+                                if (!pending.templateMeta.useAPose) onTogglePose(true)
+                            },
+                            label = { Text("A-Pose (Lengan Terbuka)", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+
+                    if (pending.templateMeta.useAPose) {
+                        Text(
+                            "Mode A-Pose aktif: lengan kostum akan otomatis diputar balik ke pose normal saat dipasang.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

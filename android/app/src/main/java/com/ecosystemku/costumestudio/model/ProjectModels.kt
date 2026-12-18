@@ -186,6 +186,15 @@ data class ExportReport(
 )
 
 @Serializable
+data class ArmUnrotateTransform(
+    val aposeCenterX: Float = 0f,
+    val aposeCenterY: Float = 0f,
+    val restCenterX: Float = 0f,
+    val restCenterY: Float = 0f,
+    val rotDeg: Float = 0f
+)
+
+@Serializable
 data class TemplateRenderMeta(
     val imageWidth: Int,
     val imageHeight: Int,
@@ -197,7 +206,11 @@ data class TemplateRenderMeta(
     val frameMaxY: Float,
     val pixelsPerUnit: Float,
     val guidePngPath: String,
-    val zoneMapPath: String
+    val zoneMapPath: String,
+    val useAPose: Boolean = false,
+    val aPoseSupported: Boolean = false,
+    val armRUnrotate: ArmUnrotateTransform? = null,
+    val armLUnrotate: ArmUnrotateTransform? = null
 )
 
 @Serializable

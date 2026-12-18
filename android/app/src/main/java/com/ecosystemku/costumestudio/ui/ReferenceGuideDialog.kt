@@ -50,6 +50,8 @@ data class PendingReferenceGuide(
     val imageHeight: Int,
     val applyHiddenParts: Boolean,
     val solidWhiteBg: Boolean,
+    val useAPose: Boolean = false,
+    val aPoseSupported: Boolean = true,
     val savedMessage: String? = null
 )
 
@@ -57,7 +59,7 @@ data class PendingReferenceGuide(
 fun ReferenceGuideDialog(
     projectName: String,
     guide: PendingReferenceGuide,
-    onUpdateOptions: (applyHiddenParts: Boolean, solidWhiteBg: Boolean) -> Unit,
+    onUpdateOptions: (applyHiddenParts: Boolean, solidWhiteBg: Boolean, useAPose: Boolean) -> Unit,
     onSaveToUri: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -104,10 +106,43 @@ fun ReferenceGuideDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FilterChip(
+                        selected = !guide.useAPose,
+                        onClick = {
+                            if (guide.useAPose) {
+                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, false)
+                            }
+                        },
+                        label = { Text("Pose Normal", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = guide.useAPose,
+                        enabled = guide.aPoseSupported || guide.useAPose,
+                        onClick = {
+                            if (!guide.useAPose) {
+                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, true)
+                            }
+                        },
+                        label = { Text("A-Pose (Lengan Terbuka)", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+
+                if (guide.useAPose) {
+                    Text(
+                        "A-Pose membuka lengan agar baju lengan tidak menabrak rok. Saat impor lewat Pecah Full Kostum, lengan otomatis diputar balik ke pose normal.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
                         selected = !guide.applyHiddenParts,
                         onClick = {
                             if (guide.applyHiddenParts) {
-                                onUpdateOptions(false, guide.solidWhiteBg)
+                                onUpdateOptions(false, guide.solidWhiteBg, guide.useAPose)
                             }
                         },
                         label = { Text("Karakter Utuh", style = MaterialTheme.typography.labelSmall) }
@@ -116,7 +151,7 @@ fun ReferenceGuideDialog(
                         selected = guide.applyHiddenParts,
                         onClick = {
                             if (!guide.applyHiddenParts) {
-                                onUpdateOptions(true, guide.solidWhiteBg)
+                                onUpdateOptions(true, guide.solidWhiteBg, guide.useAPose)
                             }
                         },
                         label = { Text("Sesuai Bagian Asli", style = MaterialTheme.typography.labelSmall) }
@@ -131,7 +166,7 @@ fun ReferenceGuideDialog(
                         selected = guide.solidWhiteBg,
                         onClick = {
                             if (!guide.solidWhiteBg) {
-                                onUpdateOptions(guide.applyHiddenParts, true)
+                                onUpdateOptions(guide.applyHiddenParts, true, guide.useAPose)
                             }
                         },
                         label = { Text("Latar Putih Polos (Cocok AI)", style = MaterialTheme.typography.labelSmall) }
@@ -140,7 +175,7 @@ fun ReferenceGuideDialog(
                         selected = !guide.solidWhiteBg,
                         onClick = {
                             if (guide.solidWhiteBg) {
-                                onUpdateOptions(guide.applyHiddenParts, false)
+                                onUpdateOptions(guide.applyHiddenParts, false, guide.useAPose)
                             }
                         },
                         label = { Text("Latar Transparan", style = MaterialTheme.typography.labelSmall) }
@@ -213,7 +248,10 @@ fun ReferenceGuideDialog(
                     }
                     Spacer(Modifier.width(8.dp))
                     Button(
-                        onClick = { saveLauncher.launch("panduan_${safeName}.png") }
+                        onClick = {
+                            val suffix = if (guide.useAPose) "_apose" else ""
+                            saveLauncher.launch("panduan_${safeName}${suffix}.png")
+                        }
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null)
                         Spacer(Modifier.width(6.dp))

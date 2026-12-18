@@ -1,5 +1,6 @@
 package com.ecosystemku.costumestudio.ui
 
+import com.ecosystemku.costumestudio.model.ArmUnrotateTransform
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
@@ -7,10 +8,12 @@ import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.TemplateRenderMeta
 import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 enum class CostumeZone(
     val id: Byte,
@@ -409,8 +412,33 @@ fun extractZoneSlice(
 }
 
 /**
+ * Rigidly maps an A-pose arm item transform back onto the character's rest pose around
+ * the exact shoulder deformation solved by Rust, so sleeves align seamlessly with rest-pose
+ * arm bones while retaining full shoulder/elbow animation.
+ */
+fun applyArmUnrotateTransform(
+    base: ItemTransform,
+    unrotate: ArmUnrotateTransform
+): ItemTransform {
+    val rad = Math.toRadians(unrotate.rotDeg.toDouble())
+    val cosR = cos(rad).toFloat()
+    val sinR = sin(rad).toFloat()
+    val dx = base.centerX - unrotate.aposeCenterX
+    val dy = base.centerY - unrotate.aposeCenterY
+    val newCx = unrotate.restCenterX + dx * cosR - dy * sinR
+    val newCy = unrotate.restCenterY + dx * sinR + dy * cosR
+    return base.copy(
+        centerX = newCx,
+        centerY = newCy,
+        rotationDeg = base.rotationDeg + unrotate.rotDeg
+    )
+}
+
+/**
  * Maps a sliced PNG rectangle back to the exact Live2D model-space [ItemTransform]
  * so all split pieces join seamlessly at the exact aligned position on the character.
+ * When [meta.useAPose] is active and [zone] is [CostumeZone.ARM_R] or [CostumeZone.ARM_L],
+ * the sleeve slice is automatically rotated back into rest pose.
  */
 fun computeExactZoneItemTransform(
     meta: TemplateRenderMeta,
@@ -422,7 +450,8 @@ fun computeExactZoneItemTransform(
     sliceWidthPx: Int,
     sliceHeightPx: Int,
     normalizedWidthPx: Int,
-    normalizedHeightPx: Int
+    normalizedHeightPx: Int,
+    zone: CostumeZone? = null
 ): ItemTransform {
     val safeSrcW = max(1, srcWidth).toFloat()
     val safeSrcH = max(1, srcHeight).toFloat()
@@ -446,13 +475,21 @@ fun computeExactZoneItemTransform(
     val scaleX = ((partModelW * ppu) / safeNormW).coerceIn(0.05f, 64f)
     val scaleY = ((partModelH * ppu) / safeNormH).coerceIn(0.05f, 64f)
 
-    return ItemTransform(
+    val base = ItemTransform(
         centerX = partCenterX,
         centerY = partCenterY,
         scaleX = scaleX,
         scaleY = scaleY,
         rotationDeg = 0f
     )
+
+    if (!meta.useAPose || zone == null) return base
+    val unrotate = when (zone) {
+        CostumeZone.ARM_R -> meta.armRUnrotate
+        CostumeZone.ARM_L -> meta.armLUnrotate
+        else -> null
+    } ?: return base
+    return applyArmUnrotateTransform(base, unrotate)
 }
 
 fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): DrawOrderAnchor {

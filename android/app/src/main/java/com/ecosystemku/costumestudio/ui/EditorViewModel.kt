@@ -110,6 +110,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var previewTimeSec: Float = 0f
 
     private var applyJob: Job? = null
+    private var preferredGuideAPose: Boolean = false
 
     val previewRenderer = Live2DPreviewRenderer { dt ->
         val h = sessionHandle
@@ -1125,11 +1126,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun openReferenceGuide(
         applyHiddenParts: Boolean = false,
-        solidWhiteBg: Boolean = true
+        solidWhiteBg: Boolean = true,
+        useAPose: Boolean = preferredGuideAPose
     ) {
         val proj = _uiState.value.activeProject ?: return
         val handle = sessionHandle
         if (handle == 0L) return
+        preferredGuideAPose = useAPose
         val oldGuidePath = _uiState.value.pendingReferenceGuide?.guidePngPath
 
         viewModelScope.launch {
@@ -1154,7 +1157,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     outHeight = 1536,
                     zoneWidth = 256,
                     zoneHeight = 384,
-                    solidWhiteBg = solidWhiteBg
+                    solidWhiteBg = solidWhiteBg,
+                    useAPose = useAPose
                 )
                 zoneFile.delete()
 
@@ -1171,7 +1175,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         imageWidth = meta.imageWidth,
                         imageHeight = meta.imageHeight,
                         applyHiddenParts = applyHiddenParts,
-                        solidWhiteBg = solidWhiteBg
+                        solidWhiteBg = solidWhiteBg,
+                        useAPose = meta.useAPose,
+                        aPoseSupported = meta.aPoseSupported
                     )
                 }
             }
@@ -1291,7 +1297,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     outHeight = 1536,
                     zoneWidth = 256,
                     zoneHeight = 384,
-                    solidWhiteBg = false
+                    solidWhiteBg = false,
+                    useAPose = preferredGuideAPose
                 )
 
                 rendered.mapCatching { meta ->
@@ -1365,6 +1372,89 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             isBusy = false,
                             busyMessage = null,
                             errorMessage = err.message ?: "Gagal menyiapkan pemecahan full kostum"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun switchFullCostumeSplitPose(useAPose: Boolean) {
+        val current = _uiState.value.pendingFullCostumeSplit ?: return
+        val handle = sessionHandle
+        if (handle == 0L || current.templateMeta.useAPose == useAPose) return
+        preferredGuideAPose = useAPose
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = if (useAPose) "Membuka lengan ke A-Pose..." else "Mengembalikan panduan ke Pose Normal..."
+                )
+            }
+            val res = withContext(Dispatchers.IO) {
+                val uid = UUID.randomUUID().toString().take(8)
+                val cache = getApplication<Application>().cacheDir
+                val guideFile = File(cache, "split_guide_$uid.png")
+                val zoneFile = File(cache, "split_zones_$uid.bin")
+
+                val rendered = CostumeCoreBridge.renderReferenceTemplate(
+                    handle = handle,
+                    hiddenPartIds = emptyList(),
+                    hiddenMeshIds = emptyList(),
+                    outGuidePngPath = guideFile.absolutePath,
+                    outZoneMapPath = zoneFile.absolutePath,
+                    outWidth = 1024,
+                    outHeight = 1536,
+                    zoneWidth = 256,
+                    zoneHeight = 384,
+                    solidWhiteBg = false,
+                    useAPose = useAPose
+                )
+
+                rendered.mapCatching { meta ->
+                    val zoneBytes = File(meta.zoneMapPath).readBytes()
+                    if (zoneBytes.size < meta.zoneWidth * meta.zoneHeight) {
+                        error("Peta zona karakter tidak valid")
+                    }
+                    val guidePreview = BitmapFactory.decodeFile(
+                        meta.guidePngPath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = 2
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau panduan karakter")
+
+                    File(current.templateMeta.guidePngPath).delete()
+                    File(current.templateMeta.zoneMapPath).delete()
+
+                    current.copy(
+                        guidePreviewBitmap = guidePreview,
+                        templateMeta = meta,
+                        initialZoneGrid = zoneBytes
+                    )
+                }.onFailure {
+                    guideFile.delete()
+                    zoneFile.delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { updated ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingFullCostumeSplit = updated
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal mengganti pose panduan"
                         )
                     }
                 }
@@ -1489,7 +1579,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             sliceWidthPx = slice.widthPx,
                             sliceHeightPx = slice.heightPx,
                             normalizedWidthPx = normSize.width,
-                            normalizedHeightPx = normSize.height
+                            normalizedHeightPx = normSize.height,
+                            zone = zone
                         )
                         createdItems.add(
                             CostumeItem(

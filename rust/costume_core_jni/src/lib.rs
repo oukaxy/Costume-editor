@@ -383,6 +383,7 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
     zone_width: jint,
     zone_height: jint,
     solid_white_bg: jboolean,
+    use_a_pose: jboolean,
 ) -> jstring {
     guarded_json(&mut env, |env| {
         if handle == 0 {
@@ -408,6 +409,7 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
                 zone_width.max(64) as u32,
                 zone_height.max(64) as u32,
                 solid_white_bg != 0,
+                use_a_pose != 0,
             )
             .map_err(|e| e.to_string())?;
 
@@ -434,6 +436,10 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
             pixels_per_unit: rendered.frame.pixels_per_unit,
             guide_png_path: guide_path,
             zone_map_path: zone_path,
+            use_a_pose: rendered.use_a_pose,
+            a_pose_supported: rendered.a_pose_supported,
+            arm_r_unrotate: rendered.arm_r_unrotate,
+            arm_l_unrotate: rendered.arm_l_unrotate,
         }))
     })
 }

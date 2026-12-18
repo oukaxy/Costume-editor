@@ -788,7 +788,116 @@ class ProjectRepositoryTest {
         assertNotNull(emptyFilterErr)
         assertTrue(emptyFilterErr!!.message!!.contains("content_filter"))
     }
+
+    @Test
+    fun aPoseArmUnrotationMapsSplitArmSlicesBackToRestPoseAndLeavesTorsoUntouched() {
+        // Screen-left arm (ARM_R): shoulder pivot (-110, -450), swung +30 deg outward in A-pose.
+        // Inverse rotation back to rest pose is -30 deg around the same pivot.
+        val rad30 = Math.toRadians(30.0)
+        val restArmRCx = -110f
+        val restArmRCy = -290f
+        // Forward +30 deg rotation around (-110, -450): dx=0, dy=+160 -> (-110 - 160*sin30, -450 + 160*cos30)
+        val aposeArmRCx = -110f - (160.0 * kotlin.math.sin(rad30)).toFloat()
+        val aposeArmRCy = -450f + (160.0 * kotlin.math.cos(rad30)).toFloat()
+
+        // Screen-right arm (ARM_L): shoulder pivot (+110, -450), swung -30 deg outward in A-pose.
+        // Inverse rotation back to rest pose is +30 deg.
+        val restArmLCx = 110f
+        val restArmLCy = -290f
+        val aposeArmLCx = 110f + (160.0 * kotlin.math.sin(rad30)).toFloat()
+        val aposeArmLCy = -450f + (160.0 * kotlin.math.cos(rad30)).toFloat()
+
+        val meta = com.ecosystemku.costumestudio.model.TemplateRenderMeta(
+            imageWidth = 1000,
+            imageHeight = 1500,
+            zoneWidth = 250,
+            zoneHeight = 375,
+            frameMinX = -500f,
+            frameMinY = -1000f,
+            frameMaxX = 500f,
+            frameMaxY = 500f,
+            pixelsPerUnit = 1f,
+            guidePngPath = "/tmp/g_apose.png",
+            zoneMapPath = "/tmp/z_apose.bin",
+            useAPose = true,
+            aPoseSupported = true,
+            armRUnrotate = com.ecosystemku.costumestudio.model.ArmUnrotateTransform(
+                aposeCenterX = aposeArmRCx,
+                aposeCenterY = aposeArmRCy,
+                restCenterX = restArmRCx,
+                restCenterY = restArmRCy,
+                rotDeg = -30f
+            ),
+            armLUnrotate = com.ecosystemku.costumestudio.model.ArmUnrotateTransform(
+                aposeCenterX = aposeArmLCx,
+                aposeCenterY = aposeArmLCy,
+                restCenterX = restArmLCx,
+                restCenterY = restArmLCy,
+                rotDeg = 30f
+            )
+        )
+
+        val overlay = com.ecosystemku.costumestudio.ui.OverlayNormRect(0f, 0f, 1f, 1f)
+        // Place ARM_R slice centered directly on the A-pose arm centroid:
+        // modelX = -500 + cx_px -> cx_px = aposeArmRCx + 500; modelY = -1000 + cy_px -> cy_px = aposeArmRCy + 1000
+        val armRLeft = (aposeArmRCx + 500f - 50f).toInt()
+        val armRTop = (aposeArmRCy + 1000f - 100f).toInt()
+        val txArmR = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta = meta,
+            overlay = overlay,
+            srcWidth = 1000,
+            srcHeight = 1500,
+            sliceLeftPx = armRLeft,
+            sliceTopPx = armRTop,
+            sliceWidthPx = 100,
+            sliceHeightPx = 200,
+            normalizedWidthPx = 100,
+            normalizedHeightPx = 200,
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R
+        )
+        assertEquals(restArmRCx, txArmR.centerX, 1.5f)
+        assertEquals(restArmRCy, txArmR.centerY, 1.5f)
+        assertEquals(-30f, txArmR.rotationDeg, 0.01f)
+
+        val armLLeft = (aposeArmLCx + 500f - 50f).toInt()
+        val armLTop = (aposeArmLCy + 1000f - 100f).toInt()
+        val txArmL = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta = meta,
+            overlay = overlay,
+            srcWidth = 1000,
+            srcHeight = 1500,
+            sliceLeftPx = armLLeft,
+            sliceTopPx = armLTop,
+            sliceWidthPx = 100,
+            sliceHeightPx = 200,
+            normalizedWidthPx = 100,
+            normalizedHeightPx = 200,
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.ARM_L
+        )
+        assertEquals(restArmLCx, txArmL.centerX, 1.5f)
+        assertEquals(restArmLCy, txArmL.centerY, 1.5f)
+        assertEquals(30f, txArmL.rotationDeg, 0.01f)
+
+        // Torso & skirt slices must NOT be rotated in A-pose
+        val txSkirt = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta = meta,
+            overlay = overlay,
+            srcWidth = 1000,
+            srcHeight = 1500,
+            sliceLeftPx = 350,
+            sliceTopPx = 700,
+            sliceWidthPx = 300,
+            sliceHeightPx = 300,
+            normalizedWidthPx = 300,
+            normalizedHeightPx = 300,
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT
+        )
+        assertEquals(0f, txSkirt.centerX, 0.01f)
+        assertEquals(-150f, txSkirt.centerY, 0.01f)
+        assertEquals(0f, txSkirt.rotationDeg, 0.001f)
+    }
 }
+
 
 
 

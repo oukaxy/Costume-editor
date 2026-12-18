@@ -148,6 +148,7 @@ impl PreviewSession {
         zone_width: u32,
         zone_height: u32,
         solid_white_bg: bool,
+        use_a_pose: bool,
     ) -> Result<crate::template::RenderedReferenceTemplate, CoreError> {
         crate::template::render_reference_template(
             &self.base_moc3,
@@ -159,6 +160,7 @@ impl PreviewSession {
             zone_width,
             zone_height,
             solid_white_bg,
+            use_a_pose,
         )
     }
 
