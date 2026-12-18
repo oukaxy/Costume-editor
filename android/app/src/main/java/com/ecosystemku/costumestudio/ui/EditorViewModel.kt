@@ -1466,7 +1466,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                         rawTmp.delete()
 
-                        val normSize = normRes.getOrElse { continue }
+                        val normSize = normRes.getOrNull() ?: continue
                         val exactTransform = computeExactZoneItemTransform(
                             meta = meta,
                             overlay = overlay,
