@@ -4,6 +4,7 @@ import com.ecosystemku.costumestudio.core.FramePacketDecoder
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
+import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.ui.NormalizedCropRect
