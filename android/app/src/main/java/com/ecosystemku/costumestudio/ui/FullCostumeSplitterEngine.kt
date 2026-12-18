@@ -443,8 +443,8 @@ fun computeExactZoneItemTransform(
     val partCenterX = imgModelLeft + ((sliceLeftPx + sliceWidthPx * 0.5f) / safeSrcW) * imgModelW
     val partCenterY = imgModelTop + ((sliceTopPx + sliceHeightPx * 0.5f) / safeSrcH) * imgModelH
 
-    val scaleX = ((partModelW * ppu) / safeNormW).coerceIn(0.05f, 12f)
-    val scaleY = ((partModelH * ppu) / safeNormH).coerceIn(0.05f, 12f)
+    val scaleX = ((partModelW * ppu) / safeNormW).coerceIn(0.05f, 64f)
+    val scaleY = ((partModelH * ppu) / safeNormH).coerceIn(0.05f, 64f)
 
     return ItemTransform(
         centerX = partCenterX,
