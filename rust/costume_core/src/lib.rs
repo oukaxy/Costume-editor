@@ -8,6 +8,7 @@ pub mod pipeline;
 pub mod project;
 pub mod psd;
 pub mod session;
+pub mod template;
 
 #[derive(Debug, Error)]
 pub enum CoreError {

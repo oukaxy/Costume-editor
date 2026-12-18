@@ -535,7 +535,132 @@ class ProjectRepositoryTest {
         assertEquals(1.0f, fitted.scaleX, 0.001f)
         assertEquals(1.0f, fitted.scaleY, 0.001f)
     }
+
+    @Test
+    fun fullCostumeSplitterMapsExactCoordinatesRespectsBrushAndOverlapWithoutBleedingIntoSkip() {
+        val meta = com.ecosystemku.costumestudio.model.TemplateRenderMeta(
+            imageWidth = 1024,
+            imageHeight = 1536,
+            zoneWidth = 40,
+            zoneHeight = 60,
+            frameMinX = -500f,
+            frameMinY = -1000f,
+            frameMaxX = 500f,
+            frameMaxY = 500f,
+            pixelsPerUnit = 1f,
+            guidePngPath = "/tmp/g.png",
+            zoneMapPath = "/tmp/z.bin"
+        )
+
+        // Matching 2:3 aspect at default alignment covers exactly [0..1, 0..1]
+        val exactOverlay = com.ecosystemku.costumestudio.ui.computeOverlayNormRect(
+            imageWidth = 512,
+            imageHeight = 768,
+            templateWidth = 1024,
+            templateHeight = 1536,
+            alignment = com.ecosystemku.costumestudio.ui.FullCostumeAlignment()
+        )
+        assertEquals(0f, exactOverlay.left, 0.0001f)
+        assertEquals(0f, exactOverlay.top, 0.0001f)
+        assertEquals(1f, exactOverlay.right, 0.0001f)
+        assertEquals(1f, exactOverlay.bottom, 0.0001f)
+
+        // Build a 40x60 zone grid: left half = ARM_R, right half = UPPER_BODY, top strip = SKIP
+        val zw = 40
+        val zh = 60
+        val grid = ByteArray(zw * zh)
+        for (y in 0 until zh) {
+            for (x in 0 until zw) {
+                grid[y * zw + x] = when {
+                    y < 10 -> com.ecosystemku.costumestudio.ui.CostumeZone.SKIP.id
+                    x < 20 -> com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id
+                    else -> com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id
+                }
+            }
+        }
+
+        // Brush stroke paints HEAD at center-top
+        val painted = com.ecosystemku.costumestudio.ui.paintZoneBrushStroke(
+            zoneGrid = grid,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            fromNormX = 0.5f,
+            fromNormY = 0.05f,
+            toNormX = 0.55f,
+            toNormY = 0.05f,
+            radiusNormX = 0.08f,
+            targetZoneId = com.ecosystemku.costumestudio.ui.CostumeZone.HEAD.id
+        )
+        assertTrue(painted)
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.HEAD.id, grid[3 * zw + 20])
+
+        // Overlap for ARM_R extends into UPPER_BODY (x=21, y=30) but NEVER into SKIP (x=5, y=9)
+        val armWeights = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+            zoneGrid = grid,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            targetZoneId = com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id,
+            overlapCells = 4
+        )
+        assertTrue(armWeights[30 * zw + 21] > 0.5f)
+        assertEquals(0f, armWeights[9 * zw + 5], 0.0001f)
+
+        // Synthetic 80x120 full costume image with opaque pixels across y in 30..90, x in 10..70
+        val srcW = 80
+        val srcH = 120
+        val srcPixels = IntArray(srcW * srcH)
+        for (y in 30 until 90) {
+            for (x in 10 until 70) {
+                srcPixels[y * srcW + x] = 0xFF3399FF.toInt()
+            }
+        }
+
+        val armSlice = com.ecosystemku.costumestudio.ui.extractZoneSlice(
+            srcPixels = srcPixels,
+            srcWidth = srcW,
+            srcHeight = srcH,
+            zoneGrid = grid,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            overlay = exactOverlay,
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R,
+            overlapCells = 0
+        )
+        val bodySlice = com.ecosystemku.costumestudio.ui.extractZoneSlice(
+            srcPixels = srcPixels,
+            srcWidth = srcW,
+            srcHeight = srcH,
+            zoneGrid = grid,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            overlay = exactOverlay,
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY,
+            overlapCells = 0
+        )
+        assertNotNull(armSlice)
+        assertNotNull(bodySlice)
+        assertTrue(armSlice!!.leftPx < bodySlice!!.leftPx)
+
+        // Exact world-space transform maps a full-frame slice [0..80, 0..120] back to exact frame center & scale
+        val fullTx = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta = meta,
+            overlay = exactOverlay,
+            srcWidth = 80,
+            srcHeight = 120,
+            sliceLeftPx = 0,
+            sliceTopPx = 0,
+            sliceWidthPx = 80,
+            sliceHeightPx = 120,
+            normalizedWidthPx = 80,
+            normalizedHeightPx = 120
+        )
+        assertEquals(0f, fullTx.centerX, 0.001f)
+        assertEquals(-250f, fullTx.centerY, 0.001f)
+        assertEquals(1000f / 80f, fullTx.scaleX, 0.01f)
+        assertEquals(1500f / 120f, fullTx.scaleY, 0.01f)
+    }
 }
+
 
 
 

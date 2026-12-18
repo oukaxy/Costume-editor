@@ -7,6 +7,7 @@ import com.ecosystemku.costumestudio.model.ImageSize
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.NativeEnvelope
 import com.ecosystemku.costumestudio.model.PsdLayerInfo
+import com.ecosystemku.costumestudio.model.TemplateRenderMeta
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -126,6 +127,18 @@ object CostumeCoreBridge {
         canvasHeight: Float
     ): String
     private external fun nativeExportZip(baseDir: String, projectJson: String, outZipPath: String): String
+    private external fun nativeRenderReferenceTemplate(
+        handle: Long,
+        hiddenPartsJson: String,
+        hiddenMeshesJson: String,
+        outGuidePngPath: String,
+        outZoneMapPath: String,
+        outWidth: Int,
+        outHeight: Int,
+        zoneWidth: Int,
+        zoneHeight: Int,
+        solidWhiteBg: Boolean
+    ): String
 
     private fun <T> decodeEnvelope(raw: String, serializer: KSerializer<T>): Result<T> {
         return runCatching {
@@ -208,6 +221,39 @@ object CostumeCoreBridge {
         ensureLoaded()
         val rawProj = json.encodeToString(CostumeProject.serializer(), project)
         return decodeEnvelope(nativeExportZip(baseDir, rawProj, outZipPath), ExportReport.serializer())
+    }
+
+    fun renderReferenceTemplate(
+        handle: Long,
+        hiddenPartIds: List<String>,
+        hiddenMeshIds: List<String>,
+        outGuidePngPath: String,
+        outZoneMapPath: String,
+        outWidth: Int = 1024,
+        outHeight: Int = 1536,
+        zoneWidth: Int = 256,
+        zoneHeight: Int = 384,
+        solidWhiteBg: Boolean = false
+    ): Result<TemplateRenderMeta> {
+        if (handle == 0L) return Result.failure(IllegalStateException("Sesi karakter belum aktif"))
+        ensureLoaded()
+        val partsJson = json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), hiddenPartIds)
+        val meshesJson = json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), hiddenMeshIds)
+        return decodeEnvelope(
+            nativeRenderReferenceTemplate(
+                handle = handle,
+                hiddenPartsJson = partsJson,
+                hiddenMeshesJson = meshesJson,
+                outGuidePngPath = outGuidePngPath,
+                outZoneMapPath = outZoneMapPath,
+                outWidth = outWidth,
+                outHeight = outHeight,
+                zoneWidth = zoneWidth,
+                zoneHeight = zoneHeight,
+                solidWhiteBg = solidWhiteBg
+            ),
+            TemplateRenderMeta.serializer()
+        )
     }
 
     fun evaluateFrame(

@@ -186,6 +186,21 @@ data class ExportReport(
 )
 
 @Serializable
+data class TemplateRenderMeta(
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val zoneWidth: Int,
+    val zoneHeight: Int,
+    val frameMinX: Float,
+    val frameMinY: Float,
+    val frameMaxX: Float,
+    val frameMaxY: Float,
+    val pixelsPerUnit: Float,
+    val guidePngPath: String,
+    val zoneMapPath: String
+)
+
+@Serializable
 data class NativeEnvelope<T>(
     val ok: Boolean,
     val data: T? = null,

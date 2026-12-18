@@ -109,7 +109,8 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
 │   │   │   ├── atlas.rs                 # Resize Lanczos3 & Shelf bin-packer PNG
 │   │   │   ├── psd.rs                   # Pembaca & pengekstrak layer Adobe PSD
 │   │   │   ├── pipeline.rs              # Automesh, arm baking (LBS/IDW), build & export ZIP
-│   │   │   └── session.rs               # Evaluator frame real-time & physics
+│   │   │   ├── session.rs               # Evaluator frame real-time & physics
+│   │   │   └── template.rs              # Renderer panduan full karakter & peta zona Voronoi
 │   │   └── tests/                       # 4 suite integration test (atlas, roundtrip, inspect_rem, psd)
 │   ├── costume_core_jni/                # Bridge JNI cdylib -> libcostume_core.so
 │   │   └── src/lib.rs
@@ -275,6 +276,7 @@ Seluruh panggilan JNI dibungkus `catch_unwind(AssertUnwindSafe(...))` untuk menc
 | `nativeListPsdLayers` | Daftar layer non-kosong dari file `.psd` | JSON (`List<PsdLayerInfo>`) |
 | `nativeExtractPsdLayers` | Memotong & mengekstrak layer `.psd` terpilih menjadi PNG | JSON (`List<ExtractedLayerPng>`) |
 | `nativeExportZip` | Membungkus modifikasi `.moc3` + aset menjadi `.zip` final | JSON (`ExportReport`) |
+| `nativeRenderReferenceTemplate` | Merender gambar panduan full karakter (1024×1536) & peta zona tubuh Voronoi | JSON (`TemplateRenderMeta`) |
 
 ### Format Biner `FramePacket` (Little-Endian)
 Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`):
@@ -335,6 +337,9 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
   - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Dpn Kaki`, `Blkg Rok`, `Paling Dpn`) maupun pemilih lanjutan (`DrawOrderPartPickerDialog`) yang mendukung 3 mode: **Potongan** (selipkan tepat di depan/belakang potongan individual seperti di antara lengan atas dan lengan bawah bahkan saat urutan lapisannya berdempetan/identik), **Bagian**, serta **Atur Bebas** (slider `0..1000` + tombol geser halus langsung `-5/-1/+1/+5` pada kartu item).
   - Pemilih **Ikut Tampil/Sembunyi Otomatis (`FollowVisibilityPickerDialog`)** dengan filter khusus bagian/gambar yang berubah saat ganti pose serta opsi *Mode Kebalikan*.
   - Kartu setiap item membagi chip ke dalam 3 kategori berlabel jelas (**Ikut Gerakan**, **Urutan Lapisan (Depan / Belakang)**, dan **Kelenturan Lipatan & Tampil Otomatis**), dilengkapi menu salin terpadu (**Duplikat di Tempat**, **Duplikat & Ganti Gambar** di posisi persis sama untuk lapisan depan/belakang, **Ganti Gambar** tanpa mengubah posisi, **Duplikat & Cermin Kiri ↔ Kanan**, **Salin/Tempel Posisi & Ukuran**, serta **Paskan ke Ukuran Bagian Target** yang otomatis menghitung skala dari dimensi bagian tubuh model).
+- **`ReferenceGuideDialog.kt` & `FullCostumeSplitterDialog.kt` (`FullCostumeSplitterEngine.kt`)**:
+  - **Panduan Full Karakter:** Mengekspor gambar PNG pose awal karakter berukuran terkunci (`1024 × 1536 px`) dengan pilihan *Karakter Utuh* atau *Sesuai Bagian Asli* serta *Latar Putih Polos* atau *Transparan* agar kostum hasil generator AI memiliki proporsi identik dengan model.
+  - **Pecah Full Kostum:** Alur 2 langkah untuk mengimpor 1 gambar PNG full kostum transparan, mencocokkan posisinya secara tembus pandang di atas panduan karakter, meninjau & memoles zona bagian tubuh otomatis (`Kepala`, `Badan`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Rok / Pinggul`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Abaikan`) dengan kuas jari serta pengaturan **Sambungan Anti-Bolong** (*joint overlap*), lalu memecah dan memasang semua bagian secara otomatis pada koordinat persis.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
 - **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
 - **`ExportSheet.kt`**: Memilih nama file output dan resolusi kualitas gambar kostum (`1024` / `2048`), lalu menulis bundel `.zip` final melalui Android Storage Access Framework (`ActivityResultContracts.CreateDocument`).

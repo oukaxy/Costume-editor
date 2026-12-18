@@ -138,6 +138,30 @@ impl PreviewSession {
         &self.custom_atlas_pngs
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_reference_template(
+        &self,
+        hidden_part_ids: &[String],
+        hidden_mesh_ids: &[String],
+        out_width: u32,
+        out_height: u32,
+        zone_width: u32,
+        zone_height: u32,
+        solid_white_bg: bool,
+    ) -> Result<crate::template::RenderedReferenceTemplate, CoreError> {
+        crate::template::render_reference_template(
+            &self.base_moc3,
+            &self.base_texture_paths,
+            hidden_part_ids,
+            hidden_mesh_ids,
+            out_width,
+            out_height,
+            zone_width,
+            zone_height,
+            solid_white_bg,
+        )
+    }
+
     pub fn apply_project(&mut self, project: &CostumeProject) -> Result<(), CoreError> {
         let item_rgba = load_project_items_rgba(project)?;
         let mut modified = build_modified_model(

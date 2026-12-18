@@ -63,6 +63,8 @@ data class EditorUiState(
     val psdImportPath: String? = null,
     val psdLayers: List<PsdLayerInfo> = emptyList(),
     val pendingPngCrop: PendingPngCrop? = null,
+    val pendingReferenceGuide: PendingReferenceGuide? = null,
+    val pendingFullCostumeSplit: PendingFullCostumeSplit? = null,
     val copiedPlacement: CopiedPlacement? = null,
     val exportReport: ExportReport? = null,
     val validatorModelDir: String? = null,
@@ -255,8 +257,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         activeMotionClip = null
         previewTimeSec = 0f
         val pendingCropPath = _uiState.value.pendingPngCrop?.sourceFilePath
+        val pendingGuidePath = _uiState.value.pendingReferenceGuide?.guidePngPath
+        val pendingSplit = _uiState.value.pendingFullCostumeSplit
         viewModelScope.launch(Dispatchers.IO) {
             if (pendingCropPath != null) File(pendingCropPath).delete()
+            if (pendingGuidePath != null) File(pendingGuidePath).delete()
+            if (pendingSplit != null) {
+                File(pendingSplit.sourceFilePath).delete()
+                File(pendingSplit.templateMeta.guidePngPath).delete()
+                File(pendingSplit.templateMeta.zoneMapPath).delete()
+            }
             destroySessionLocked()
         }
         _uiState.update {
@@ -266,6 +276,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 selectedItemId = null,
                 isCameraMode = false,
                 pendingPngCrop = null,
+                pendingReferenceGuide = null,
+                pendingFullCostumeSplit = null,
                 isPreviewPlaying = false,
                 availableMotions = emptyList(),
                 activeMotionId = null,
@@ -1092,6 +1104,428 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             isBusy = false,
                             busyMessage = null,
                             errorMessage = err.message ?: "Pratinjau gagal dimuat"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openReferenceGuide(
+        applyHiddenParts: Boolean = false,
+        solidWhiteBg: Boolean = true
+    ) {
+        val proj = _uiState.value.activeProject ?: return
+        val handle = sessionHandle
+        if (handle == 0L) return
+        val oldGuidePath = _uiState.value.pendingReferenceGuide?.guidePngPath
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan gambar panduan karakter...") }
+            val res = withContext(Dispatchers.IO) {
+                if (oldGuidePath != null) File(oldGuidePath).delete()
+                val uid = UUID.randomUUID().toString().take(8)
+                val cache = getApplication<Application>().cacheDir
+                val guideFile = File(cache, "ref_guide_$uid.png")
+                val zoneFile = File(cache, "ref_zones_$uid.bin")
+
+                val hiddenParts = if (applyHiddenParts) proj.hiddenPartIds else emptyList()
+                val hiddenMeshes = if (applyHiddenParts) proj.hiddenMeshIds else emptyList()
+
+                val rendered = CostumeCoreBridge.renderReferenceTemplate(
+                    handle = handle,
+                    hiddenPartIds = hiddenParts,
+                    hiddenMeshIds = hiddenMeshes,
+                    outGuidePngPath = guideFile.absolutePath,
+                    outZoneMapPath = zoneFile.absolutePath,
+                    outWidth = 1024,
+                    outHeight = 1536,
+                    zoneWidth = 256,
+                    zoneHeight = 384,
+                    solidWhiteBg = solidWhiteBg
+                )
+                zoneFile.delete()
+
+                rendered.mapCatching { meta ->
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = 2
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    val bmp = BitmapFactory.decodeFile(meta.guidePngPath, opts)
+                        ?: error("Gagal menampilkan pratinjau panduan")
+                    PendingReferenceGuide(
+                        guidePngPath = meta.guidePngPath,
+                        previewBitmap = bmp,
+                        imageWidth = meta.imageWidth,
+                        imageHeight = meta.imageHeight,
+                        applyHiddenParts = applyHiddenParts,
+                        solidWhiteBg = solidWhiteBg
+                    )
+                }
+            }
+            res.fold(
+                onSuccess = { guide ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingReferenceGuide = guide
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal membuat panduan karakter"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun saveReferenceGuideToUri(uri: Uri) {
+        val guide = _uiState.value.pendingReferenceGuide ?: return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyimpan panduan PNG...") }
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    val src = File(guide.guidePngPath)
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { out ->
+                        src.inputStream().use { inp -> inp.copyTo(out) }
+                    } ?: error("Gagal menulis file ke tujuan")
+                }
+            }
+            res.fold(
+                onSuccess = {
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingReferenceGuide = it.pendingReferenceGuide?.copy(
+                                savedMessage = "Panduan berhasil disimpan! Ukuran ${guide.imageWidth} × ${guide.imageHeight} px siap dipakai di AI."
+                            )
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal menyimpan panduan PNG"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun dismissReferenceGuide() {
+        val oldPath = _uiState.value.pendingReferenceGuide?.guidePngPath
+        _uiState.update { it.copy(pendingReferenceGuide = null) }
+        if (oldPath != null) {
+            viewModelScope.launch(Dispatchers.IO) { File(oldPath).delete() }
+        }
+    }
+
+    fun openFullCostumeSplitter(uri: Uri) {
+        if (_uiState.value.activeProject == null) return
+        val handle = sessionHandle
+        if (handle == 0L) return
+        val oldSplit = _uiState.value.pendingFullCostumeSplit
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menganalisis posisi & zona bagian karakter...") }
+            val res = withContext(Dispatchers.IO) {
+                if (oldSplit != null) {
+                    File(oldSplit.sourceFilePath).delete()
+                    File(oldSplit.templateMeta.guidePngPath).delete()
+                    File(oldSplit.templateMeta.zoneMapPath).delete()
+                }
+                val uid = UUID.randomUUID().toString().take(8)
+                val cache = getApplication<Application>().cacheDir
+                val srcFile = File(cache, "full_costume_$uid.png")
+                val guideFile = File(cache, "split_guide_$uid.png")
+                val zoneFile = File(cache, "split_zones_$uid.bin")
+
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { inp ->
+                    srcFile.outputStream().use { out -> inp.copyTo(out) }
+                } ?: return@withContext Result.failure<PendingFullCostumeSplit>(
+                    IllegalStateException("Gagal membaca gambar kostum")
+                )
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                val origW = bounds.outWidth
+                val origH = bounds.outHeight
+                if (origW <= 0 || origH <= 0) {
+                    srcFile.delete()
+                    return@withContext Result.failure<PendingFullCostumeSplit>(
+                        IllegalStateException("Format gambar tidak didukung atau rusak")
+                    )
+                }
+
+                // Render canonical guide & body-part zone map directly from the base model
+                val rendered = CostumeCoreBridge.renderReferenceTemplate(
+                    handle = handle,
+                    hiddenPartIds = emptyList(),
+                    hiddenMeshIds = emptyList(),
+                    outGuidePngPath = guideFile.absolutePath,
+                    outZoneMapPath = zoneFile.absolutePath,
+                    outWidth = 1024,
+                    outHeight = 1536,
+                    zoneWidth = 256,
+                    zoneHeight = 384,
+                    solidWhiteBg = false
+                )
+
+                rendered.mapCatching { meta ->
+                    val zoneBytes = File(meta.zoneMapPath).readBytes()
+                    if (zoneBytes.size < meta.zoneWidth * meta.zoneHeight) {
+                        error("Peta zona karakter tidak valid")
+                    }
+
+                    // Decode lightweight preview of imported costume (<= 640px max side for 60fps brush painting)
+                    var sample = 1
+                    while (max(origW / sample, origH / sample) > 640) {
+                        sample *= 2
+                    }
+                    val costumePreview = BitmapFactory.decodeFile(
+                        srcFile.absolutePath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau gambar kostum")
+
+                    val previewPixels = IntArray(costumePreview.width * costumePreview.height)
+                    costumePreview.getPixels(
+                        previewPixels,
+                        0,
+                        costumePreview.width,
+                        0,
+                        0,
+                        costumePreview.width,
+                        costumePreview.height
+                    )
+
+                    val guidePreview = BitmapFactory.decodeFile(
+                        meta.guidePngPath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = 2
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau panduan karakter")
+
+                    PendingFullCostumeSplit(
+                        sourceFilePath = srcFile.absolutePath,
+                        sourceWidth = origW,
+                        sourceHeight = origH,
+                        costumePreviewBitmap = costumePreview,
+                        costumePreviewPixels = previewPixels,
+                        guidePreviewBitmap = guidePreview,
+                        templateMeta = meta,
+                        initialZoneGrid = zoneBytes
+                    )
+                }.onFailure {
+                    srcFile.delete()
+                    guideFile.delete()
+                    zoneFile.delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { pending ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingFullCostumeSplit = pending
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal menyiapkan pemecahan full kostum"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun cancelFullCostumeSplit() {
+        val pending = _uiState.value.pendingFullCostumeSplit
+        _uiState.update { it.copy(pendingFullCostumeSplit = null) }
+        if (pending != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                File(pending.sourceFilePath).delete()
+                File(pending.templateMeta.guidePngPath).delete()
+                File(pending.templateMeta.zoneMapPath).delete()
+            }
+        }
+    }
+
+    fun confirmFullCostumeSplit(
+        alignment: FullCostumeAlignment,
+        editedZoneGrid: ByteArray,
+        overlapPreset: JointOverlapPreset
+    ) {
+        val proj = _uiState.value.activeProject ?: return
+        val pending = _uiState.value.pendingFullCostumeSplit ?: return
+        val summary = _uiState.value.modelSummary
+        _uiState.update {
+            it.copy(
+                pendingFullCostumeSplit = null,
+                isBusy = true,
+                busyMessage = "Memecah kostum & memasang ke tiap bagian..."
+            )
+        }
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val srcFile = File(pending.sourceFilePath)
+                val itemsDir = repo.itemsDir(proj.id)
+                val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
+
+                try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                    var sample = 1
+                    while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 3072) {
+                        sample *= 2
+                    }
+                    val fullBmp = BitmapFactory.decodeFile(
+                        srcFile.absolutePath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: return@withContext Result.failure<List<CostumeItem>>(
+                        IllegalStateException("Gagal memproses gambar kostum resolusi penuh")
+                    )
+
+                    val srcW = fullBmp.width
+                    val srcH = fullBmp.height
+                    val srcPixels = IntArray(srcW * srcH)
+                    fullBmp.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+                    fullBmp.recycle()
+
+                    val meta = pending.templateMeta
+                    val overlay = computeOverlayNormRect(
+                        imageWidth = srcW,
+                        imageHeight = srcH,
+                        templateWidth = meta.imageWidth,
+                        templateHeight = meta.imageHeight,
+                        alignment = alignment
+                    )
+
+                    val createdItems = mutableListOf<CostumeItem>()
+                    for (zone in CostumeZone.activeZones) {
+                        val slice = extractZoneSlice(
+                            srcPixels = srcPixels,
+                            srcWidth = srcW,
+                            srcHeight = srcH,
+                            zoneGrid = editedZoneGrid,
+                            zoneWidth = meta.zoneWidth,
+                            zoneHeight = meta.zoneHeight,
+                            overlay = overlay,
+                            zone = zone,
+                            overlapCells = overlapPreset.gridCells
+                        ) ?: continue
+
+                        val itemId = UUID.randomUUID().toString().take(8)
+                        val rawTmp = File(itemsDir, "split_raw_$itemId.png")
+                        val finalPng = File(itemsDir, "item_$itemId.png")
+
+                        val sliceBmp = Bitmap.createBitmap(
+                            slice.argbPixels,
+                            slice.widthPx,
+                            slice.heightPx,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        try {
+                            rawTmp.outputStream().use { out ->
+                                val ok = sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                if (!ok) error("Gagal menulis potongan ${zone.label}")
+                            }
+                        } finally {
+                            sliceBmp.recycle()
+                        }
+
+                        val normRes = CostumeCoreBridge.normalizePng(
+                            rawTmp.absolutePath,
+                            finalPng.absolutePath,
+                            maxItemSide
+                        )
+                        rawTmp.delete()
+
+                        val normSize = normRes.getOrElse { continue }
+                        val exactTransform = computeExactZoneItemTransform(
+                            meta = meta,
+                            overlay = overlay,
+                            srcWidth = srcW,
+                            srcHeight = srcH,
+                            sliceLeftPx = slice.leftPx,
+                            sliceTopPx = slice.topPx,
+                            sliceWidthPx = slice.widthPx,
+                            sliceHeightPx = slice.heightPx,
+                            normalizedWidthPx = normSize.width,
+                            normalizedHeightPx = normSize.height
+                        )
+                        createdItems.add(
+                            CostumeItem(
+                                id = itemId,
+                                name = "Kostum - ${zone.label}",
+                                sourcePngPath = finalPng.absolutePath,
+                                transform = exactTransform,
+                                attachTarget = zone.attachTarget,
+                                meshPreset = MeshPreset.STANDARD,
+                                drawOrderAnchor = defaultAnchorForCostumeZone(zone, summary)
+                            )
+                        )
+                    }
+
+                    if (createdItems.isEmpty()) {
+                        Result.failure(IllegalStateException("Tidak ada bagian kostum yang terdeteksi. Pastikan gambar kostum transparan dan tidak semuanya ditandai Abaikan."))
+                    } else {
+                        Result.success(createdItems)
+                    }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    srcFile.delete()
+                    File(pending.templateMeta.guidePngPath).delete()
+                    File(pending.templateMeta.zoneMapPath).delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { newItems ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            selectedItemId = newItems.firstOrNull()?.id ?: it.selectedItemId,
+                            isCameraMode = false
+                        )
+                    }
+                    mutateProject { curProj ->
+                        curProj.copy(customItems = curProj.customItems + newItems)
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal memecah full kostum"
                         )
                     }
                 }

@@ -25,9 +25,11 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateLeft
 import androidx.compose.material.icons.filled.RotateRight
@@ -42,6 +44,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -173,6 +176,8 @@ fun ItemTab(
     onDuplicateWithNewPng: (Uri, String) -> Unit,
     onReplaceWithNewPng: (Uri, String) -> Unit,
     onImportPsd: (Uri) -> Unit,
+    onOpenReferenceGuide: () -> Unit,
+    onImportFullCostume: (Uri) -> Unit,
     onUpdateItem: (String, (CostumeItem) -> CostumeItem) -> Unit,
     onMoveOrder: (String, Int) -> Unit,
     onDuplicateInPlace: (String) -> Unit,
@@ -204,6 +209,9 @@ fun ItemTab(
     val psdPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportPsd(uri)
     }
+    val fullCostumePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) onImportFullCostume(uri)
+    }
 
     var anchorDialogItemId by remember { mutableStateOf<String?>(null) }
     var deformerDialogItemId by remember { mutableStateOf<String?>(null) }
@@ -219,23 +227,51 @@ fun ItemTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp)
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
         ) {
             Button(
                 onClick = { pngPicker.launch(arrayOf("image/png", "image/*")) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("+ Tambah Gambar")
+                Text("+ Tambah Gambar", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             OutlinedButton(
                 onClick = { psdPicker.launch(arrayOf("image/vnd.adobe.photoshop", "application/octet-stream", "*/*")) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Default.Layers, contentDescription = null)
                 Spacer(Modifier.width(6.dp))
-                Text("+ Dari File PSD")
+                Text("+ Dari File PSD", maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
+        ) {
+            FilledTonalButton(
+                onClick = onOpenReferenceGuide,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.PersonOutline, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Panduan Full", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+            }
+            FilledTonalButton(
+                onClick = { fullCostumePicker.launch(arrayOf("image/png", "image/*")) },
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Icon(Icons.Default.ContentCut, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Pecah Full Kostum", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
             }
         }
 

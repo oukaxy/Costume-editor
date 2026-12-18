@@ -1847,6 +1847,162 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
     assert!((arm_info.height - 100.0).abs() < 1.0, "expected height ~100, got {}", arm_info.height);
 }
 
+#[test]
+fn reference_template_renders_png_and_classifies_voronoi_body_zones() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Canvas};
+    use costume_core::atlas::encode_rgba_to_png;
+    use costume_core::template::{
+        ZONE_ARM_L, ZONE_ARM_R, ZONE_HEAD, ZONE_LEG_L, ZONE_LEG_R, ZONE_NONE, ZONE_SKIRT,
+        ZONE_UPPER_BODY, render_reference_template,
+    };
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 1000.0,
+        width: 1000.0,
+        height: 2000.0,
+    };
+
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+
+    let p_head = add_part(&mut model, "PartHead");
+    let p_body = add_part(&mut model, "PartUpperBody");
+    let p_arm_r = add_part(&mut model, "PartArmR");
+    let p_arm_l = add_part(&mut model, "PartArmL");
+    let p_skirt = add_part(&mut model, "PartLowerBody");
+    let p_foot = add_part(&mut model, "PartFoot");
+
+    let add_quad = |m: &mut Model, id: &str, part: u32, order: f32, x0: f32, y0: f32, x1: f32, y1: f32| {
+        m.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(part),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 4,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![order],
+            positions: vec![x0, y0, x1, y0, x1, y1, x0, y1],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    };
+
+    // Standard full-body portrait layout (+X right, +Y down)
+    add_quad(&mut model, "MeshHead", p_head, 600.0, -90.0, -700.0, 90.0, -500.0);
+    add_quad(&mut model, "MeshBody", p_body, 500.0, -100.0, -500.0, 100.0, -200.0);
+    add_quad(&mut model, "MeshArmR", p_arm_r, 520.0, -240.0, -480.0, -110.0, -160.0);
+    add_quad(&mut model, "MeshArmL", p_arm_l, 520.0, 110.0, -480.0, 240.0, -160.0);
+    add_quad(&mut model, "MeshSkirt", p_skirt, 510.0, -130.0, -200.0, 130.0, 100.0);
+    add_quad(&mut model, "MeshLegR", p_foot, 400.0, -110.0, 100.0, -20.0, 650.0);
+    add_quad(&mut model, "MeshLegL", p_foot, 400.0, 20.0, 100.0, 110.0, 650.0);
+
+    let moc_bytes =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("moc3");
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let tex_path = tmp.path().join("tex0.png");
+    let tex_rgba = vec![200u8, 120, 220, 255].repeat(16 * 16);
+    let tex_png = encode_rgba_to_png(16, 16, &tex_rgba).expect("encode tex");
+    std::fs::write(&tex_path, tex_png).expect("write tex");
+    let tex_paths = vec![tex_path.to_string_lossy().to_string()];
+
+    // 1. Transparent full character guide + Voronoi zone map
+    let transparent = render_reference_template(
+        &moc_bytes,
+        &tex_paths,
+        &[],
+        &[],
+        256,
+        384,
+        64,
+        96,
+        false,
+    )
+    .expect("render transparent guide");
+
+    let img_t = image::load_from_memory(&transparent.guide_png_bytes)
+        .expect("decode transparent png")
+        .to_rgba8();
+    assert_eq!(img_t.dimensions(), (256, 384));
+    assert_eq!(img_t.get_pixel(0, 0).0[3], 0, "corner must be transparent");
+    assert!(
+        img_t.pixels().any(|p| p.0[3] > 200),
+        "character pixels must be rendered opaque"
+    );
+
+    // Every zone cell must be filled by Voronoi expansion and all 7 body zones must appear
+    assert_eq!(transparent.zone_map.len(), 64 * 96);
+    assert!(
+        !transparent.zone_map.contains(&ZONE_NONE),
+        "Voronoi expansion must leave zero unclassified cells"
+    );
+    for expected_zone in [
+        ZONE_HEAD,
+        ZONE_UPPER_BODY,
+        ZONE_ARM_R,
+        ZONE_ARM_L,
+        ZONE_SKIRT,
+        ZONE_LEG_R,
+        ZONE_LEG_L,
+    ] {
+        assert!(
+            transparent.zone_map.contains(&expected_zone),
+            "expected zone {expected_zone} to be present in zone_map"
+        );
+    }
+
+    // 2. Solid white background with hidden UpperBody keeps IDENTICAL canonical frame bounds
+    let hidden_white = render_reference_template(
+        &moc_bytes,
+        &tex_paths,
+        &["PartUpperBody".to_string()],
+        &[],
+        256,
+        384,
+        64,
+        96,
+        true,
+    )
+    .expect("render white bg guide");
+
+    let img_w = image::load_from_memory(&hidden_white.guide_png_bytes)
+        .expect("decode white png")
+        .to_rgba8();
+    assert_eq!(img_w.get_pixel(0, 0).0, [255, 255, 255, 255]);
+    assert!((hidden_white.frame.frame_min_x - transparent.frame.frame_min_x).abs() < 1e-4);
+    assert!((hidden_white.frame.frame_min_y - transparent.frame.frame_min_y).abs() < 1e-4);
+    assert!((hidden_white.frame.frame_max_x - transparent.frame.frame_max_x).abs() < 1e-4);
+    assert!((hidden_white.frame.frame_max_y - transparent.frame.frame_max_y).abs() < 1e-4);
+}
+
+
 
 
 

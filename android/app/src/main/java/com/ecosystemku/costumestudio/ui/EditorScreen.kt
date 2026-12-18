@@ -318,6 +318,8 @@ fun EditorScreen(
                                 viewModel.openPngCropper(uri, templateItemId = itemId, replaceExisting = true)
                             },
                             onImportPsd = viewModel::openPsdPicker,
+                            onOpenReferenceGuide = { viewModel.openReferenceGuide() },
+                            onImportFullCostume = viewModel::openFullCostumeSplitter,
                             onUpdateItem = viewModel::updateItem,
                             onMoveOrder = viewModel::moveItemOrder,
                             onDuplicateInPlace = viewModel::duplicateItemInPlace,
@@ -358,6 +360,26 @@ fun EditorScreen(
             pending = state.pendingPngCrop,
             onConfirm = viewModel::confirmPngCrop,
             onDismiss = viewModel::cancelPngCrop
+        )
+    }
+
+    if (state.pendingReferenceGuide != null) {
+        ReferenceGuideDialog(
+            projectName = project.name,
+            guide = state.pendingReferenceGuide,
+            onUpdateOptions = { applyHidden, solidWhite ->
+                viewModel.openReferenceGuide(applyHiddenParts = applyHidden, solidWhiteBg = solidWhite)
+            },
+            onSaveToUri = viewModel::saveReferenceGuideToUri,
+            onDismiss = viewModel::dismissReferenceGuide
+        )
+    }
+
+    if (state.pendingFullCostumeSplit != null) {
+        FullCostumeSplitterDialog(
+            pending = state.pendingFullCostumeSplit,
+            onConfirm = viewModel::confirmFullCostumeSplit,
+            onDismiss = viewModel::cancelFullCostumeSplit
         )
     }
 

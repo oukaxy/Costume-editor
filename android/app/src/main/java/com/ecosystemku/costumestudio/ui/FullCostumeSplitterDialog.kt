@@ -1,0 +1,595 @@
+package com.ecosystemku.costumestudio.ui
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.PanTool
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.ecosystemku.costumestudio.model.TemplateRenderMeta
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+data class PendingFullCostumeSplit(
+    val sourceFilePath: String,
+    val sourceWidth: Int,
+    val sourceHeight: Int,
+    val costumePreviewBitmap: Bitmap,
+    val costumePreviewPixels: IntArray,
+    val guidePreviewBitmap: Bitmap,
+    val templateMeta: TemplateRenderMeta,
+    val initialZoneGrid: ByteArray
+)
+
+private enum class BrushSizePreset(val label: String, val radiusNormX: Float) {
+    SMALL("Kecil", 0.025f),
+    MEDIUM("Sedang", 0.052f),
+    LARGE("Besar", 0.095f)
+}
+
+@Composable
+fun FullCostumeSplitterDialog(
+    pending: PendingFullCostumeSplit,
+    onConfirm: (
+        alignment: FullCostumeAlignment,
+        editedZoneGrid: ByteArray,
+        overlapPreset: JointOverlapPreset
+    ) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val guideImage = remember(pending.guidePreviewBitmap) { pending.guidePreviewBitmap.asImageBitmap() }
+    val costumeImage = remember(pending.costumePreviewBitmap) { pending.costumePreviewBitmap.asImageBitmap() }
+
+    var step by remember(pending.sourceFilePath) { mutableIntStateOf(1) }
+    var alignment by remember(pending.sourceFilePath) { mutableStateOf(FullCostumeAlignment()) }
+    var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
+
+    // Step 2: Editable zone grid + brush state + view zoom
+    val workingZoneGrid = remember(pending.sourceFilePath) { pending.initialZoneGrid.copyOf() }
+    val zoneUndoStack = remember(pending.sourceFilePath) { ArrayDeque<ByteArray>() }
+    var zoneRevision by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+    var activeBrush by remember(pending.sourceFilePath) { mutableStateOf(CostumeZone.ARM_R) }
+    var brushSize by remember(pending.sourceFilePath) { mutableStateOf(BrushSizePreset.MEDIUM) }
+    var overlapPreset by remember(pending.sourceFilePath) { mutableStateOf(JointOverlapPreset.MEDIUM) }
+    var isZoomPanMode by remember(pending.sourceFilePath) { mutableStateOf(false) }
+    var step2Zoom by remember(pending.sourceFilePath) { mutableFloatStateOf(1f) }
+    var step2PanX by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
+    var step2PanY by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
+
+    var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
+
+    val overlayNorm = remember(
+        pending.sourceWidth,
+        pending.sourceHeight,
+        pending.templateMeta.imageWidth,
+        pending.templateMeta.imageHeight,
+        alignment
+    ) {
+        computeOverlayNormRect(
+            imageWidth = pending.sourceWidth,
+            imageHeight = pending.sourceHeight,
+            templateWidth = pending.templateMeta.imageWidth,
+            templateHeight = pending.templateMeta.imageHeight,
+            alignment = alignment
+        )
+    }
+
+    // Recompute tinted zone preview bitmap whenever alignment or brush strokes change
+    val zoneTintBitmap = remember(pending.sourceFilePath) {
+        Bitmap.createBitmap(
+            pending.costumePreviewBitmap.width,
+            pending.costumePreviewBitmap.height,
+            Bitmap.Config.ARGB_8888
+        )
+    }
+    var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(zoneTintBitmap.asImageBitmap()) }
+    var activeZoneCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+
+    LaunchedEffect(step, overlayNorm, zoneRevision) {
+        if (step == 2) {
+            val w = pending.costumePreviewBitmap.width
+            val h = pending.costumePreviewBitmap.height
+            val tintPixels = buildZonePreviewTintArgb(
+                costumePreviewPixels = pending.costumePreviewPixels,
+                previewWidth = w,
+                previewHeight = h,
+                zoneGrid = workingZoneGrid,
+                zoneWidth = pending.templateMeta.zoneWidth,
+                zoneHeight = pending.templateMeta.zoneHeight,
+                overlay = overlayNorm,
+                tintAlpha = 132
+            )
+            zoneTintBitmap.setPixels(tintPixels, 0, w, 0, 0, w, h)
+            tintImageBitmap = zoneTintBitmap.asImageBitmap()
+
+            // Count how many active zones actually contain opaque costume pixels
+            val counts = IntArray(8)
+            val zw = pending.templateMeta.zoneWidth
+            val zh = pending.templateMeta.zoneHeight
+            for (y in 0 until h step 2) {
+                val ty = overlayNorm.top + ((y + 0.5f) / h.toFloat()) * overlayNorm.height
+                val zy = floor(ty * zh.toFloat()).toInt().coerceIn(0, zh - 1)
+                val zRow = zy * zw
+                val pRow = y * w
+                for (x in 0 until w step 2) {
+                    if (((pending.costumePreviewPixels[pRow + x] ushr 24) and 0xFF) > 10) {
+                        val tx = overlayNorm.left + ((x + 0.5f) / w.toFloat()) * overlayNorm.width
+                        val zx = floor(tx * zw.toFloat()).toInt().coerceIn(0, zw - 1)
+                        val zid = workingZoneGrid[zRow + zx].toInt()
+                        if (zid in 1..7) counts[zid]++
+                    }
+                }
+            }
+            activeZoneCount = (1..7).count { counts[it] >= 4 }
+        }
+    }
+
+    // Template frame rectangle on screen (incorporating Step 2 zoom/pan)
+    val tplRect = remember(
+        canvasSize,
+        pending.templateMeta.imageWidth,
+        pending.templateMeta.imageHeight,
+        step,
+        step2Zoom,
+        step2PanX,
+        step2PanY
+    ) {
+        val cw = max(1f, canvasSize.width.toFloat())
+        val ch = max(1f, canvasSize.height.toFloat())
+        val pad = 12f
+        val availW = max(1f, cw - pad * 2f)
+        val availH = max(1f, ch - pad * 2f)
+        val tw = max(1f, pending.templateMeta.imageWidth.toFloat())
+        val th = max(1f, pending.templateMeta.imageHeight.toFloat())
+        val baseScale = min(availW / tw, availH / th)
+        val z = if (step == 2) step2Zoom else 1f
+        val dw = tw * baseScale * z
+        val dh = th * baseScale * z
+        val ox = (cw - dw) * 0.5f + if (step == 2) step2PanX else 0f
+        val oy = (ch - dh) * 0.5f + if (step == 2) step2PanY else 0f
+        Rect(ox, oy, ox + dw, oy + dh)
+    }
+
+    val latestTplRect by rememberUpdatedState(tplRect)
+    val latestAlignment by rememberUpdatedState(alignment)
+    val latestBrush by rememberUpdatedState(activeBrush)
+    val latestBrushSize by rememberUpdatedState(brushSize)
+    val latestZoomMode by rememberUpdatedState(isZoomPanMode)
+    val latestStep by rememberUpdatedState(step)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.96f)
+                .fillMaxHeight(0.92f)
+        ) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            if (step == 1) "Langkah 1/2: Paskan Posisi Kostum" else "Langkah 2/2: Cek & Poles Zona",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            if (step == 1) {
+                                "Geser atau cubit gambar jika hasil AI sedikit bergeser dari tubuh karakter."
+                            } else {
+                                "Warna menunjukkan potongan otomatis. Usap jari untuk memperbaiki batas jika ada bagian longgar."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // Interactive preview / brush canvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .onSizeChanged { canvasSize = it }
+                        .pointerInput(pending.sourceFilePath, step, isZoomPanMode) {
+                            if (step == 1) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val tr = latestTplRect
+                                    val cur = latestAlignment
+                                    alignment = cur.copy(
+                                        offsetNormX = (cur.offsetNormX + pan.x / max(1f, tr.width)).coerceIn(-0.8f, 0.8f),
+                                        offsetNormY = (cur.offsetNormY + pan.y / max(1f, tr.height)).coerceIn(-0.8f, 0.8f),
+                                        scale = (cur.scale * zoom).coerceIn(0.25f, 3.5f)
+                                    )
+                                }
+                            } else if (isZoomPanMode) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    step2Zoom = (step2Zoom * zoom).coerceIn(1f, 4.5f)
+                                    val maxPanX = canvasSize.width * (step2Zoom - 1f) * 0.65f
+                                    val maxPanY = canvasSize.height * (step2Zoom - 1f) * 0.65f
+                                    step2PanX = (step2PanX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                    step2PanY = (step2PanY + pan.y).coerceIn(-maxPanY, maxPanY)
+                                }
+                            } else {
+                                var prevNorm: Offset? = null
+                                detectDragGestures(
+                                    onDragStart = { pos ->
+                                        val tr = latestTplRect
+                                        val nx = (pos.x - tr.left) / max(1f, tr.width)
+                                        val ny = (pos.y - tr.top) / max(1f, tr.height)
+                                        zoneUndoStack.addLast(workingZoneGrid.copyOf())
+                                        if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                                        paintZoneBrushCircle(
+                                            zoneGrid = workingZoneGrid,
+                                            zoneWidth = pending.templateMeta.zoneWidth,
+                                            zoneHeight = pending.templateMeta.zoneHeight,
+                                            centerNormX = nx,
+                                            centerNormY = ny,
+                                            radiusNormX = latestBrushSize.radiusNormX,
+                                            targetZoneId = latestBrush.id
+                                        )
+                                        prevNorm = Offset(nx, ny)
+                                        zoneRevision++
+                                    },
+                                    onDrag = { change, _ ->
+                                        change.consume()
+                                        val tr = latestTplRect
+                                        val nx = (change.position.x - tr.left) / max(1f, tr.width)
+                                        val ny = (change.position.y - tr.top) / max(1f, tr.height)
+                                        val last = prevNorm ?: Offset(nx, ny)
+                                        val changed = paintZoneBrushStroke(
+                                            zoneGrid = workingZoneGrid,
+                                            zoneWidth = pending.templateMeta.zoneWidth,
+                                            zoneHeight = pending.templateMeta.zoneHeight,
+                                            fromNormX = last.x,
+                                            fromNormY = last.y,
+                                            toNormX = nx,
+                                            toNormY = ny,
+                                            radiusNormX = latestBrushSize.radiusNormX,
+                                            targetZoneId = latestBrush.id
+                                        )
+                                        prevNorm = Offset(nx, ny)
+                                        if (changed) zoneRevision++
+                                    },
+                                    onDragEnd = { prevNorm = null },
+                                    onDragCancel = { prevNorm = null }
+                                )
+                            }
+                        }
+                        .pointerInput(pending.sourceFilePath, step, isZoomPanMode) {
+                            if (step == 2 && !isZoomPanMode) {
+                                detectTapGestures { pos ->
+                                    if (latestStep != 2 || latestZoomMode) return@detectTapGestures
+                                    val tr = latestTplRect
+                                    val nx = (pos.x - tr.left) / max(1f, tr.width)
+                                    val ny = (pos.y - tr.top) / max(1f, tr.height)
+                                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
+                                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                                    val changed = paintZoneBrushCircle(
+                                        zoneGrid = workingZoneGrid,
+                                        zoneWidth = pending.templateMeta.zoneWidth,
+                                        zoneHeight = pending.templateMeta.zoneHeight,
+                                        centerNormX = nx,
+                                        centerNormY = ny,
+                                        radiusNormX = latestBrushSize.radiusNormX,
+                                        targetZoneId = latestBrush.id
+                                    )
+                                    if (changed) zoneRevision++
+                                }
+                            }
+                        }
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        clipRect {
+                            drawRect(color = Color(0xFF12151B))
+                            val tr = tplRect
+
+                            // Template frame outline
+                            drawRect(
+                                color = Color(0xFF1D222B),
+                                topLeft = Offset(tr.left, tr.top),
+                                size = Size(tr.width, tr.height)
+                            )
+
+                            // Base character guide underneath
+                            drawImage(
+                                image = guideImage,
+                                dstOffset = IntOffset(tr.left.roundToInt(), tr.top.roundToInt()),
+                                dstSize = IntSize(max(1, tr.width.roundToInt()), max(1, tr.height.roundToInt())),
+                                alpha = if (step == 1) 0.95f else 0.45f
+                            )
+
+                            // Aligned full costume PNG
+                            val ol = tr.left + overlayNorm.left * tr.width
+                            val ot = tr.top + overlayNorm.top * tr.height
+                            val ow = overlayNorm.width * tr.width
+                            val oh = overlayNorm.height * tr.height
+                            drawImage(
+                                image = costumeImage,
+                                dstOffset = IntOffset(ol.roundToInt(), ot.roundToInt()),
+                                dstSize = IntSize(max(1, ow.roundToInt()), max(1, oh.roundToInt())),
+                                alpha = if (step == 1) overlayAlpha else 1f
+                            )
+
+                            // Step 2: Color-coded zone overlay ONLY on opaque costume pixels
+                            if (step == 2) {
+                                drawImage(
+                                    image = tintImageBitmap,
+                                    dstOffset = IntOffset(ol.roundToInt(), ot.roundToInt()),
+                                    dstSize = IntSize(max(1, ow.roundToInt()), max(1, oh.roundToInt()))
+                                )
+                            }
+
+                            drawRect(
+                                color = Color.White.copy(alpha = 0.25f),
+                                topLeft = Offset(tr.left, tr.top),
+                                size = Size(tr.width, tr.height),
+                                style = Stroke(width = 2f)
+                            )
+                        }
+                    }
+
+                    // Step 2 floating toolbar (Brush vs Zoom/Pan + Undo + Reset)
+                    if (step == 2) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(8.dp)
+                        ) {
+                            FilledTonalIconButton(
+                                onClick = { isZoomPanMode = !isZoomPanMode }
+                            ) {
+                                Icon(
+                                    if (isZoomPanMode) Icons.Default.Brush else Icons.Default.PanTool,
+                                    contentDescription = if (isZoomPanMode) "Kembali ke Kuas" else "Zoom / Geser Layar"
+                                )
+                            }
+                            FilledTonalIconButton(
+                                enabled = zoneUndoStack.isNotEmpty(),
+                                onClick = {
+                                    val prev = zoneUndoStack.removeLastOrNull() ?: return@FilledTonalIconButton
+                                    prev.copyInto(workingZoneGrid)
+                                    zoneRevision++
+                                }
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Urungkan Kuas")
+                            }
+                            FilledTonalIconButton(
+                                onClick = {
+                                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
+                                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                                    pending.initialZoneGrid.copyInto(workingZoneGrid)
+                                    step2Zoom = 1f
+                                    step2PanX = 0f
+                                    step2PanY = 0f
+                                    zoneRevision++
+                                }
+                            ) {
+                                Icon(Icons.Default.RestartAlt, contentDescription = "Reset Zona Otomatis")
+                            }
+                        }
+
+                        Surface(
+                            onClick = { isZoomPanMode = !isZoomPanMode },
+                            color = Color.Black.copy(alpha = 0.68f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp)
+                        ) {
+                            Text(
+                                text = if (isZoomPanMode) {
+                                    "Mode Zoom/Geser • Ketuk: Kuas"
+                                } else {
+                                    "Kuas: ${activeBrush.shortLabel} • Ketuk: Zoom"
+                                },
+                                color = Color.White,
+                                style = MaterialTheme.typography.labelSmall,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Controls below canvas
+                if (step == 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            "Transparansi",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Slider(
+                            value = overlayAlpha,
+                            onValueChange = { overlayAlpha = it },
+                            valueRange = 0.25f..1f,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = {
+                            alignment = alignment.copy(scale = (alignment.scale * 0.96f).coerceIn(0.25f, 3.5f))
+                        }) {
+                            Icon(Icons.Default.ZoomOut, contentDescription = "Perkecil")
+                        }
+                        IconButton(onClick = {
+                            alignment = alignment.copy(scale = (alignment.scale * 1.04f).coerceIn(0.25f, 3.5f))
+                        }) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = "Perbesar")
+                        }
+                        TextButton(onClick = { alignment = FullCostumeAlignment() }) {
+                            Text("Reset Pas")
+                        }
+                    }
+                } else {
+                    // Zone brush palette
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        (CostumeZone.activeZones + CostumeZone.SKIP).forEach { zone ->
+                            FilterChip(
+                                selected = activeBrush == zone && !isZoomPanMode,
+                                onClick = {
+                                    activeBrush = zone
+                                    isZoomPanMode = false
+                                },
+                                leadingIcon = {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(10.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(zone.argbColor))
+                                    )
+                                },
+                                label = { Text(zone.shortLabel, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+
+                    // Brush size + Joint Overlap selector
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "Kuas:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        BrushSizePreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = brushSize == preset,
+                                onClick = { brushSize = preset },
+                                label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "Sambungan Anti-Bolong:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        JointOverlapPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = overlapPreset == preset,
+                                onClick = { overlapPreset = preset },
+                                label = { Text(preset.label, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                }
+
+                // Bottom navigation bar
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (step == 1) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Batal")
+                        }
+                        Button(onClick = { step = 2 }) {
+                            Text("Lanjut: Cek Zona")
+                        }
+                    } else {
+                        OutlinedButton(onClick = { step = 1 }) {
+                            Text("Kembali")
+                        }
+                        Button(
+                            enabled = activeZoneCount > 0,
+                            onClick = {
+                                onConfirm(alignment, workingZoneGrid.copyOf(), overlapPreset)
+                            }
+                        ) {
+                            Text("Pecah & Pasang ($activeZoneCount Bagian)")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
