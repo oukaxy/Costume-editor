@@ -1708,6 +1708,7 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
         .push(make_mesh("ArtMeshForearmTie", vec![600.0], false));
 
     model.draw_groups.push(DrawGroup {
+        total: 4,
         min_order: 100,
         max_order: 700,
         items: (0..4u32)
