@@ -2854,7 +2854,7 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
     model.parameters.push(Parameter {
         id: "PARAM_ARM_R_ROTATE".into(),
         min: -20.0,
-        max: 90.0,
+        max: 150.0,
         default: 0.0,
         repeat: false,
         decimals: 1,
@@ -2908,19 +2908,19 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
         binding: Binding {
             axes: vec![BindingAxis {
                 parameter: 1,
-                keys: vec![-20.0, 0.0, 90.0],
+                keys: vec![-20.0, 0.0, 90.0, 150.0],
             }],
             curves: Vec::new(),
         },
         kind: DeformerKind::Rotation(RotationData {
             base_angle: 0.0,
-            opacities: vec![1.0; 3],
-            angles: vec![-20.0, 0.0, 90.0],
-            origins_x: vec![0.0; 3],
-            origins_y: vec![-160.0; 3],
-            scales: vec![1.0; 3],
-            reflect_x: vec![false; 3],
-            reflect_y: vec![false; 3],
+            opacities: vec![1.0; 4],
+            angles: vec![-20.0, 0.0, 90.0, 150.0],
+            origins_x: vec![0.0; 4],
+            origins_y: vec![-160.0; 4],
+            scales: vec![1.0; 4],
+            reflect_x: vec![false; 4],
+            reflect_y: vec![false; 4],
         }),
         multiply: Vec::new(),
         screen: Vec::new(),
@@ -3001,35 +3001,77 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
         .expect("export wide sleeve moc3");
     let reparsed = from_moc3(&exported).expect("reparse wide sleeve moc3");
 
-    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed.clone());
     puppet.set_value(0, 0.0);
     puppet.set_value(1, 0.0);
     puppet.update();
     let rest_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
 
-    // Find an outer-edge vertex right at elbow height (y ~ -160, furthest left from x = -100).
+    // Verify proximal-to-distal triangle painter's order (upper arm first -> forearm/cuff on top).
+    let indices = &reparsed.art_meshes[sleeve_idx].indices;
+    let tri_avg_y = |tri: &[u16]| -> f32 {
+        (rest_pos[tri[0] as usize * 2 + 1]
+            + rest_pos[tri[1] as usize * 2 + 1]
+            + rest_pos[tri[2] as usize * 2 + 1])
+            / 3.0
+    };
+    let first_y = tri_avg_y(&indices[0..3]);
+    let last_y = tri_avg_y(&indices[indices.len() - 3..]);
+    assert!(
+        first_y > last_y + 150.0,
+        "Arm triangles must be sorted shoulder-to-wrist so folded forearm paints over upper sleeve (first_y={first_y:.1}, last_y={last_y:.1})"
+    );
+
+    // Find outer-edge (left) and inner-crease (right) vertices right at elbow height (y ~ -160).
     let elbow = (-100.0f32, -160.0f32);
-    let (outer_elbow_vi, rest_radius) = rest_pos
+    let (outer_elbow_vi, outer_rest_r) = rest_pos
         .chunks_exact(2)
         .enumerate()
         .filter(|(_, p)| (p[1] - elbow.1).abs() < 15.0 && p[0] < elbow.0 - 40.0)
         .max_by(|(_, a), (_, b)| (elbow.0 - a[0]).total_cmp(&(elbow.0 - b[0])))
         .map(|(i, p)| (i, (p[0] - elbow.0).hypot(p[1] - elbow.1)))
         .expect("outer elbow vertex on wide sleeve");
+    let (inner_elbow_vi, inner_rest_r) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .filter(|(_, p)| (p[1] - elbow.1).abs() < 15.0 && p[0] > elbow.0 + 40.0)
+        .max_by(|(_, a), (_, b)| (a[0] - elbow.0).total_cmp(&(b[0] - elbow.0)))
+        .map(|(i, p)| (i, (p[0] - elbow.0).hypot(p[1] - elbow.1)))
+        .expect("inner elbow vertex on wide sleeve");
 
-    // Bend elbow a full 90 degrees!
-    // Old LBS collapsed radius by cos(45 deg) = 0.707 (~29% pinch!).
-    // Spherical pivot skinning must preserve >= 95% of rest radius!
+    // 1. At 90 degrees: outer elbow preserves >= 95% volume!
     puppet.set_value(0, 0.0);
     puppet.set_value(1, 90.0);
     puppet.update();
-    let bent_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
-    let bent_pt = (bent_pos[outer_elbow_vi * 2], bent_pos[outer_elbow_vi * 2 + 1]);
-    let bent_radius = (bent_pt.0 - elbow.0).hypot(bent_pt.1 - elbow.1);
-    let ratio = bent_radius / rest_radius.max(1e-3);
+    let bent90 = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+    let outer90_r = (bent90[outer_elbow_vi * 2] - elbow.0)
+        .hypot(bent90[outer_elbow_vi * 2 + 1] - elbow.1);
+    let ratio90 = outer90_r / outer_rest_r.max(1e-3);
     assert!(
-        ratio > 0.95,
-        "Wide sleeve outer elbow must preserve volume at 90 deg bend without LBS pinching (rest_r={rest_radius:.2}, bent_r={bent_radius:.2}, ratio={ratio:.3})"
+        ratio90 > 0.95,
+        "Wide sleeve outer elbow must preserve volume at 90 deg bend (rest_r={outer_rest_r:.2}, bent_r={outer90_r:.2}, ratio={ratio90:.3})"
+    );
+
+    // 2. At 150 degrees (Bingung hairpin fold!):
+    //    - Outer elbow STILL stays full & rounded (>= 95%)
+    //    - Inner crease smoothly tucks inward (< 50% of rest_r) instead of ballooning backward!
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 150.0);
+    puppet.update();
+    let bent150 = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+    let outer150_r = (bent150[outer_elbow_vi * 2] - elbow.0)
+        .hypot(bent150[outer_elbow_vi * 2 + 1] - elbow.1);
+    let inner150_r = (bent150[inner_elbow_vi * 2] - elbow.0)
+        .hypot(bent150[inner_elbow_vi * 2 + 1] - elbow.1);
+    assert!(
+        outer150_r / outer_rest_r.max(1e-3) > 0.95,
+        "Outer elbow must stay full at 150 deg hairpin bend (ratio={:.3})",
+        outer150_r / outer_rest_r.max(1e-3)
+    );
+    assert!(
+        inner150_r / inner_rest_r.max(1e-3) < 0.50,
+        "Inner elbow crease must tuck cleanly at 150 deg hairpin bend instead of ballooning (ratio={:.3})",
+        inner150_r / inner_rest_r.max(1e-3)
     );
 }
 

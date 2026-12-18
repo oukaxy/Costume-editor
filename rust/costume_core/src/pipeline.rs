@@ -1382,6 +1382,9 @@ struct BakedArmMesh {
     positions: Vec<f32>,
     opacities: Vec<f32>,
     draw_orders: Vec<f32>,
+    /// Optional `(origin_world, unit_dir_world)` proximal-to-distal limb axis used to sort
+    /// triangles so the folded forearm/cuff always renders cleanly over the upper sleeve.
+    sort_axis: Option<((f32, f32), (f32, f32))>,
 }
 
 fn to_local_deformer(
@@ -1736,9 +1739,9 @@ fn try_bake_arm_binding(
     }
 
     let axis_caps: &[usize] = match scored_params.len() {
-        1 => &[11],
-        2 => &[9, 5],
-        _ => &[7, 3, 3],
+        1 => &[13],
+        2 => &[11, 5],
+        _ => &[9, 3, 3],
     };
 
     let mut axes = Vec::with_capacity(scored_params.len());
@@ -1938,12 +1941,24 @@ fn try_bake_arm_binding(
         return None;
     }
 
+    let sort_axis = if active_joints.len() >= 2 {
+        let p0 = active_joints[0].1;
+        let p_last = active_joints[active_joints.len() - 1].1;
+        let dx = p_last.0 - p0.0;
+        let dy = p_last.1 - p0.1;
+        let len = dx.hypot(dy);
+        (len > 10.0).then_some((p0, (dx / len, dy / len)))
+    } else {
+        None
+    };
+
     Some(BakedArmMesh {
         parent_deformer: top_deformer,
         binding,
         positions: positions_flat,
         opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
         draw_orders: vec![draw_order; keyform_count],
+        sort_axis,
     })
 }
 
@@ -2036,11 +2051,12 @@ fn bake_spherical_joint_skinning(
                 let along = dx * ux + dy * uy;
                 let perp = (dx * (-uy) + dy * ux).abs();
 
-                // Gently widen the blend arc for wide/baggy cloth further from the bone axis
-                // while keeping shoulder caps and wrist/ankle ends strictly anchored.
-                let base_radius = (seg_len * 0.38).clamp(18.0, 100.0);
-                let max_radius = (seg_len.min(next_len) * 0.58).clamp(24.0, 165.0);
-                let radius = (base_radius + perp * 0.40).min(max_radius);
+                // Crisp anatomical blend zone around the elbow/knee so the upper sleeve
+                // stays anchored over the elbow bone instead of pulling away at steep folds,
+                // while gently widening for loose outer cloth.
+                let base_radius = (seg_len * 0.24).clamp(14.0, 62.0);
+                let max_radius = (seg_len.min(next_len) * 0.38).clamp(20.0, 95.0);
+                let radius = (base_radius + perp * 0.20).min(max_radius);
 
                 let s = ((along + radius) / (2.0 * radius)).clamp(0.0, 1.0);
                 // C^2 quintic smootherstep removes crease discontinuities at bend boundaries.
@@ -2071,6 +2087,7 @@ fn bake_spherical_joint_skinning(
         loc_o: (f32, f32),
         loc_x: (f32, f32),
         loc_y: (f32, f32),
+        rest_o: (f32, f32),
         rest_vx: (f32, f32),
         rest_vy: (f32, f32),
     }
@@ -2090,14 +2107,32 @@ fn bake_spherical_joint_skinning(
                 loc_o,
                 loc_x,
                 loc_y,
+                rest_o,
                 rest_vx: (rest_x.0 - rest_o.0, rest_x.1 - rest_o.1),
                 rest_vy: (rest_y.0 - rest_o.0, rest_y.1 - rest_o.1),
             }
         })
         .collect();
 
+    // Unit bone axis and tuck width in `top_deformer` rest space for each joint transition `k >= 1`.
+    let seg_top_axes: Vec<((f32, f32), f32)> = (0..joint_count)
+        .map(|k| {
+            if k == 0 {
+                ((0.0, 1.0), 20.0)
+            } else {
+                let a = joint_probes[k - 1].rest_o;
+                let b = joint_probes[k].rest_o;
+                let dx = b.0 - a.0;
+                let dy = b.1 - a.1;
+                let len = dx.hypot(dy).max(1e-4);
+                let tuck_width = (len * 0.12).clamp(10.0, 28.0);
+                ((dx / len, dy / len), tuck_width)
+            }
+        })
+        .collect();
+
     // For each transition k (1..joint_count), store the rest pivot active_joints[k].1
-    // in both joint (k-1) local space and joint k local space.
+    // in joint (k-1) local space.
     let pivot_prev_locals: Vec<(f32, f32)> = (0..joint_count)
         .map(|k| {
             if k == 0 {
@@ -2165,6 +2200,7 @@ fn bake_spherical_joint_skinning(
             .zip(vertex_rest_locals.iter())
             .enumerate()
         {
+            let rest_v = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
             let mut cur_pos: Option<(f32, f32)> = None;
             let mut cur_theta: Option<f32> = None;
             let mut acc_w = 0.0f32;
@@ -2192,6 +2228,11 @@ fn bake_spherical_joint_skinning(
                         && c_curr.0.is_finite()
                         && c_curr.1.is_finite();
 
+                    let p_lin = (
+                        (1.0 - alpha) * prev_pos.0 + alpha * p_k.0,
+                        (1.0 - alpha) * prev_pos.1 + alpha * p_k.1,
+                    );
+
                     if let (Some(t_a), Some(t_b)) = (cur_theta, joint_thetas[k])
                         && pivots_ok
                     {
@@ -2214,13 +2255,34 @@ fn bake_spherical_joint_skinning(
                             (1.0 - alpha) * r_from_a.0 + alpha * r_from_b.0,
                             (1.0 - alpha) * r_from_a.1 + alpha * r_from_b.1,
                         );
-                        cur_pos = Some((c_blend.0 + r_blend.0, c_blend.1 + r_blend.1));
+                        let p_sph = (c_blend.0 + r_blend.0, c_blend.1 + r_blend.1);
+
+                        // Asymmetric crease-aware hybrid:
+                        // - Outer elbow/knee (`inner_dist <= 0`): 100% spherical (full volume, no pinch).
+                        // - Inner crease (`inner_dist > 0`): smoothly tuck inward on deep folds so wide
+                        //   sleeves never balloon backward or invert triangles at 120–160° bends.
+                        let (u_top, tuck_width) = seg_top_axes[k];
+                        let dsign = if dtheta >= 0.0 { 1.0f32 } else { -1.0f32 };
+                        let n_inner = (-u_top.1 * dsign, u_top.0 * dsign);
+                        let rest_pivot = joint_probes[k].rest_o;
+                        let inner_dist = (rest_v.0 - rest_pivot.0) * n_inner.0
+                            + (rest_v.1 - rest_pivot.1) * n_inner.1;
+                        let t_tuck = if inner_dist > 0.0 && dtheta.abs() > 0.15 {
+                            let inner_t = (inner_dist / tuck_width).clamp(0.0, 1.0);
+                            let inner_smooth = inner_t * inner_t * (3.0 - 2.0 * inner_t);
+                            let bend_factor = ((dtheta.abs() - 0.15) / 0.65).clamp(0.0, 1.0);
+                            inner_smooth * bend_factor
+                        } else {
+                            0.0
+                        };
+
+                        cur_pos = Some((
+                            (1.0 - t_tuck) * p_sph.0 + t_tuck * p_lin.0,
+                            (1.0 - t_tuck) * p_sph.1 + t_tuck * p_lin.1,
+                        ));
                         cur_theta = Some(t_a + alpha * dtheta);
                     } else {
-                        cur_pos = Some((
-                            (1.0 - alpha) * prev_pos.0 + alpha * p_k.0,
-                            (1.0 - alpha) * prev_pos.1 + alpha * p_k.1,
-                        ));
+                        cur_pos = Some(p_lin);
                         cur_theta = None;
                     }
                     acc_w = denom;
@@ -2231,8 +2293,7 @@ fn bake_spherical_joint_skinning(
                 }
             }
 
-            let fallback = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
-            let final_p = cur_pos.unwrap_or(fallback);
+            let final_p = cur_pos.unwrap_or(rest_v);
             positions_flat.push(final_p.0);
             positions_flat.push(final_p.1);
         }
@@ -2892,6 +2953,7 @@ fn try_bake_leg_binding(
                 positions: flat,
                 opacities: vec![opacity.clamp(0.0, 1.0)],
                 draw_orders: vec![draw_order],
+                sort_axis: None,
             });
         }
         return None;
@@ -3105,12 +3167,24 @@ fn try_bake_leg_binding(
         return None;
     }
 
+    let sort_axis = if active_joints.len() >= 2 {
+        let p0 = active_joints[0].1;
+        let p_last = active_joints[active_joints.len() - 1].1;
+        let dx = p_last.0 - p0.0;
+        let dy = p_last.1 - p0.1;
+        let len = dx.hypot(dy);
+        (len > 10.0).then_some((p0, (dx / len, dy / len)))
+    } else {
+        None
+    };
+
     Some(BakedArmMesh {
         parent_deformer: top_deformer,
         binding,
         positions: positions_flat,
         opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
         draw_orders: vec![draw_order; keyform_count],
+        sort_axis,
     })
 }
 
@@ -3304,6 +3378,27 @@ pub fn build_modified_model(
                 .parent_deformer
                 .filter(|&d| d < model.deformers.len())
                 .map(|d| d as u32);
+            let sorted_indices = if let Some((origin, dir)) = baked.sort_axis {
+                let mut tris: Vec<[u16; 3]> = indices_flat
+                    .chunks_exact(3)
+                    .map(|t| [t[0], t[1], t[2]])
+                    .collect();
+                tris.sort_by(|a, b| {
+                    let proj = |tri: &[u16; 3]| -> f32 {
+                        let mut sum = 0.0f32;
+                        for &vi in tri {
+                            if let Some(&(wx, wy)) = world_points.get(vi as usize) {
+                                sum += (wx - origin.0) * dir.0 + (wy - origin.1) * dir.1;
+                            }
+                        }
+                        sum / 3.0
+                    };
+                    proj(a).total_cmp(&proj(b))
+                });
+                tris.into_iter().flatten().collect()
+            } else {
+                indices_flat
+            };
             (
                 ArtMesh {
                     id: sanitize_mesh_id(&model, &item.id),
@@ -3316,7 +3411,7 @@ pub fn build_modified_model(
                     blend,
                     vertex_count: world_points.len() as u32,
                     uvs,
-                    indices: indices_flat,
+                    indices: sorted_indices,
                     masks: Vec::new(),
                     clip_group: None,
                     clip_inherit: false,
