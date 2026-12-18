@@ -764,6 +764,29 @@ class ProjectRepositoryTest {
         assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.HEAD.id, refined[6 * zw + 10])
         assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT.id, refined[35 * zw + 21])
         assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id, refined[35 * zw + 19])
+
+        // 4. Third-party OpenAI-Compatible response quirks: SSE streaming, reasoning_content fallback, finish_reason errors
+        val ssePayload = """
+            data: {"choices":[{"delta":{"content":"{\"zones\":["}}]}
+            data: {"choices":[{"delta":{"content":"{\"zone\":\"HEAD\",\"polygons\":[[[100,50],[200,50],[200,150]]]}]}"}}]}
+            data: [DONE]
+        """.trimIndent()
+        val fromSse = com.ecosystemku.costumestudio.ai.extractOpenAiResponseText(ssePayload)
+        assertTrue(com.ecosystemku.costumestudio.ai.parseAiZoneDetectionJson(fromSse).isSuccess)
+
+        val reasoningOnlyJson = """
+            {"choices":[{"finish_reason":"length","message":{"content":null,"reasoning_content":"Here is the json: {\"zones\":[{\"zone\":\"SKIRT\",\"polygons\":[[[200,500],[800,500],[800,800]]]}]}"}}]}
+        """.trimIndent()
+        val fromReasoning = com.ecosystemku.costumestudio.ai.extractOpenAiResponseText(reasoningOnlyJson)
+        assertTrue(com.ecosystemku.costumestudio.ai.parseAiZoneDetectionJson(fromReasoning).isSuccess)
+
+        val emptyFilterErr = runCatching {
+            com.ecosystemku.costumestudio.ai.extractOpenAiResponseText(
+                """{"choices":[{"finish_reason":"content_filter","message":{"content":""}}]}"""
+            )
+        }.exceptionOrNull()
+        assertNotNull(emptyFilterErr)
+        assertTrue(emptyFilterErr!!.message!!.contains("content_filter"))
     }
 }
 

@@ -458,65 +458,83 @@ fun FullCostumeSplitterDialog(
                         }
                     }
 
-                    // Step 2 floating toolbar (Brush vs Zoom/Pan + Undo + Reset)
+                    // Step 2 floating toolbar (non-overlapping top bar: Mode pill + Zoom/Undo/Reset)
                     if (step == 2) {
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
                             modifier = Modifier
-                                .align(Alignment.TopEnd)
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
                                 .padding(8.dp)
                         ) {
-                            FilledTonalIconButton(
-                                onClick = { isZoomPanMode = !isZoomPanMode }
+                            Surface(
+                                onClick = { isZoomPanMode = !isZoomPanMode },
+                                color = Color.Black.copy(alpha = 0.72f),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
-                                Icon(
-                                    if (isZoomPanMode) Icons.Default.Brush else Icons.Default.PanTool,
-                                    contentDescription = if (isZoomPanMode) "Kembali ke Kuas" else "Zoom / Geser Layar"
+                                Text(
+                                    text = if (isZoomPanMode) {
+                                        "Mode: Zoom/Geser"
+                                    } else {
+                                        "Kuas: ${activeBrush.shortLabel}"
+                                    },
+                                    color = Color.White,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
-                            FilledTonalIconButton(
-                                enabled = zoneUndoStack.isNotEmpty(),
-                                onClick = {
-                                    val prev = zoneUndoStack.removeLastOrNull() ?: return@FilledTonalIconButton
-                                    prev.copyInto(workingZoneGrid)
-                                    zoneRevision++
-                                }
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Urungkan Kuas")
-                            }
-                            FilledTonalIconButton(
-                                onClick = {
-                                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
-                                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
-                                    pending.initialZoneGrid.copyInto(workingZoneGrid)
-                                    step2Zoom = 1f
-                                    step2PanX = 0f
-                                    step2PanY = 0f
-                                    zoneRevision++
-                                }
-                            ) {
-                                Icon(Icons.Default.RestartAlt, contentDescription = "Reset Zona Otomatis")
-                            }
-                        }
 
-                        Surface(
-                            onClick = { isZoomPanMode = !isZoomPanMode },
-                            color = Color.Black.copy(alpha = 0.68f),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(8.dp)
-                        ) {
-                            Text(
-                                text = if (isZoomPanMode) {
-                                    "Mode Zoom/Geser • Ketuk: Kuas"
-                                } else {
-                                    "Kuas: ${activeBrush.shortLabel} • Ketuk: Zoom"
-                                },
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
+                            Spacer(Modifier.width(8.dp))
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilledTonalIconButton(
+                                    onClick = { isZoomPanMode = !isZoomPanMode },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        if (isZoomPanMode) Icons.Default.Brush else Icons.Default.PanTool,
+                                        contentDescription = if (isZoomPanMode) "Kembali ke Kuas" else "Zoom / Geser Layar",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    enabled = zoneUndoStack.isNotEmpty(),
+                                    onClick = {
+                                        val prev = zoneUndoStack.removeLastOrNull() ?: return@FilledTonalIconButton
+                                        prev.copyInto(workingZoneGrid)
+                                        zoneRevision++
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = "Urungkan",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        zoneUndoStack.addLast(workingZoneGrid.copyOf())
+                                        if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                                        pending.initialZoneGrid.copyInto(workingZoneGrid)
+                                        step2Zoom = 1f
+                                        step2PanX = 0f
+                                        step2PanY = 0f
+                                        zoneRevision++
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.RestartAlt,
+                                        contentDescription = "Reset Zona Otomatis",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -604,7 +622,7 @@ fun FullCostumeSplitterDialog(
                                     } else {
                                         MaterialTheme.colorScheme.primary
                                     },
-                                    maxLines = 2,
+                                    maxLines = 3,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }

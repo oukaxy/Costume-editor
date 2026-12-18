@@ -338,7 +338,8 @@ fun parseAiZoneDetectionJson(rawResponseText: String): Result<AiZoneDetectionRes
 /**
  * Renders a crisp 640x960 diagnostic JPEG combining:
  * 1) Neutral light background
- * 2) Subtle character guide silhouette (~18% opacity)
+ * 2) Clean soft-gray body silhouette derived ONLY from the guide alpha channel
+ *    (gives anatomical proportions without triggering NSFW/swimsuit content filters)
  * 3) Aligned full-costume PNG at 100% opacity
  * 4) Subtle 0..1000 coordinate ruler grid so Vision LLMs output accurate polygon coordinates
  */
@@ -350,15 +351,30 @@ fun buildAiDiagnosticJpegBase64(
     outHeight: Int = 960
 ): String {
     val bmp = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
+    val silhouetteBmp = Bitmap.createBitmap(guideBitmap.width, guideBitmap.height, Bitmap.Config.ARGB_8888)
     try {
+        // Convert base guide into a neutral light-gray mannequin silhouette (alpha-only, no base outfit texture)
+        val gw = guideBitmap.width
+        val gh = guideBitmap.height
+        val gPixels = IntArray(gw * gh)
+        guideBitmap.getPixels(gPixels, 0, gw, 0, 0, gw, gh)
+        for (i in gPixels.indices) {
+            val a = (gPixels[i] ushr 24) and 0xFF
+            gPixels[i] = if (a > 24) {
+                val silA = ((a * 115) / 255).coerceIn(0, 255)
+                (silA shl 24) or 0x00B8C0CC
+            } else {
+                0
+            }
+        }
+        silhouetteBmp.setPixels(gPixels, 0, gw, 0, 0, gw, gh)
+
         val canvas = Canvas(bmp)
         canvas.drawColor(Color.rgb(244, 245, 247))
 
-        val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-            alpha = 48
-        }
+        val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
         canvas.drawBitmap(
-            guideBitmap,
+            silhouetteBmp,
             null,
             RectF(0f, 0f, outWidth.toFloat(), outHeight.toFloat()),
             guidePaint
@@ -396,14 +412,176 @@ fun buildAiDiagnosticJpegBase64(
         bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
         return Base64.getEncoder().encodeToString(baos.toByteArray())
     } finally {
+        silhouetteBmp.recycle()
         bmp.recycle()
+    }
+}
+
+internal fun extractGeminiResponseText(responseBody: String): String {
+    val trimmed = responseBody.trim()
+    if (trimmed.isEmpty()) error("Server Gemini mengembalikan respons kosong.")
+    val root = lenientJson.parseToJsonElement(trimmed).jsonObject
+
+    val promptBlock = root["promptFeedback"]?.jsonObject?.get("blockReason")?.jsonPrimitive?.contentOrNull
+    val candidates = root["candidates"]?.jsonArray
+    if (candidates == null || candidates.isEmpty()) {
+        val reason = promptBlock?.let { " (blockReason: $it)" }.orEmpty()
+        error("Respons Gemini kosong$reason.")
+    }
+
+    val first = candidates.first().jsonObject
+    val finishReason = first["finishReason"]?.jsonPrimitive?.contentOrNull
+    val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray.orEmpty()
+
+    val normalText = StringBuilder()
+    val fallbackText = StringBuilder()
+    for (part in parts) {
+        val pObj = part as? JsonObject ?: continue
+        val t = pObj["text"]?.jsonPrimitive?.contentOrNull ?: continue
+        if (pObj["thought"]?.jsonPrimitive?.contentOrNull == "true") {
+            fallbackText.append(t)
+        } else {
+            normalText.append(t)
+        }
+    }
+
+    val out = normalText.toString().trim()
+    if (out.isNotEmpty()) return out
+
+    val fb = fallbackText.toString().trim()
+    if (fb.contains("{") && fb.contains("}")) return fb
+
+    val detail = when (finishReason?.uppercase()) {
+        "MAX_TOKENS" -> "model kehabisan batas token (coba model non-thinking / gemini-2.5-flash)"
+        "SAFETY", "PROHIBITED_CONTENT", "SPII" -> "diblokir filter keamanan ($finishReason)"
+        null -> "teks kosong"
+        else -> "finishReason: $finishReason"
+    }
+    error("Respons teks Gemini kosong ($detail).")
+}
+
+internal fun extractOpenAiResponseText(responseBody: String): String {
+    val trimmed = responseBody.trim()
+    if (trimmed.isEmpty()) error("Server OpenAI-Compatible mengembalikan respons kosong.")
+
+    // Handle SSE stream responses ("data: {...}") in case a third-party proxy ignores stream=false
+    if (trimmed.startsWith("data:") || trimmed.contains("\ndata:")) {
+        val sseContent = StringBuilder()
+        val sseReasoning = StringBuilder()
+        for (line in trimmed.lineSequence()) {
+            val cleaned = line.trim()
+            if (!cleaned.startsWith("data:")) continue
+            val payload = cleaned.removePrefix("data:").trim()
+            if (payload.isEmpty() || payload == "[DONE]") continue
+            val chunkObj = try {
+                lenientJson.parseToJsonElement(payload).jsonObject
+            } catch (_: Exception) {
+                continue
+            }
+            val choice = chunkObj["choices"]?.jsonArray?.firstOrNull()?.jsonObject ?: continue
+            val delta = choice["delta"] as? JsonObject ?: choice["message"] as? JsonObject
+            if (delta != null) {
+                extractContentFieldText(delta["content"])?.let { sseContent.append(it) }
+                (delta["reasoning_content"] ?: delta["reasoning"])?.jsonPrimitive?.contentOrNull
+                    ?.let { sseReasoning.append(it) }
+            }
+        }
+        val combined = sseContent.toString().trim()
+        if (combined.isNotEmpty()) return combined
+        val reasoning = sseReasoning.toString().trim()
+        if (reasoning.contains("{") && reasoning.contains("}")) return reasoning
+        error("Respons stream dari provider AI kosong.")
+    }
+
+    val root = try {
+        lenientJson.parseToJsonElement(trimmed).jsonObject
+    } catch (_: Exception) {
+        error("Respons provider AI bukan JSON valid: ${trimmed.take(120)}")
+    }
+
+    // Some proxies return HTTP 200 with an embedded {"error": {...}} payload
+    val embeddedError = root["error"]
+    if (embeddedError != null && embeddedError !is kotlinx.serialization.json.JsonNull) {
+        val msg = (embeddedError as? JsonObject)?.get("message")?.jsonPrimitive?.contentOrNull
+            ?: embeddedError.toString()
+        error("Error dari provider AI: ${msg.take(180)}")
+    }
+
+    // OpenAI Responses API style fallback ("output_text")
+    val directOutputText = root["output_text"]?.jsonPrimitive?.contentOrNull?.trim()
+    if (!directOutputText.isNullOrEmpty()) return directOutputText
+
+    val choices = root["choices"]?.jsonArray
+    if (choices == null || choices.isEmpty()) {
+        // Fallback if third-party proxy forwarded Gemini JSON even in OpenAI mode
+        if (root["candidates"] is JsonArray) {
+            return extractGeminiResponseText(trimmed)
+        }
+        error("Respons provider AI tidak memiliki choices (${trimmed.take(120)}).")
+    }
+
+    val first = choices.first().jsonObject
+    val finishReason = first["finish_reason"]?.jsonPrimitive?.contentOrNull
+    val message = first["message"] as? JsonObject
+
+    val refusal = message?.get("refusal")?.jsonPrimitive?.contentOrNull?.trim()
+    if (!refusal.isNullOrEmpty()) {
+        error("Provider AI menolak memproses gambar: ${refusal.take(160)}")
+    }
+
+    val contentText = extractContentFieldText(message?.get("content")).orEmpty().trim()
+    if (contentText.isNotEmpty()) return contentText
+
+    // Legacy completions text field
+    val legacyText = first["text"]?.jsonPrimitive?.contentOrNull?.trim()
+    if (!legacyText.isNullOrEmpty()) return legacyText
+
+    // Reasoning/thinking models sometimes emit JSON inside reasoning_content when truncated
+    val reasoningText = (message?.get("reasoning_content") ?: message?.get("reasoning"))
+        ?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+    if (reasoningText.contains("{") && reasoningText.contains("}")) {
+        return reasoningText
+    }
+
+    val reasonHint = when (finishReason?.lowercase()) {
+        "length" -> "kehabisan batas token (model thinking menghabiskan token, coba model non-thinking seperti gpt-4o)"
+        "content_filter", "safety" -> "terkena filter keamanan provider ($finishReason)"
+        null -> if (reasoningText.isNotEmpty()) {
+            "model hanya mengembalikan reasoning tanpa jawaban akhir"
+        } else {
+            "field content kosong"
+        }
+        else -> "finish_reason: $finishReason"
+    }
+    error("Respons teks AI kosong ($reasonHint).")
+}
+
+private fun extractContentFieldText(contentEl: JsonElement?): String? {
+    if (contentEl == null || contentEl is kotlinx.serialization.json.JsonNull) return null
+    return when (contentEl) {
+        is JsonPrimitive -> contentEl.contentOrNull
+        is JsonArray -> contentEl.mapNotNull { item ->
+            when (item) {
+                is JsonPrimitive -> item.contentOrNull
+                is JsonObject -> {
+                    val textField = item["text"] ?: item["output_text"] ?: item["content"]
+                    when (textField) {
+                        is JsonPrimitive -> textField.contentOrNull
+                        is JsonObject -> textField["value"]?.jsonPrimitive?.contentOrNull
+                        else -> null
+                    }
+                }
+                else -> null
+            }
+        }.joinToString("\n")
+        else -> null
     }
 }
 
 object AiCostumeVisionClient {
 
     private const val CONNECT_TIMEOUT_MS = 20_000
-    private const val READ_TIMEOUT_MS = 90_000
+    private const val READ_TIMEOUT_MS = 120_000
 
     fun testConnection(config: AiProviderConfig): Result<String> {
         val baseUrl = validateAndNormalizeBaseUrl(config.baseUrl).getOrElse { return Result.failure(it) }
@@ -425,7 +603,7 @@ object AiCostumeVisionClient {
                         })
                     })
                     put("generationConfig", buildJsonObject {
-                        put("maxOutputTokens", 16)
+                        put("maxOutputTokens", 256)
                         put("temperature", 0.0)
                     })
                 }.toString()
@@ -434,7 +612,7 @@ object AiCostumeVisionClient {
                     headers = mapOf("x-goog-api-key" to apiKey),
                     body = body
                 ).mapCatching { raw ->
-                    val txt = extractGeminiText(raw).trim()
+                    val txt = extractGeminiResponseText(raw).trim()
                     "Koneksi Gemini berhasil! Respons: ${txt.take(40).ifEmpty { "OK" }}"
                 }
             }
@@ -443,7 +621,8 @@ object AiCostumeVisionClient {
                 val url = buildOpenAiChatUrl(baseUrl)
                 val body = buildJsonObject {
                     put("model", model)
-                    put("max_tokens", 16)
+                    put("stream", false)
+                    put("max_tokens", 256)
                     put("temperature", 0.0)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
@@ -457,7 +636,7 @@ object AiCostumeVisionClient {
                     headers = mapOf("Authorization" to "Bearer $apiKey"),
                     body = body
                 ).mapCatching { raw ->
-                    val txt = extractOpenAiText(raw).trim()
+                    val txt = extractOpenAiResponseText(raw).trim()
                     "Koneksi OpenAI-Compatible berhasil! Respons: ${txt.take(40).ifEmpty { "OK" }}"
                 }
             }
@@ -496,6 +675,7 @@ object AiCostumeVisionClient {
                     })
                     put("generationConfig", buildJsonObject {
                         put("temperature", 0.1)
+                        put("maxOutputTokens", 8192)
                         put("responseMimeType", "application/json")
                     })
                 }.toString()
@@ -503,15 +683,16 @@ object AiCostumeVisionClient {
                     url = url,
                     headers = mapOf("x-goog-api-key" to apiKey),
                     body = body
-                ).mapCatching(::extractGeminiText)
+                ).mapCatching(::extractGeminiResponseText)
             }
 
             AiProviderType.OPENAI_COMPATIBLE -> {
                 val url = buildOpenAiChatUrl(baseUrl)
                 val body = buildJsonObject {
                     put("model", model)
+                    put("stream", false)
                     put("temperature", 0.1)
-                    put("max_tokens", 4096)
+                    put("max_tokens", 8192)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "user")
@@ -535,7 +716,7 @@ object AiCostumeVisionClient {
                     url = url,
                     headers = mapOf("Authorization" to "Bearer $apiKey"),
                     body = body
-                ).mapCatching(::extractOpenAiText)
+                ).mapCatching(::extractOpenAiResponseText)
             }
         }
 
@@ -543,46 +724,6 @@ object AiCostumeVisionClient {
             onSuccess = { text -> parseAiZoneDetectionJson(text) },
             onFailure = { err -> Result.failure(err) }
         )
-    }
-
-    private fun extractGeminiText(responseBody: String): String {
-        val root = lenientJson.parseToJsonElement(responseBody).jsonObject
-        val candidates = root["candidates"]?.jsonArray
-            ?: error("Respons Gemini tidak memiliki candidates.")
-        val first = candidates.firstOrNull()?.jsonObject
-            ?: error("Respons Gemini kosong.")
-        val parts = first["content"]?.jsonObject?.get("parts")?.jsonArray
-            ?: error("Respons Gemini tidak memiliki teks.")
-        val sb = StringBuilder()
-        for (part in parts) {
-            val pObj = part as? JsonObject ?: continue
-            // Ignore thought parts if present
-            if (pObj["thought"]?.jsonPrimitive?.contentOrNull == "true") continue
-            val t = pObj["text"]?.jsonPrimitive?.contentOrNull
-            if (!t.isNullOrEmpty()) sb.append(t)
-        }
-        val out = sb.toString().trim()
-        if (out.isEmpty()) error("Respons teks dari Gemini kosong.")
-        return out
-    }
-
-    private fun extractOpenAiText(responseBody: String): String {
-        val root = lenientJson.parseToJsonElement(responseBody).jsonObject
-        val choices = root["choices"]?.jsonArray
-            ?: error("Respons OpenAI-Compatible tidak memiliki choices.")
-        val first = choices.firstOrNull()?.jsonObject
-            ?: error("Respons OpenAI-Compatible kosong.")
-        val contentEl = first["message"]?.jsonObject?.get("content")
-            ?: error("Respons OpenAI-Compatible tidak memiliki content.")
-        val out = when (contentEl) {
-            is JsonPrimitive -> contentEl.contentOrNull.orEmpty()
-            is JsonArray -> contentEl.mapNotNull { item ->
-                (item as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull
-            }.joinToString("\n")
-            else -> ""
-        }.trim()
-        if (out.isEmpty()) error("Respons teks dari provider AI kosong.")
-        return out
     }
 
     private fun postJson(
