@@ -42,25 +42,32 @@ pub struct ExportReport {
 }
 
 fn automesh_params(preset: MeshPreset, w: u32, h: u32) -> automesh::Params {
-    let (mut outline, mut inner) = match preset {
-        MeshPreset::Light => (80.0f32, 80.0f32),
-        MeshPreset::Standard => (50.0f32, 50.0f32),
-        MeshPreset::Dense => (30.0f32, 30.0f32),
+    let min_side = w.min(h).max(1) as f32;
+    let max_side = w.max(h).max(1) as f32;
+    let area = (w as f32 * h as f32).max(1.0);
+
+    let (base_spacing, target_min_div, target_max_div, max_verts_budget) = match preset {
+        MeshPreset::Light => (72.0f32, 3.0f32, 6.0f32, 260.0f32),
+        MeshPreset::Standard => (40.0f32, 5.0f32, 12.0f32, 520.0f32),
+        MeshPreset::Dense => (22.0f32, 8.0f32, 20.0f32, 950.0f32),
     };
-    let min_side = w.min(h) as f32;
-    if min_side < outline * 2.2 {
-        let cap = (min_side * 0.4).max(8.0);
-        outline = outline.min(cap);
-        inner = inner.min(cap);
-    }
-    let margin = (min_side * 0.08).clamp(3.0, 14.0);
+
+    let adaptive_cap = (min_side / target_min_div)
+        .min(max_side / target_max_div)
+        .max(8.0);
+    let budget_floor = (area / max_verts_budget).sqrt().max(8.0);
+    let spacing = base_spacing.min(adaptive_cap).max(budget_floor);
+    let outline = spacing;
+    let inner = spacing;
+
+    let margin = (min_side * 0.06).clamp(3.0, 12.0);
     automesh::Params {
         outline_spacing: outline,
         inner_spacing: inner,
         margin,
         inner_margin: margin,
         min_margin: (margin * 0.35).max(2.0),
-        min_points: 10,
+        min_points: 12,
         threshold: 0,
         style: automesh::Style::Lattice,
     }
@@ -1729,9 +1736,9 @@ fn try_bake_arm_binding(
     }
 
     let axis_caps: &[usize] = match scored_params.len() {
-        1 => &[9],
-        2 => &[7, 5],
-        _ => &[4, 4, 4],
+        1 => &[11],
+        2 => &[9, 5],
+        _ => &[7, 3, 3],
     };
 
     let mut axes = Vec::with_capacity(scored_params.len());
@@ -1820,99 +1827,19 @@ fn try_bake_arm_binding(
         .map(|&wp| to_local_deformer(&rest_puppet, top_deformer, wp))
         .collect();
 
-    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
-    let mut pose_puppet = create_rest_puppet(base_model);
-
-    if use_lbs {
-        let joint_count = active_joints.len();
-        let mut vertex_weights: Vec<Vec<f32>> = Vec::with_capacity(world_points.len());
-        let mut vertex_rest_locals: Vec<Vec<(f32, f32)>> = Vec::with_capacity(world_points.len());
-
-        for &wp in world_points {
-            let mut w = vec![0.0f32; joint_count];
-            if let Some(first_w) = w.first_mut() {
-                *first_w = 1.0;
-            }
-            for k in 1..joint_count {
-                if let (Some(&(_, p_prev)), Some(&(_, p_curr))) =
-                    (active_joints.get(k - 1), active_joints.get(k))
-                {
-                    let sx = p_curr.0 - p_prev.0;
-                    let sy = p_curr.1 - p_prev.1;
-                    let seg_len = (sx * sx + sy * sy).sqrt().max(1e-3);
-                    let ux = sx / seg_len;
-                    let uy = sy / seg_len;
-                    let along = (wp.0 - p_curr.0) * ux + (wp.1 - p_curr.1) * uy;
-                    let radius = (seg_len * 0.35).clamp(15.0, 90.0);
-                    let s = ((along + radius) / (2.0 * radius)).clamp(0.0, 1.0);
-                    let blend = s * s * (3.0 - 2.0 * s);
-                    let prev_w = w.get(k - 1).copied().unwrap_or(0.0);
-                    let transfer = prev_w * blend;
-                    if let Some(pw) = w.get_mut(k - 1) {
-                        *pw -= transfer;
-                    }
-                    if let Some(cw) = w.get_mut(k) {
-                        *cw += transfer;
-                    }
-                }
-            }
-            vertex_weights.push(w);
-
-            let locals: Vec<(f32, f32)> = active_joints
-                .iter()
-                .map(|&(ji, _)| to_local_deformer(&rest_puppet, Some(ji), wp))
-                .collect();
-            vertex_rest_locals.push(locals);
-        }
-
-        for kf in 0..keyform_count {
-            reset_puppet_to_defaults(&mut pose_puppet, base_model);
-            let mut rem = kf;
-            for ax in &binding.axes {
-                let len = ax.keys.len().max(1);
-                let ki = rem % len;
-                rem /= len;
-                if let Some(&val) = ax.keys.get(ki) {
-                    pose_puppet.set_value(ax.parameter as usize, val);
-                }
-            }
-            pose_puppet.update();
-
-            for (vi, (weights, locals)) in vertex_weights
-                .iter()
-                .zip(vertex_rest_locals.iter())
-                .enumerate()
-            {
-                let mut sum_x = 0.0f32;
-                let mut sum_y = 0.0f32;
-                let mut w_sum = 0.0f32;
-                for ((&(ji, _), &w), &loc) in active_joints
-                    .iter()
-                    .zip(weights.iter())
-                    .zip(locals.iter())
-                {
-                    if w <= 1e-6 {
-                        continue;
-                    }
-                    let world_pose = pose_puppet.deformer_point(ji, loc.0, loc.1);
-                    let top_pose = to_local_deformer(&pose_puppet, top_deformer, world_pose);
-                    if top_pose.0.is_finite() && top_pose.1.is_finite() {
-                        sum_x += w * top_pose.0;
-                        sum_y += w * top_pose.1;
-                        w_sum += w;
-                    }
-                }
-                let fallback = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
-                if w_sum > 1e-5 {
-                    positions_flat.push(sum_x / w_sum);
-                    positions_flat.push(sum_y / w_sum);
-                } else {
-                    positions_flat.push(fallback.0);
-                    positions_flat.push(fallback.1);
-                }
-            }
-        }
+    let positions_flat = if use_lbs {
+        bake_spherical_joint_skinning(
+            base_model,
+            &rest_puppet,
+            top_deformer,
+            &active_joints,
+            world_points,
+            &rest_in_top,
+            &binding,
+        )
     } else {
+        let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+        let mut pose_puppet = create_rest_puppet(base_model);
         // IDW deformation transfer from original arm meshes in `top_deformer` local space.
         let mut sample_rest_world: Vec<(f32, f32)> = Vec::with_capacity(arm_samples.len());
         let mut valid_samples: Vec<(usize, usize)> = Vec::with_capacity(arm_samples.len());
@@ -2004,7 +1931,8 @@ fn try_bake_arm_binding(
                 positions_flat.push(base_top.1 + dy);
             }
         }
-    }
+        positions_flat
+    };
 
     if positions_flat.len() != keyform_count.saturating_mul(world_points.len() * 2) {
         return None;
@@ -2017,6 +1945,300 @@ fn try_bake_arm_binding(
         opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
         draw_orders: vec![draw_order; keyform_count],
     })
+}
+
+#[inline]
+fn rotate_2d(v: (f32, f32), rad: f32) -> (f32, f32) {
+    let (s, c) = rad.sin_cos();
+    (v.0 * c - v.1 * s, v.0 * s + v.1 * c)
+}
+
+fn extract_2d_rotation_angle(
+    rest_vx: (f32, f32),
+    rest_vy: (f32, f32),
+    pose_vx: (f32, f32),
+    pose_vy: (f32, f32),
+) -> Option<f32> {
+    let det_r = rest_vx.0 * rest_vy.1 - rest_vx.1 * rest_vy.0;
+    if !det_r.is_finite() || det_r.abs() < 1e-6 {
+        return None;
+    }
+    let inv_det = 1.0 / det_r;
+    let ir00 = rest_vy.1 * inv_det;
+    let ir01 = -rest_vy.0 * inv_det;
+    let ir10 = -rest_vx.1 * inv_det;
+    let ir11 = rest_vx.0 * inv_det;
+
+    let m00 = pose_vx.0 * ir00 + pose_vy.0 * ir10;
+    let m01 = pose_vx.0 * ir01 + pose_vy.0 * ir11;
+    let m10 = pose_vx.1 * ir00 + pose_vy.1 * ir10;
+    let m11 = pose_vx.1 * ir01 + pose_vy.1 * ir11;
+
+    let det_m = m00 * m11 - m01 * m10;
+    if !det_m.is_finite() || det_m <= 1e-5 {
+        return None;
+    }
+    let c = m00 + m11;
+    let s = m10 - m01;
+    if !(c.is_finite() && s.is_finite()) || (c * c + s * s) < 1e-8 {
+        return None;
+    }
+    Some(s.atan2(c))
+}
+
+/// Volume-preserving 2D spherical pivot skinning along an ordered limb joint chain.
+/// Prevents classic Linear Blend Skinning pinching/collapsing at bent elbows and knees,
+/// especially on wide/baggy sleeves, while staying 100% exact on non-rigid warp deformers
+/// outside the blend zone.
+fn bake_spherical_joint_skinning(
+    base_model: &Model,
+    rest_puppet: &Puppet,
+    top_deformer: Option<usize>,
+    active_joints: &[(usize, (f32, f32))],
+    world_points: &[(f32, f32)],
+    rest_in_top: &[(f32, f32)],
+    binding: &Binding,
+) -> Vec<f32> {
+    let keyform_count = binding.keyform_count();
+    let joint_count = active_joints.len();
+    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+
+    let seg_lens: Vec<f32> = (1..joint_count)
+        .map(|k| {
+            let p_prev = active_joints[k - 1].1;
+            let p_curr = active_joints[k].1;
+            ((p_curr.0 - p_prev.0).powi(2) + (p_curr.1 - p_prev.1).powi(2))
+                .sqrt()
+                .max(1e-3)
+        })
+        .collect();
+
+    let mut vertex_weights: Vec<Vec<f32>> = Vec::with_capacity(world_points.len());
+    let mut vertex_rest_locals: Vec<Vec<(f32, f32)>> = Vec::with_capacity(world_points.len());
+
+    for &wp in world_points {
+        let mut w = vec![0.0f32; joint_count];
+        if let Some(first_w) = w.first_mut() {
+            *first_w = 1.0;
+        }
+        for k in 1..joint_count {
+            if let (Some(&(_, p_prev)), Some(&(_, p_curr))) =
+                (active_joints.get(k - 1), active_joints.get(k))
+            {
+                let sx = p_curr.0 - p_prev.0;
+                let sy = p_curr.1 - p_prev.1;
+                let seg_len = seg_lens.get(k - 1).copied().unwrap_or(1.0);
+                let next_len = seg_lens.get(k).copied().unwrap_or(seg_len);
+                let ux = sx / seg_len;
+                let uy = sy / seg_len;
+                let dx = wp.0 - p_curr.0;
+                let dy = wp.1 - p_curr.1;
+                let along = dx * ux + dy * uy;
+                let perp = (dx * (-uy) + dy * ux).abs();
+
+                // Gently widen the blend arc for wide/baggy cloth further from the bone axis
+                // while keeping shoulder caps and wrist/ankle ends strictly anchored.
+                let base_radius = (seg_len * 0.38).clamp(18.0, 100.0);
+                let max_radius = (seg_len.min(next_len) * 0.58).clamp(24.0, 165.0);
+                let radius = (base_radius + perp * 0.40).min(max_radius);
+
+                let s = ((along + radius) / (2.0 * radius)).clamp(0.0, 1.0);
+                // C^2 quintic smootherstep removes crease discontinuities at bend boundaries.
+                let blend = s * s * s * (s * (s * 6.0 - 15.0) + 10.0);
+                let prev_w = w.get(k - 1).copied().unwrap_or(0.0);
+                let transfer = prev_w * blend;
+                if let Some(pw) = w.get_mut(k - 1) {
+                    *pw -= transfer;
+                }
+                if let Some(cw) = w.get_mut(k) {
+                    *cw += transfer;
+                }
+            }
+        }
+        vertex_weights.push(w);
+
+        let locals: Vec<(f32, f32)> = active_joints
+            .iter()
+            .map(|&(ji, _)| to_local_deformer(rest_puppet, Some(ji), wp))
+            .collect();
+        vertex_rest_locals.push(locals);
+    }
+
+    // Precompute rest-pose local basis probes per joint and pivot locations between adjacent joints.
+    const PROBE_EPS: f32 = 16.0;
+    struct JointRestProbe {
+        ji: usize,
+        loc_o: (f32, f32),
+        loc_x: (f32, f32),
+        loc_y: (f32, f32),
+        rest_vx: (f32, f32),
+        rest_vy: (f32, f32),
+    }
+    let joint_probes: Vec<JointRestProbe> = active_joints
+        .iter()
+        .map(|&(ji, p0)| {
+            let px = (p0.0 + PROBE_EPS, p0.1);
+            let py = (p0.0, p0.1 + PROBE_EPS);
+            let loc_o = to_local_deformer(rest_puppet, Some(ji), p0);
+            let loc_x = to_local_deformer(rest_puppet, Some(ji), px);
+            let loc_y = to_local_deformer(rest_puppet, Some(ji), py);
+            let rest_o = to_local_deformer(rest_puppet, top_deformer, p0);
+            let rest_x = to_local_deformer(rest_puppet, top_deformer, px);
+            let rest_y = to_local_deformer(rest_puppet, top_deformer, py);
+            JointRestProbe {
+                ji,
+                loc_o,
+                loc_x,
+                loc_y,
+                rest_vx: (rest_x.0 - rest_o.0, rest_x.1 - rest_o.1),
+                rest_vy: (rest_y.0 - rest_o.0, rest_y.1 - rest_o.1),
+            }
+        })
+        .collect();
+
+    // For each transition k (1..joint_count), store the rest pivot active_joints[k].1
+    // in both joint (k-1) local space and joint k local space.
+    let pivot_prev_locals: Vec<(f32, f32)> = (0..joint_count)
+        .map(|k| {
+            if k == 0 {
+                (0.0, 0.0)
+            } else {
+                to_local_deformer(rest_puppet, Some(active_joints[k - 1].0), active_joints[k].1)
+            }
+        })
+        .collect();
+
+    let mut pose_puppet = create_rest_puppet(base_model);
+    let mut joint_thetas: Vec<Option<f32>> = vec![None; joint_count];
+    let mut joint_pose_o: Vec<(f32, f32)> = vec![(0.0, 0.0); joint_count];
+    let mut pivot_prev_pose: Vec<(f32, f32)> = vec![(0.0, 0.0); joint_count];
+
+    for kf in 0..keyform_count {
+        reset_puppet_to_defaults(&mut pose_puppet, base_model);
+        let mut rem = kf;
+        for ax in &binding.axes {
+            let len = ax.keys.len().max(1);
+            let ki = rem % len;
+            rem /= len;
+            if let Some(&val) = ax.keys.get(ki) {
+                pose_puppet.set_value(ax.parameter as usize, val);
+            }
+        }
+        pose_puppet.update();
+
+        for (k, probe) in joint_probes.iter().enumerate() {
+            let po = to_local_deformer(
+                &pose_puppet,
+                top_deformer,
+                pose_puppet.deformer_point(probe.ji, probe.loc_o.0, probe.loc_o.1),
+            );
+            let px = to_local_deformer(
+                &pose_puppet,
+                top_deformer,
+                pose_puppet.deformer_point(probe.ji, probe.loc_x.0, probe.loc_x.1),
+            );
+            let py = to_local_deformer(
+                &pose_puppet,
+                top_deformer,
+                pose_puppet.deformer_point(probe.ji, probe.loc_y.0, probe.loc_y.1),
+            );
+            joint_pose_o[k] = po;
+            joint_thetas[k] = extract_2d_rotation_angle(
+                probe.rest_vx,
+                probe.rest_vy,
+                (px.0 - po.0, px.1 - po.1),
+                (py.0 - po.0, py.1 - po.1),
+            );
+            if k > 0 {
+                let prev_ji = active_joints[k - 1].0;
+                let pl = pivot_prev_locals[k];
+                pivot_prev_pose[k] = to_local_deformer(
+                    &pose_puppet,
+                    top_deformer,
+                    pose_puppet.deformer_point(prev_ji, pl.0, pl.1),
+                );
+            }
+        }
+
+        for (vi, (weights, locals)) in vertex_weights
+            .iter()
+            .zip(vertex_rest_locals.iter())
+            .enumerate()
+        {
+            let mut cur_pos: Option<(f32, f32)> = None;
+            let mut cur_theta: Option<f32> = None;
+            let mut acc_w = 0.0f32;
+
+            for k in 0..joint_count {
+                let w = weights.get(k).copied().unwrap_or(0.0);
+                if w <= 1e-6 {
+                    continue;
+                }
+                let ji = active_joints[k].0;
+                let loc = locals[k];
+                let world_pose = pose_puppet.deformer_point(ji, loc.0, loc.1);
+                let p_k = to_local_deformer(&pose_puppet, top_deformer, world_pose);
+                if !(p_k.0.is_finite() && p_k.1.is_finite()) {
+                    continue;
+                }
+
+                if let Some(prev_pos) = cur_pos {
+                    let denom = acc_w + w;
+                    let alpha = (w / denom).clamp(0.0, 1.0);
+                    let c_prev = pivot_prev_pose[k];
+                    let c_curr = joint_pose_o[k];
+                    let pivots_ok = c_prev.0.is_finite()
+                        && c_prev.1.is_finite()
+                        && c_curr.0.is_finite()
+                        && c_curr.1.is_finite();
+
+                    if let (Some(t_a), Some(t_b)) = (cur_theta, joint_thetas[k])
+                        && pivots_ok
+                    {
+                        let mut dtheta = t_b - t_a;
+                        while dtheta > std::f32::consts::PI {
+                            dtheta -= std::f32::consts::TAU;
+                        }
+                        while dtheta < -std::f32::consts::PI {
+                            dtheta += std::f32::consts::TAU;
+                        }
+                        let r_a = (prev_pos.0 - c_prev.0, prev_pos.1 - c_prev.1);
+                        let r_b = (p_k.0 - c_curr.0, p_k.1 - c_curr.1);
+                        let r_from_a = rotate_2d(r_a, alpha * dtheta);
+                        let r_from_b = rotate_2d(r_b, -(1.0 - alpha) * dtheta);
+                        let c_blend = (
+                            (1.0 - alpha) * c_prev.0 + alpha * c_curr.0,
+                            (1.0 - alpha) * c_prev.1 + alpha * c_curr.1,
+                        );
+                        let r_blend = (
+                            (1.0 - alpha) * r_from_a.0 + alpha * r_from_b.0,
+                            (1.0 - alpha) * r_from_a.1 + alpha * r_from_b.1,
+                        );
+                        cur_pos = Some((c_blend.0 + r_blend.0, c_blend.1 + r_blend.1));
+                        cur_theta = Some(t_a + alpha * dtheta);
+                    } else {
+                        cur_pos = Some((
+                            (1.0 - alpha) * prev_pos.0 + alpha * p_k.0,
+                            (1.0 - alpha) * prev_pos.1 + alpha * p_k.1,
+                        ));
+                        cur_theta = None;
+                    }
+                    acc_w = denom;
+                } else {
+                    cur_pos = Some(p_k);
+                    cur_theta = joint_thetas[k];
+                    acc_w = w;
+                }
+            }
+
+            let fallback = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
+            let final_p = cur_pos.unwrap_or(fallback);
+            positions_flat.push(final_p.0);
+            positions_flat.push(final_p.1);
+        }
+    }
+
+    positions_flat
 }
 
 fn is_excluded_leg_param(param_id: &str, side_is_left: Option<bool>) -> bool {
@@ -2689,10 +2911,10 @@ fn try_bake_leg_binding(
     }
 
     let axis_caps: &[usize] = match scored_params.len() {
-        1 => &[9],
-        2 => &[7, 5],
-        3 => &[4, 4, 4],
-        _ => &[3, 3, 3, 3],
+        1 => &[11],
+        2 => &[9, 5],
+        3 => &[7, 3, 3],
+        _ => &[4, 3, 3, 2],
     };
 
     let mut axes = Vec::with_capacity(scored_params.len());
@@ -2748,99 +2970,19 @@ fn try_bake_leg_binding(
         return None;
     }
 
-    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
-    let mut pose_puppet = create_rest_puppet(base_model);
-
-    if use_lbs {
-        let joint_count = active_joints.len();
-        let mut vertex_weights: Vec<Vec<f32>> = Vec::with_capacity(world_points.len());
-        let mut vertex_rest_locals: Vec<Vec<(f32, f32)>> = Vec::with_capacity(world_points.len());
-
-        for &wp in world_points {
-            let mut w = vec![0.0f32; joint_count];
-            if let Some(first_w) = w.first_mut() {
-                *first_w = 1.0;
-            }
-            for k in 1..joint_count {
-                if let (Some(&(_, p_prev)), Some(&(_, p_curr))) =
-                    (active_joints.get(k - 1), active_joints.get(k))
-                {
-                    let sx = p_curr.0 - p_prev.0;
-                    let sy = p_curr.1 - p_prev.1;
-                    let seg_len = (sx * sx + sy * sy).sqrt().max(1e-3);
-                    let ux = sx / seg_len;
-                    let uy = sy / seg_len;
-                    let along = (wp.0 - p_curr.0) * ux + (wp.1 - p_curr.1) * uy;
-                    let radius = (seg_len * 0.35).clamp(15.0, 90.0);
-                    let s = ((along + radius) / (2.0 * radius)).clamp(0.0, 1.0);
-                    let blend = s * s * (3.0 - 2.0 * s);
-                    let prev_w = w.get(k - 1).copied().unwrap_or(0.0);
-                    let transfer = prev_w * blend;
-                    if let Some(pw) = w.get_mut(k - 1) {
-                        *pw -= transfer;
-                    }
-                    if let Some(cw) = w.get_mut(k) {
-                        *cw += transfer;
-                    }
-                }
-            }
-            vertex_weights.push(w);
-
-            let locals: Vec<(f32, f32)> = active_joints
-                .iter()
-                .map(|&(ji, _)| to_local_deformer(&rest_puppet, Some(ji), wp))
-                .collect();
-            vertex_rest_locals.push(locals);
-        }
-
-        for kf in 0..keyform_count {
-            reset_puppet_to_defaults(&mut pose_puppet, base_model);
-            let mut rem = kf;
-            for ax in &binding.axes {
-                let len = ax.keys.len().max(1);
-                let ki = rem % len;
-                rem /= len;
-                if let Some(&val) = ax.keys.get(ki) {
-                    pose_puppet.set_value(ax.parameter as usize, val);
-                }
-            }
-            pose_puppet.update();
-
-            for (vi, (weights, locals)) in vertex_weights
-                .iter()
-                .zip(vertex_rest_locals.iter())
-                .enumerate()
-            {
-                let mut sum_x = 0.0f32;
-                let mut sum_y = 0.0f32;
-                let mut w_sum = 0.0f32;
-                for ((&(ji, _), &w), &loc) in active_joints
-                    .iter()
-                    .zip(weights.iter())
-                    .zip(locals.iter())
-                {
-                    if w <= 1e-6 {
-                        continue;
-                    }
-                    let world_pose = pose_puppet.deformer_point(ji, loc.0, loc.1);
-                    let top_pose = to_local_deformer(&pose_puppet, top_deformer, world_pose);
-                    if top_pose.0.is_finite() && top_pose.1.is_finite() {
-                        sum_x += w * top_pose.0;
-                        sum_y += w * top_pose.1;
-                        w_sum += w;
-                    }
-                }
-                let fallback = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
-                if w_sum > 1e-5 {
-                    positions_flat.push(sum_x / w_sum);
-                    positions_flat.push(sum_y / w_sum);
-                } else {
-                    positions_flat.push(fallback.0);
-                    positions_flat.push(fallback.1);
-                }
-            }
-        }
+    let positions_flat = if use_lbs {
+        bake_spherical_joint_skinning(
+            base_model,
+            &rest_puppet,
+            top_deformer,
+            &active_joints,
+            world_points,
+            &rest_in_top,
+            &binding,
+        )
     } else {
+        let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+        let mut pose_puppet = create_rest_puppet(base_model);
         // IDW deformation transfer from spatially-matched original leg meshes in `top_deformer` local space.
         let mut sample_rest_world: Vec<(f32, f32)> = Vec::with_capacity(leg_samples.len());
         let mut valid_samples: Vec<(usize, usize)> = Vec::with_capacity(leg_samples.len());
@@ -2956,7 +3098,8 @@ fn try_bake_leg_binding(
                 }
             }
         }
-    }
+        positions_flat
+    };
 
     if positions_flat.len() != keyform_count.saturating_mul(world_points.len() * 2) {
         return None;

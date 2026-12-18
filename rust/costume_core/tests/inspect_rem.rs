@@ -2827,6 +2827,213 @@ fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_lega
     );
 }
 
+#[test]
+fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Canvas};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawOrderAnchor, ItemBlendMode, ItemTransform, MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 300.0,
+        origin_y: 300.0,
+        width: 600.0,
+        height: 600.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_R_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ROTATE".into(),
+        min: -20.0,
+        max: 90.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    // Shoulder R at (-100, 0), Elbow R child at local (0, -160) -> world (-100, -160)
+    model.deformers.push(Deformer {
+        id: "DeformerShoulderR".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![-100.0; 3],
+            origins_y: vec![0.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "DeformerElbowR".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 1,
+                keys: vec![-20.0, 0.0, 90.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-20.0, 0.0, 90.0],
+            origins_x: vec![0.0; 3],
+            origins_y: vec![-160.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "BaseForearmR".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![400.0],
+        positions: vec![-10.0, 0.0, 10.0, 0.0, 0.0, -160.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize wide sleeve base moc3");
+
+    // Wide baggy sleeve: 160px wide x 320px tall centered right at the elbow (-100, -160)
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert(
+        "wide_sleeve".into(),
+        (160u32, 320u32, vec![255u8; 160 * 320 * 4]),
+    );
+
+    let project = CostumeProject {
+        id: "wide_sleeve_test".into(),
+        name: "Wide Sleeve Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "wide_sleeve".into(),
+            name: "Wide Sleeve R".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -100.0,
+                center_y: -160.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::ArmR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Dense,
+            draw_order_anchor: DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build wide sleeve model");
+    let sleeve_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export wide sleeve moc3");
+    let reparsed = from_moc3(&exported).expect("reparse wide sleeve moc3");
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    let rest_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+
+    // Find an outer-edge vertex right at elbow height (y ~ -160, furthest left from x = -100).
+    let elbow = (-100.0f32, -160.0f32);
+    let (outer_elbow_vi, rest_radius) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .filter(|(_, p)| (p[1] - elbow.1).abs() < 15.0 && p[0] < elbow.0 - 40.0)
+        .max_by(|(_, a), (_, b)| (elbow.0 - a[0]).total_cmp(&(elbow.0 - b[0])))
+        .map(|(i, p)| (i, (p[0] - elbow.0).hypot(p[1] - elbow.1)))
+        .expect("outer elbow vertex on wide sleeve");
+
+    // Bend elbow a full 90 degrees!
+    // Old LBS collapsed radius by cos(45 deg) = 0.707 (~29% pinch!).
+    // Spherical pivot skinning must preserve >= 95% of rest radius!
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 90.0);
+    puppet.update();
+    let bent_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+    let bent_pt = (bent_pos[outer_elbow_vi * 2], bent_pos[outer_elbow_vi * 2 + 1]);
+    let bent_radius = (bent_pt.0 - elbow.0).hypot(bent_pt.1 - elbow.1);
+    let ratio = bent_radius / rest_radius.max(1e-3);
+    assert!(
+        ratio > 0.95,
+        "Wide sleeve outer elbow must preserve volume at 90 deg bend without LBS pinching (rest_r={rest_radius:.2}, bent_r={bent_radius:.2}, ratio={ratio:.3})"
+    );
+}
+
+
 
 
 
