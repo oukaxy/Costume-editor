@@ -22,6 +22,7 @@ import com.ecosystemku.costumestudio.model.ExportReport
 import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
+import com.ecosystemku.costumestudio.model.PartInfo
 import com.ecosystemku.costumestudio.model.PsdLayerInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +37,14 @@ import java.io.File
 import java.util.UUID
 import kotlin.math.max
 import kotlin.math.sin
+
+data class CopiedPlacement(
+    val sourceName: String,
+    val transform: ItemTransform,
+    val mirrorX: Boolean,
+    val attachTarget: AttachTarget,
+    val targetDeformerId: String?
+)
 
 data class EditorUiState(
     val projects: List<CostumeProject> = emptyList(),
@@ -54,6 +63,7 @@ data class EditorUiState(
     val psdImportPath: String? = null,
     val psdLayers: List<PsdLayerInfo> = emptyList(),
     val pendingPngCrop: PendingPngCrop? = null,
+    val copiedPlacement: CopiedPlacement? = null,
     val exportReport: ExportReport? = null,
     val validatorModelDir: String? = null,
     val isPreviewPlaying: Boolean = false,
@@ -415,7 +425,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun openPngCropper(uri: Uri) {
+    fun openPngCropper(
+        uri: Uri,
+        templateItemId: String? = null,
+        replaceExisting: Boolean = false
+    ) {
         if (_uiState.value.activeProject == null) return
         val oldPendingPath = _uiState.value.pendingPngCrop?.sourceFilePath
         viewModelScope.launch {
@@ -469,7 +483,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         previewBitmap = previewBmp,
                         originalWidth = origW,
                         originalHeight = origH,
-                        autoTrimRect = autoTrim
+                        autoTrimRect = autoTrim,
+                        templateItemId = templateItemId,
+                        replaceExisting = replaceExisting
                     )
                 )
             }
@@ -563,28 +579,55 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         finalPng.absolutePath,
                         maxItemSide
                     )
-                    sizeRes.map {
-                        val bodyPart = _uiState.value.modelSummary?.parts?.find { p ->
-                            p.id.contains("UpperBody", ignoreCase = true)
+                    sizeRes.map { imgSize ->
+                        val templateItem = pending.templateItemId?.let { tid ->
+                            proj.customItems.find { it.id == tid }
                         }
-                        CostumeItem(
-                            id = itemId,
-                            name = "Item ${proj.customItems.size + 1}",
-                            sourcePngPath = finalPng.absolutePath,
-                            transform = ItemTransform(
-                                centerX = bodyPart?.centerX ?: 0f,
-                                centerY = bodyPart?.centerY ?: -500f,
-                                scaleX = 1.0f,
-                                scaleY = 1.0f
-                            ),
-                            attachTarget = AttachTarget.BODY,
-                            meshPreset = MeshPreset.STANDARD,
-                            drawOrderAnchor = DrawOrderAnchor(
-                                side = DrawAnchorSide.AFTER,
-                                partId = bodyPart?.id ?: "PartUpperBody",
-                                value = 520f
+                        if (templateItem != null) {
+                            if (pending.replaceExisting) {
+                                templateItem.copy(sourcePngPath = finalPng.absolutePath)
+                            } else {
+                                duplicateCostumeItemInPlace(templateItem, itemId).copy(
+                                    sourcePngPath = finalPng.absolutePath
+                                )
+                            }
+                        } else {
+                            val summary = _uiState.value.modelSummary
+                            val bodyPart = summary?.parts?.find { p ->
+                                p.id.contains("UpperBody", ignoreCase = true) && p.meshCount > 0
+                            } ?: summary?.parts?.find { p ->
+                                p.id.contains("UpperBody", ignoreCase = true)
+                            }
+                            val ppu = summary?.canvas?.pixelsPerUnit?.takeIf { it > 0f } ?: 1f
+                            val initialTransform = if (bodyPart != null && bodyPart.width > 0f && bodyPart.height > 0f) {
+                                computeAutoFitTransform(
+                                    part = bodyPart,
+                                    imageWidthPx = imgSize.width,
+                                    imageHeightPx = imgSize.height,
+                                    pixelsPerUnit = ppu
+                                )
+                            } else {
+                                ItemTransform(
+                                    centerX = bodyPart?.centerX ?: 0f,
+                                    centerY = bodyPart?.centerY ?: -500f,
+                                    scaleX = 1.0f,
+                                    scaleY = 1.0f
+                                )
+                            }
+                            CostumeItem(
+                                id = itemId,
+                                name = "Item ${proj.customItems.size + 1}",
+                                sourcePngPath = finalPng.absolutePath,
+                                transform = initialTransform,
+                                attachTarget = AttachTarget.BODY,
+                                meshPreset = MeshPreset.STANDARD,
+                                drawOrderAnchor = DrawOrderAnchor(
+                                    side = DrawAnchorSide.AFTER,
+                                    partId = bodyPart?.id ?: "PartUpperBody",
+                                    value = 520f
+                                )
                             )
-                        )
+                        }
                     }
                 } catch (e: Exception) {
                     Result.failure(e)
@@ -596,8 +639,31 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
             res.fold(
                 onSuccess = { newItem ->
-                    _uiState.update { it.copy(isBusy = false, busyMessage = null, selectedItemId = newItem.id) }
-                    mutateProject { it.copy(customItems = it.customItems + newItem) }
+                    val tplId = pending.templateItemId
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            selectedItemId = newItem.id,
+                            isCameraMode = false
+                        )
+                    }
+                    mutateProject { curProj ->
+                        if (tplId != null && pending.replaceExisting) {
+                            curProj.copy(
+                                customItems = curProj.customItems.map { item ->
+                                    if (item.id == tplId) newItem else item
+                                }
+                            )
+                        } else if (tplId != null) {
+                            val list = curProj.customItems.toMutableList()
+                            val idx = list.indexOfFirst { it.id == tplId }
+                            if (idx >= 0) list.add(idx + 1, newItem) else list.add(newItem)
+                            curProj.copy(customItems = list)
+                        } else {
+                            curProj.copy(customItems = curProj.customItems + newItem)
+                        }
+                    }
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -810,6 +876,71 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             )
+        }
+    }
+
+    fun duplicateItemInPlace(itemId: String) {
+        val current = _uiState.value.activeProject ?: return
+        val source = current.customItems.find { it.id == itemId } ?: return
+        val newId = UUID.randomUUID().toString().take(8)
+        val duplicated = duplicateCostumeItemInPlace(source, newId)
+        mutateProject { proj ->
+            val list = proj.customItems.toMutableList()
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx >= 0) {
+                list.add(idx + 1, duplicated)
+            } else {
+                list.add(duplicated)
+            }
+            proj.copy(customItems = list)
+        }
+        _uiState.update { it.copy(selectedItemId = duplicated.id, isCameraMode = false) }
+    }
+
+    fun copyItemPlacement(itemId: String) {
+        val source = _uiState.value.activeProject?.customItems?.find { it.id == itemId } ?: return
+        _uiState.update {
+            it.copy(
+                copiedPlacement = CopiedPlacement(
+                    sourceName = source.name,
+                    transform = source.transform,
+                    mirrorX = source.mirrorX,
+                    attachTarget = source.attachTarget,
+                    targetDeformerId = source.targetDeformerId
+                )
+            )
+        }
+    }
+
+    fun pasteItemPlacement(itemId: String) {
+        val copied = _uiState.value.copiedPlacement ?: return
+        updateItem(itemId) { item ->
+            item.copy(
+                transform = copied.transform,
+                mirrorX = copied.mirrorX,
+                attachTarget = copied.attachTarget,
+                targetDeformerId = copied.targetDeformerId
+            )
+        }
+    }
+
+    fun fitItemToTargetPart(itemId: String) {
+        val item = _uiState.value.activeProject?.customItems?.find { it.id == itemId } ?: return
+        val summary = _uiState.value.modelSummary
+        val targetPart = resolveTargetPartForItem(item, summary) ?: return
+        val ppu = summary?.canvas?.pixelsPerUnit?.takeIf { it > 0f } ?: 1f
+
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(item.sourcePngPath, bounds)
+        val fitted = computeAutoFitTransform(
+            part = targetPart,
+            imageWidthPx = bounds.outWidth,
+            imageHeightPx = bounds.outHeight,
+            pixelsPerUnit = ppu,
+            currentRotationDeg = 0f
+        )
+        updateItem(itemId) { cur ->
+            cur.copy(transform = fitted)
         }
     }
 
@@ -1088,4 +1219,74 @@ internal fun mirrorCostumeItem(
         followVisibilityId = swappedFollowVis
     )
 }
+
+internal fun duplicateCostumeItemInPlace(
+    item: CostumeItem,
+    newId: String
+): CostumeItem {
+    val cleanBase = item.name.removeSuffix(" (Salinan)").trim().ifEmpty { item.name }
+    return item.copy(
+        id = newId,
+        name = "$cleanBase (Salinan)"
+    )
+}
+
+internal fun resolveTargetPartForItem(
+    item: CostumeItem,
+    summary: ModelSummary?
+): PartInfo? {
+    val parts = summary?.parts.orEmpty()
+    if (parts.isEmpty()) return null
+
+    if (item.attachTarget == AttachTarget.CUSTOM || item.attachTarget == AttachTarget.ROOT) {
+        val anchorId = item.drawOrderAnchor.partId
+        if (!anchorId.isNullOrBlank()) {
+            parts.find { it.id.equals(anchorId, ignoreCase = true) && it.meshCount > 0 }?.let { return it }
+            val meshParentIdx = summary?.meshes?.find { it.id.equals(anchorId, ignoreCase = true) }?.parentPart
+            if (meshParentIdx != null) {
+                parts.find { it.index == meshParentIdx && it.meshCount > 0 }?.let { return it }
+            }
+        }
+    }
+
+    val preferredTokens = when (item.attachTarget) {
+        AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
+        AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
+        AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
+        AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+        AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
+        else -> listOf("PartUpperBody", "UpperBody", "Body")
+    }
+    return preferredTokens.firstNotNullOfOrNull { tok ->
+        parts.find { it.id.contains(tok, ignoreCase = true) && it.meshCount > 0 }
+    } ?: parts.find { it.id.contains("UpperBody", ignoreCase = true) }
+        ?: parts.firstOrNull { it.meshCount > 0 }
+}
+
+internal fun computeAutoFitTransform(
+    part: PartInfo,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+    pixelsPerUnit: Float,
+    currentRotationDeg: Float = 0f
+): ItemTransform {
+    val safePpu = if (pixelsPerUnit > 0f) pixelsPerUnit else 1f
+    val fitScale = if (part.width > 0f && part.height > 0f && imageWidthPx > 0 && imageHeightPx > 0) {
+        val baseModelW = imageWidthPx.toFloat() / safePpu
+        val baseModelH = imageHeightPx.toFloat() / safePpu
+        val scaleW = part.width / baseModelW
+        val scaleH = part.height / baseModelH
+        minOf(scaleW, scaleH).coerceIn(0.1f, 8f)
+    } else {
+        1.0f
+    }
+    return ItemTransform(
+        centerX = part.centerX,
+        centerY = part.centerY,
+        scaleX = fitScale,
+        scaleY = fitScale,
+        rotationDeg = currentRotationDeg
+    )
+}
+
 

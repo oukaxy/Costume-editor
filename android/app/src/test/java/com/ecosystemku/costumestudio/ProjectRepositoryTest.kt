@@ -453,6 +453,88 @@ class ProjectRepositoryTest {
         assertEquals(null, decodedLegacy.followVisibilityId)
         assertFalse(decodedLegacy.invertFollowVisibility)
     }
+
+    @Test
+    fun duplicateInPlaceAndAutoFitTransformComputeExactBounds() {
+        val src = CostumeItem(
+            id = "front1",
+            name = "Baju Depan",
+            sourcePngPath = "/tmp/front.png",
+            transform = ItemTransform(
+                centerX = -32f,
+                centerY = -410f,
+                scaleX = 0.85f,
+                scaleY = 0.85f,
+                rotationDeg = 12f
+            ),
+            attachTarget = AttachTarget.BODY,
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.AFTER, "PartUpperBody", 520f),
+            mirrorX = true
+        )
+        val dup = com.ecosystemku.costumestudio.ui.duplicateCostumeItemInPlace(src, "back1")
+        assertEquals("back1", dup.id)
+        assertEquals("Baju Depan (Salinan)", dup.name)
+        assertEquals(src.transform, dup.transform)
+        assertEquals(src.mirrorX, dup.mirrorX)
+        assertEquals(src.attachTarget, dup.attachTarget)
+        assertEquals(src.drawOrderAnchor, dup.drawOrderAnchor)
+
+        // Avoiding stacked "(Salinan) (Salinan)"
+        val dup2 = com.ecosystemku.costumestudio.ui.duplicateCostumeItemInPlace(dup, "back2")
+        assertEquals("Baju Depan (Salinan)", dup2.name)
+
+        // Auto-fit computes exact uniform scale from PartInfo width/height and pixelsPerUnit
+        val upperPart = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 0,
+            id = "PartUpperBody",
+            visible = true,
+            meshCount = 2,
+            minDrawOrder = 400f,
+            maxDrawOrder = 450f,
+            centerX = 10f,
+            centerY = -520f,
+            width = 300f,
+            height = 400f
+        )
+        val armPart = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 1,
+            id = "PartArmR",
+            visible = true,
+            meshCount = 2,
+            minDrawOrder = 480f,
+            maxDrawOrder = 510f,
+            centerX = -160f,
+            centerY = -480f,
+            width = 120f,
+            height = 360f
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 2f),
+            parts = listOf(upperPart, armPart),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+        val resolved = com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(
+            src.copy(attachTarget = AttachTarget.ARM_R),
+            summary
+        )
+        assertEquals("PartArmR", resolved?.id)
+
+        // Image 600x400 px with ppu=2 => baseModelW=300, baseModelH=200.
+        // Fitting into upperPart (300x400): scaleW=1.0, scaleH=2.0 => uniform min=1.0
+        val fitted = com.ecosystemku.costumestudio.ui.computeAutoFitTransform(
+            part = upperPart,
+            imageWidthPx = 600,
+            imageHeightPx = 400,
+            pixelsPerUnit = 2f
+        )
+        assertEquals(10f, fitted.centerX, 0.001f)
+        assertEquals(-520f, fitted.centerY, 0.001f)
+        assertEquals(1.0f, fitted.scaleX, 0.001f)
+        assertEquals(1.0f, fitted.scaleY, 0.001f)
+    }
 }
 
 

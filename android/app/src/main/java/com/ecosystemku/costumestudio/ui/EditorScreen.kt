@@ -308,12 +308,23 @@ fun EditorScreen(
                             project = project,
                             summary = summary,
                             selectedItemId = state.selectedItemId,
+                            copiedPlacement = state.copiedPlacement,
                             onSelectItem = viewModel::selectItem,
-                            onImportPng = viewModel::openPngCropper,
+                            onImportPng = { uri -> viewModel.openPngCropper(uri) },
+                            onDuplicateWithNewPng = { uri, itemId ->
+                                viewModel.openPngCropper(uri, templateItemId = itemId, replaceExisting = false)
+                            },
+                            onReplaceWithNewPng = { uri, itemId ->
+                                viewModel.openPngCropper(uri, templateItemId = itemId, replaceExisting = true)
+                            },
                             onImportPsd = viewModel::openPsdPicker,
                             onUpdateItem = viewModel::updateItem,
                             onMoveOrder = viewModel::moveItemOrder,
+                            onDuplicateInPlace = viewModel::duplicateItemInPlace,
                             onDuplicateMirror = viewModel::duplicateAndMirrorItem,
+                            onCopyPlacement = viewModel::copyItemPlacement,
+                            onPastePlacement = viewModel::pasteItemPlacement,
+                            onFitToPart = viewModel::fitItemToTargetPart,
                             onRemoveItem = viewModel::removeItem,
                             onResetTransform = viewModel::resetSelectedTransform
                         )

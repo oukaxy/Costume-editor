@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,6 +74,7 @@ import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.PartInfo
+import com.ecosystemku.costumestudio.ui.CopiedPlacement
 import com.ecosystemku.costumestudio.ui.friendlyDeformerKind
 import com.ecosystemku.costumestudio.ui.friendlyDeformerName
 import com.ecosystemku.costumestudio.ui.friendlyMeshName
@@ -162,17 +167,39 @@ fun ItemTab(
     project: CostumeProject,
     summary: ModelSummary?,
     selectedItemId: String?,
+    copiedPlacement: CopiedPlacement?,
     onSelectItem: (String?) -> Unit,
     onImportPng: (Uri) -> Unit,
+    onDuplicateWithNewPng: (Uri, String) -> Unit,
+    onReplaceWithNewPng: (Uri, String) -> Unit,
     onImportPsd: (Uri) -> Unit,
     onUpdateItem: (String, (CostumeItem) -> CostumeItem) -> Unit,
     onMoveOrder: (String, Int) -> Unit,
+    onDuplicateInPlace: (String) -> Unit,
     onDuplicateMirror: (String) -> Unit,
+    onCopyPlacement: (String) -> Unit,
+    onPastePlacement: (String) -> Unit,
+    onFitToPart: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
     onResetTransform: () -> Unit
 ) {
+    var pendingImageTargetId by remember { mutableStateOf<String?>(null) }
+    var pendingReplaceExisting by remember { mutableStateOf(false) }
+
     val pngPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportPng(uri)
+    }
+    val itemPngPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val tid = pendingImageTargetId
+        val replace = pendingReplaceExisting
+        pendingImageTargetId = null
+        if (uri != null && tid != null) {
+            if (replace) {
+                onReplaceWithNewPng(uri, tid)
+            } else {
+                onDuplicateWithNewPng(uri, tid)
+            }
+        }
     }
     val psdPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onImportPsd(uri)
@@ -284,8 +311,23 @@ fun ItemTab(
                                 )
                             }
                         },
+                        copiedPlacement = copiedPlacement,
                         onMirror = { onUpdateItem(item.id) { it.copy(mirrorX = !it.mirrorX) } },
+                        onDuplicateInPlace = { onDuplicateInPlace(item.id) },
+                        onDuplicateWithNewPng = {
+                            pendingImageTargetId = item.id
+                            pendingReplaceExisting = false
+                            itemPngPicker.launch(arrayOf("image/png", "image/*"))
+                        },
+                        onReplaceWithNewPng = {
+                            pendingImageTargetId = item.id
+                            pendingReplaceExisting = true
+                            itemPngPicker.launch(arrayOf("image/png", "image/*"))
+                        },
                         onDuplicateMirror = { onDuplicateMirror(item.id) },
+                        onCopyPlacement = { onCopyPlacement(item.id) },
+                        onPastePlacement = { onPastePlacement(item.id) },
+                        onFitToPart = { onFitToPart(item.id) },
                         onResetTransform = onResetTransform,
                         onDelete = { onRemoveItem(item.id) }
                     )
@@ -894,6 +936,7 @@ private fun ItemRowCard(
     parts: List<PartInfo>,
     meshes: List<ArtMeshInfo>,
     deformers: List<DeformerInfo>,
+    copiedPlacement: CopiedPlacement?,
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
     onMoveUp: () -> Unit,
@@ -908,10 +951,18 @@ private fun ItemRowCard(
     onScaleStep: (Float) -> Unit,
     onRotateStep: (Float) -> Unit,
     onMirror: () -> Unit,
+    onDuplicateInPlace: () -> Unit,
+    onDuplicateWithNewPng: () -> Unit,
+    onReplaceWithNewPng: () -> Unit,
     onDuplicateMirror: () -> Unit,
+    onCopyPlacement: () -> Unit,
+    onPastePlacement: () -> Unit,
+    onFitToPart: () -> Unit,
     onResetTransform: () -> Unit,
     onDelete: () -> Unit
 ) {
+    var copyMenuExpanded by remember { mutableStateOf(false) }
+
     val matchedPreset = presets.firstOrNull {
         it.anchor.side == item.drawOrderAnchor.side &&
             it.anchor.partId == item.drawOrderAnchor.partId &&
@@ -958,8 +1009,67 @@ private fun ItemRowCard(
                 IconButton(onClick = onMirror) {
                     Icon(Icons.Default.Flip, contentDescription = "Balik Kiri-Kanan")
                 }
-                IconButton(onClick = onDuplicateMirror) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Duplikat & Cermin")
+                Box {
+                    IconButton(onClick = { copyMenuExpanded = true }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplikat, Salin Posisi & Paskan")
+                    }
+                    DropdownMenu(
+                        expanded = copyMenuExpanded,
+                        onDismissRequest = { copyMenuExpanded = false }
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Duplikat di Tempat (Posisi Sama)") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onDuplicateInPlace()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Duplikat & Ganti Gambar (Posisi Sama)") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onDuplicateWithNewPng()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Ganti Gambar (Posisi Tetap)") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onReplaceWithNewPng()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Duplikat & Cermin (Kiri ↔ Kanan)") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onDuplicateMirror()
+                            }
+                        )
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Salin Posisi & Ukuran") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onCopyPlacement()
+                            }
+                        )
+                        if (copiedPlacement != null) {
+                            DropdownMenuItem(
+                                text = { Text("Tempel Posisi (${copiedPlacement.sourceName})") },
+                                onClick = {
+                                    copyMenuExpanded = false
+                                    onPastePlacement()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Paskan ke Ukuran Bagian Target") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onFitToPart()
+                            }
+                        )
+                    }
                 }
                 if (isSelected) {
                     IconButton(onClick = onResetTransform) {
@@ -971,7 +1081,13 @@ private fun ItemRowCard(
                 }
             }
 
-            // Induk Gerak Pills
+            // 1. Kategori: Ikut Gerakan
+            Text(
+                "Ikut Gerakan",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+            )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
@@ -1016,7 +1132,13 @@ private fun ItemRowCard(
                 }
             }
 
-            // Posisi Depan / Belakang Presets
+            // 2. Kategori: Urutan Lapisan (Depan / Belakang)
+            Text(
+                "Urutan Lapisan (Depan / Belakang)",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+            )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1081,7 +1203,13 @@ private fun ItemRowCard(
                 }
             }
 
-            // Kelenturan Lipatan + Kontrol Ukuran/Putar Halus
+            // 3. Kategori: Kelenturan Lipatan & Tampil Otomatis
+            Text(
+                "Kelenturan Lipatan & Tampil Otomatis",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+            )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,

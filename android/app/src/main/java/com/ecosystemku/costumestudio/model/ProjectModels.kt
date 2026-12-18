@@ -101,6 +101,8 @@ data class PartInfo(
     val maxDrawOrder: Float,
     val centerX: Float = 0f,
     val centerY: Float = 0f,
+    val width: Float = 0f,
+    val height: Float = 0f,
     val opacityParams: List<String> = emptyList()
 )
 

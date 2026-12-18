@@ -1835,6 +1835,16 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
         r_upper_b < r_before_forearm_b && r_before_forearm_b < r_forearm_b,
         "Behind-back Before ForearmR must stay between upper ({r_upper_b}) and forearm ({r_forearm_b}), got {r_before_forearm_b}"
     );
+
+    // Also verify summarize_model reports rest-pose PartInfo width & height accurately (100x100 triangle bounds).
+    let summary = costume_core::inspect::summarize_model(&model);
+    let arm_info = summary
+        .parts
+        .iter()
+        .find(|p| p.id == "PartArmR")
+        .expect("PartArmR in summary");
+    assert!((arm_info.width - 100.0).abs() < 1.0, "expected width ~100, got {}", arm_info.width);
+    assert!((arm_info.height - 100.0).abs() < 1.0, "expected height ~100, got {}", arm_info.height);
 }
 
 

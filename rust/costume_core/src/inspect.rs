@@ -27,6 +27,8 @@ pub struct PartInfo {
     pub max_draw_order: f32,
     pub center_x: f32,
     pub center_y: f32,
+    pub width: f32,
+    pub height: f32,
     pub opacity_params: Vec<String>,
 }
 
@@ -247,9 +249,11 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
             } else {
                 500.0
             };
-            let (cx, cy) = match part_bounds.get(index).copied() {
-                Some((x0, y0, x1, y1)) if x0 <= x1 && y0 <= y1 => ((x0 + x1) * 0.5, (y0 + y1) * 0.5),
-                _ => (0.0, 0.0),
+            let (cx, cy, pw, ph) = match part_bounds.get(index).copied() {
+                Some((x0, y0, x1, y1)) if x0 <= x1 && y0 <= y1 => {
+                    ((x0 + x1) * 0.5, (y0 + y1) * 0.5, (x1 - x0).max(0.0), (y1 - y0).max(0.0))
+                }
+                _ => (0.0, 0.0, 0.0, 0.0),
             };
             let mut op_params = part_effective_op_params
                 .get(index)
@@ -270,6 +274,8 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
                 max_draw_order: max_order,
                 center_x: cx,
                 center_y: cy,
+                width: pw,
+                height: ph,
                 opacity_params: op_params,
             }
         })

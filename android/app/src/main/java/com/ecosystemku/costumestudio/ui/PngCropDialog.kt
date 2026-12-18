@@ -86,7 +86,9 @@ data class PendingPngCrop(
     val previewBitmap: Bitmap,
     val originalWidth: Int,
     val originalHeight: Int,
-    val autoTrimRect: NormalizedCropRect?
+    val autoTrimRect: NormalizedCropRect?,
+    val templateItemId: String? = null,
+    val replaceExisting: Boolean = false
 )
 
 fun computePixelCropRect(
