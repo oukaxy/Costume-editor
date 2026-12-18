@@ -2242,13 +2242,14 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
     };
 
     // === Part 1: Multi-joint left & right leg rigs (Thigh -> Knee) ===
-    let mut model = Model::new(Canvas {
+    let mut model = Model::new();
+    model.canvas = Canvas {
         width: 1000.0,
         height: 2000.0,
         origin_x: 500.0,
         origin_y: 1000.0,
         pixels_per_unit: 1.0,
-    });
+    };
 
     for (id, min, max) in [
         ("PARAM_LEG_R", -30.0f32, 30.0f32),
@@ -2262,6 +2263,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
             max,
             default: 0.0,
             repeat: false,
+            decimals: 1,
             blend_shape: false,
         });
     }
@@ -2436,19 +2438,21 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
     assert!(opp_disp < 0.5, "Opposite leg motion must not move LegR sock, got {opp_disp}");
 
     // === Part 2: Shared PartFoot with direct vertex-bound leg motion (IDW side isolation) ===
-    let mut shared_model = Model::new(Canvas {
+    let mut shared_model = Model::new();
+    shared_model.canvas = Canvas {
         width: 1000.0,
         height: 2000.0,
         origin_x: 500.0,
         origin_y: 1000.0,
         pixels_per_unit: 1.0,
-    });
+    };
     shared_model.parameters.push(Parameter {
         id: "PARAM_STRETCH".into(),
         min: 0.0,
         max: 1.0,
         default: 0.0,
         repeat: false,
+        decimals: 1,
         blend_shape: false,
     });
     shared_model.parts.push(Part {
