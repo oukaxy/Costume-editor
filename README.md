@@ -229,9 +229,10 @@ Proses inti `build_modified_model`:
 3. **Transformasi Geometri & UV:**
    - Setiap titik `(px, py)` dipusatkan ke `(half_w, half_h)`, diskalakan (`scaleX`, `scaleY`), dibalik jika `mirrorX`, dibagi `pixels_per_unit`, diputar `rotationDeg`, lalu digeser ke `(centerX, centerY)`.
    - Koordinat UV dipetakan ke slot atlas dengan *clamping* `[-2, w+2]` piksel di dalam margin padding 8px.
-4. **Resolusi Urutan Lapisan (`resolve_draw_order_and_beside`):**
-   - Menghitung nilai `draw_order` dan referensi mesh tetangga (`beside`) berdasarkan `DrawAnchorSide::Before` (`min_order - 2`), `After` (`max_order + 2`), atau `Exact`.
-   - Memperbarui rentang `min_order`..`max_order` pada `model.draw_groups` agar sistem rendering tidak memotong item baru.
+4. **Resolusi Urutan Lapisan & Dynamic Draw-Order (`resolve_draw_order_and_beside`, `detect_dynamic_draw_order`):**
+   - Menghitung nilai `draw_order` pose istirahat (menggunakan evaluasi `Puppet` pada nilai default) dan referensi mesh tetangga (`beside`) berdasarkan `DrawAnchorSide::Before` (`min_order - 2`), `After` (`max_order + 2`), atau `Exact`.
+   - Mendeteksi parameter pengubah urutan lapisan dinamis pada bagian asli (seperti `PARAM_ARM_R_ORDER` / `PARAM_ARM_L_ORDER` saat animasi menggerakkan tangan ke belakang punggung) lalu otomatis menambahkan sumbu `draw_orders` tersebut ke item kostum lengan sehingga manset/lengan baju ikut masuk ke belakang badan & rok.
+   - Memperbarui rentang `min_order`..`max_order` pada `model.draw_groups` untuk seluruh keyform `draw_orders` agar sistem rendering tidak memotong item baru.
 5. **Pengikatan Gerak (Binding) — Termasuk Multi-Joint Arm Binding (`try_bake_arm_binding`):**
    - Untuk target non-lengan (`HEAD`, `BODY`, `NECK`, `ROOT`, `CUSTOM`), `ArtMesh` baru dipasangkan langsung ke deformer target melalui `edit::set_parent(..., Child::Mesh(...), Some(def_idx))`.
    - Khusus untuk `AttachTarget::ArmL` / `AttachTarget::ArmR` (bila tidak memakai custom deformer tunggal), pipeline menjalankan *multi-joint baking* agar lengan baju yang panjang tidak kaku atau terpisah saat siku ditekuk:

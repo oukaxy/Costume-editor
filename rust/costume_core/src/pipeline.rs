@@ -125,6 +125,7 @@ fn ensure_custom_part(model: &mut Model) -> u32 {
 
 fn resolve_draw_order_and_beside(
     model: &Model,
+    rest_puppet: &Puppet,
     item: &CostumeItem,
     fallback_order: f32,
 ) -> (f32, Option<String>) {
@@ -145,17 +146,20 @@ fn resolve_draw_order_and_beside(
     let mut first_mesh_id: Option<String> = None;
     let mut last_mesh_id: Option<String> = None;
 
-    for m in &model.art_meshes {
+    for (mi, m) in model.art_meshes.iter().enumerate() {
         if m.parent_part == Some(part_u32) {
-            for &o in &m.draw_orders {
-                if o < min_order {
-                    min_order = o;
-                    first_mesh_id = Some(m.id.clone());
-                }
-                if o > max_order {
-                    max_order = o;
-                    last_mesh_id = Some(m.id.clone());
-                }
+            let o = if mi < rest_puppet.model().art_meshes.len() {
+                rest_puppet.mesh_draw_order_value(mi)
+            } else {
+                m.draw_orders.first().copied().unwrap_or(500.0)
+            };
+            if o < min_order {
+                min_order = o;
+                first_mesh_id = Some(m.id.clone());
+            }
+            if o > max_order {
+                max_order = o;
+                last_mesh_id = Some(m.id.clone());
             }
         }
     }
@@ -169,6 +173,403 @@ fn resolve_draw_order_and_beside(
         DrawAnchorSide::After => ((max_order + 2.0).clamp(0.0, 1000.0), last_mesh_id),
         DrawAnchorSide::Exact => (anchor.value.clamp(0.0, 1000.0), None),
     }
+}
+
+fn slice_varies(vals: &[f32], threshold: f32) -> bool {
+    let Some(&first) = vals.first() else {
+        return false;
+    };
+    let mut mn = first;
+    let mut mx = first;
+    for &v in vals.iter().skip(1) {
+        if v.is_finite() {
+            mn = mn.min(v);
+            mx = mx.max(v);
+        }
+    }
+    (mx - mn) > threshold
+}
+
+fn effective_mesh_order(puppet: &Puppet, model: &Model, mi: usize) -> f32 {
+    if let Some(m) = model.art_meshes.get(mi) {
+        if slice_varies(&m.draw_orders, 5.0) {
+            return puppet.mesh_draw_order_value(mi);
+        }
+        if let Some(pi) = m.parent_part.map(|p| p as usize)
+            && model
+                .parts
+                .get(pi)
+                .is_some_and(|p| slice_varies(&p.draw_orders, 5.0))
+        {
+            return puppet.part_draw_order_value(pi);
+        }
+    }
+    puppet.mesh_draw_order_value(mi)
+}
+
+fn median_f32(vals: &mut [f32]) -> f32 {
+    if vals.is_empty() {
+        return 500.0;
+    }
+    vals.sort_by(|a, b| a.total_cmp(b));
+    let mid = vals.len() / 2;
+    if vals.len() % 2 == 1 {
+        vals.get(mid).copied().unwrap_or(500.0)
+    } else {
+        let a = vals.get(mid.saturating_sub(1)).copied().unwrap_or(500.0);
+        let b = vals.get(mid).copied().unwrap_or(500.0);
+        (a + b) * 0.5
+    }
+}
+
+fn matches_arm_side_part(norm_part: &str, is_left: bool) -> bool {
+    let side_tokens: &[&str] = if is_left {
+        &["arml", "leftarm", "larm", "handl", "lefthand", "lhand"]
+    } else {
+        &["armr", "rightarm", "rarm", "handr", "righthand", "rhand"]
+    };
+    let opp_tokens: &[&str] = if is_left {
+        &["armr", "rightarm", "rarm", "handr", "righthand", "rhand"]
+    } else {
+        &["arml", "leftarm", "larm", "handl", "lefthand", "lhand"]
+    };
+    side_tokens.iter().any(|t| norm_part.contains(t))
+        && !opp_tokens.iter().any(|t| norm_part.contains(t))
+}
+
+fn collect_dynamic_order_ref_meshes(
+    orig_model: &Model,
+    item: &CostumeItem,
+    resolved_deformer: Option<usize>,
+) -> Vec<usize> {
+    let is_custom_def = item
+        .target_deformer_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+
+    // Priority A: ArmL / ArmR auto-attached items follow that arm/hand's dynamic draw-order switch.
+    if !is_custom_def && matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
+        let is_left = matches!(item.attach_target, AttachTarget::ArmL);
+        let meshes: Vec<usize> = orig_model
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.parent_part
+                    .and_then(|pi| orig_model.parts.get(pi as usize))
+                    .is_some_and(|p| matches_arm_side_part(&normalize_id(&p.id), is_left))
+            })
+            .map(|(mi, _)| mi)
+            .collect();
+        if !meshes.is_empty() {
+            return meshes;
+        }
+    }
+
+    // Priority B: Custom-deformer items follow meshes driven by that deformer subtree.
+    if item.attach_target == AttachTarget::Custom
+        && let Some(def_idx) = resolved_deformer
+    {
+        let meshes: Vec<usize> = orig_model
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                let mut cur = m.parent_deformer.map(|d| d as usize);
+                let mut hops = 0usize;
+                while let Some(di) = cur
+                    && hops < orig_model.deformers.len()
+                {
+                    if di == def_idx {
+                        return true;
+                    }
+                    cur = orig_model
+                        .deformers
+                        .get(di)
+                        .and_then(|d| d.parent_deformer.map(|p| p as usize));
+                    hops += 1;
+                }
+                false
+            })
+            .map(|(mi, _)| mi)
+            .collect();
+        if !meshes.is_empty() {
+            return meshes;
+        }
+    }
+
+    // Priority C: Items anchored to a specific part follow dynamic draw-order on that part.
+    if item.draw_order_anchor.side != DrawAnchorSide::Exact
+        && let Some(part_id) = item.draw_order_anchor.part_id.as_deref()
+        && let Some(part_idx) = orig_model.parts.iter().position(|p| p.id == part_id)
+    {
+        let part_u32 = part_idx as u32;
+        return orig_model
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.parent_part == Some(part_u32))
+            .map(|(mi, _)| mi)
+            .collect();
+    }
+
+    Vec::new()
+}
+
+fn detect_dynamic_draw_order(
+    orig_model: &Model,
+    rest_puppet: &Puppet,
+    ref_meshes: &[usize],
+    rest_item_order: f32,
+    prefer_behind_ref: bool,
+) -> Option<(usize, Vec<f32>, Vec<f32>)> {
+    if ref_meshes.is_empty() {
+        return None;
+    }
+
+    let mut cand_params: HashMap<usize, Vec<f32>> = HashMap::new();
+    for &mi in ref_meshes {
+        let Some(m) = orig_model.art_meshes.get(mi) else {
+            continue;
+        };
+        if slice_varies(&m.draw_orders, 5.0) {
+            for ax in &m.binding.axes {
+                cand_params
+                    .entry(ax.parameter as usize)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+        if let Some(pi) = m.parent_part.map(|p| p as usize)
+            && let Some(part) = orig_model.parts.get(pi)
+            && slice_varies(&part.draw_orders, 5.0)
+        {
+            for ax in &part.binding.axes {
+                cand_params
+                    .entry(ax.parameter as usize)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+    }
+    if cand_params.is_empty() {
+        return None;
+    }
+
+    let mut probe_puppet = create_rest_puppet(orig_model);
+    let mut best: Option<(f32, bool, usize, Vec<f32>, f32, Vec<f32>)> = None;
+
+    let mut cand_list: Vec<(usize, Vec<f32>)> = cand_params.into_iter().collect();
+    cand_list.sort_by_key(|(pi, _)| *pi);
+
+    for (pi, raw_keys) in cand_list {
+        let Some(param) = orig_model.parameters.get(pi) else {
+            continue;
+        };
+        if param.blend_shape || (param.max - param.min).abs() <= 1e-4 {
+            continue;
+        }
+        let keys = build_axis_keys(param.min, param.default, param.max, &raw_keys, 5);
+        if keys.len() < 2 {
+            continue;
+        }
+
+        let rest_orders: Vec<f32> = ref_meshes
+            .iter()
+            .map(|&mi| effective_mesh_order(rest_puppet, orig_model, mi))
+            .collect();
+
+        let mut per_key_orders: Vec<Vec<f32>> = Vec::with_capacity(keys.len());
+        for &k in &keys {
+            reset_puppet_to_defaults(&mut probe_puppet, orig_model);
+            probe_puppet.set_value(pi, k);
+            probe_puppet.update();
+            let row: Vec<f32> = ref_meshes
+                .iter()
+                .map(|&mi| effective_mesh_order(&probe_puppet, orig_model, mi))
+                .collect();
+            per_key_orders.push(row);
+        }
+
+        let varying_indices: Vec<usize> = (0..ref_meshes.len())
+            .filter(|&ri| {
+                let r0 = rest_orders.get(ri).copied().unwrap_or(500.0);
+                per_key_orders
+                    .iter()
+                    .any(|row| (row.get(ri).copied().unwrap_or(r0) - r0).abs() > 5.0)
+            })
+            .collect();
+        if varying_indices.is_empty() {
+            continue;
+        }
+
+        let mut base_vals: Vec<f32> = varying_indices
+            .iter()
+            .filter_map(|&ri| rest_orders.get(ri).copied())
+            .collect();
+        let base_ref_order = median_f32(&mut base_vals);
+
+        let mut ref_per_key: Vec<f32> = Vec::with_capacity(keys.len());
+        let mut max_swing = 0.0f32;
+        for row in &per_key_orders {
+            let mut kv: Vec<f32> = varying_indices
+                .iter()
+                .filter_map(|&ri| row.get(ri).copied())
+                .collect();
+            let med = median_f32(&mut kv);
+            max_swing = max_swing.max((med - base_ref_order).abs());
+            ref_per_key.push(med);
+        }
+
+        if max_swing <= 5.0 {
+            continue;
+        }
+
+        let is_order_named = normalize_id(&param.id).contains("order");
+        let is_better = match &best {
+            None => true,
+            Some((b_swing, b_named, b_pi, _, _, _)) => {
+                if (max_swing - *b_swing).abs() <= 5.0 {
+                    (is_order_named, std::cmp::Reverse(pi)) > (*b_named, std::cmp::Reverse(*b_pi))
+                } else {
+                    max_swing > *b_swing
+                }
+            }
+        };
+        if is_better {
+            best = Some((max_swing, is_order_named, pi, keys, base_ref_order, ref_per_key));
+        }
+    }
+
+    let (_, _, best_pi, best_keys, base_ref_order, ref_per_key) = best?;
+    let target_orders: Vec<f32> = ref_per_key
+        .iter()
+        .map(|&ref_k| {
+            let delta = ref_k - base_ref_order;
+            if delta.abs() <= 1.0 {
+                rest_item_order
+            } else if delta < -30.0 {
+                let rel = if prefer_behind_ref {
+                    (rest_item_order - base_ref_order).clamp(-15.0, -2.0)
+                } else {
+                    (rest_item_order - base_ref_order).clamp(2.0, 15.0)
+                };
+                (ref_k + rel).clamp(0.0, 1000.0).min(rest_item_order)
+            } else if delta > 30.0 {
+                let rel = if prefer_behind_ref {
+                    (rest_item_order - base_ref_order).clamp(-15.0, -2.0)
+                } else {
+                    (rest_item_order - base_ref_order).clamp(2.0, 15.0)
+                };
+                (ref_k + rel).clamp(0.0, 1000.0).max(rest_item_order)
+            } else {
+                (rest_item_order + delta).clamp(0.0, 1000.0)
+            }
+        })
+        .collect();
+
+    if !slice_varies(&target_orders, 1.0) {
+        return None;
+    }
+
+    Some((best_pi, best_keys, target_orders))
+}
+
+fn sample_piecewise_linear(keys: &[f32], values: &[f32], x: f32) -> f32 {
+    if keys.is_empty() || values.is_empty() {
+        return 500.0;
+    }
+    if x <= keys.first().copied().unwrap_or(0.0) {
+        return values.first().copied().unwrap_or(500.0);
+    }
+    let last_i = keys.len().min(values.len()).saturating_sub(1);
+    if x >= keys.get(last_i).copied().unwrap_or(0.0) {
+        return values.get(last_i).copied().unwrap_or(500.0);
+    }
+    for i in 0..last_i {
+        let k0 = keys.get(i).copied().unwrap_or(0.0);
+        let k1 = keys.get(i + 1).copied().unwrap_or(k0);
+        if x >= k0 && x <= k1 {
+            let v0 = values.get(i).copied().unwrap_or(500.0);
+            let v1 = values.get(i + 1).copied().unwrap_or(v0);
+            let span = k1 - k0;
+            if span.abs() <= 1e-6 {
+                return v1;
+            }
+            let t = ((x - k0) / span).clamp(0.0, 1.0);
+            return v0 + (v1 - v0) * t;
+        }
+    }
+    values.get(last_i).copied().unwrap_or(500.0)
+}
+
+fn apply_dynamic_draw_order_axis(
+    mesh: &mut ArtMesh,
+    param_idx: usize,
+    keys: Vec<f32>,
+    target_orders: Vec<f32>,
+) {
+    let k_len = keys.len();
+    if k_len < 2 || target_orders.len() != k_len {
+        return;
+    }
+
+    if let Some(existing_ax_idx) = mesh
+        .binding
+        .axes
+        .iter()
+        .position(|ax| ax.parameter as usize == param_idx)
+    {
+        let mut stride = 1usize;
+        for ax in mesh.binding.axes.iter().take(existing_ax_idx) {
+            stride = stride.saturating_mul(ax.keys.len().max(1));
+        }
+        let ax_keys = mesh
+            .binding
+            .axes
+            .get(existing_ax_idx)
+            .map(|ax| ax.keys.clone())
+            .unwrap_or_default();
+        let ax_len = ax_keys.len().max(1);
+        for (kf, slot) in mesh.draw_orders.iter_mut().enumerate() {
+            let ki = (kf / stride) % ax_len;
+            let x = ax_keys.get(ki).copied().unwrap_or(0.0);
+            *slot = sample_piecewise_linear(&keys, &target_orders, x);
+        }
+        return;
+    }
+
+    let old_kf = mesh.binding.keyform_count().max(1);
+    if old_kf.saturating_mul(k_len) > 512 {
+        return;
+    }
+
+    mesh.binding.axes.push(BindingAxis {
+        parameter: param_idx as u32,
+        keys,
+    });
+
+    let old_pos = mesh.positions.clone();
+    mesh.positions
+        .reserve(old_pos.len().saturating_mul(k_len.saturating_sub(1)));
+    for _ in 1..k_len {
+        mesh.positions.extend_from_slice(&old_pos);
+    }
+
+    let old_op = mesh.opacities.clone();
+    mesh.opacities
+        .reserve(old_op.len().saturating_mul(k_len.saturating_sub(1)));
+    for _ in 1..k_len {
+        mesh.opacities.extend_from_slice(&old_op);
+    }
+
+    let mut new_orders = Vec::with_capacity(old_kf.saturating_mul(k_len));
+    for &ord in &target_orders {
+        for _ in 0..old_kf {
+            new_orders.push(ord);
+        }
+    }
+    mesh.draw_orders = new_orders;
 }
 
 fn sanitize_mesh_id(model: &Model, item_id: &str) -> String {
@@ -843,15 +1244,9 @@ pub fn build_modified_model(
     item_rgba: &HashMap<String, (u32, u32, Vec<u8>)>,
 ) -> Result<ModifiedBundle, CoreError> {
     let mut model = from_moc3(base_moc3)?;
-    let has_auto_arm_item = project.custom_items.iter().any(|it| {
-        it.visible
-            && matches!(it.attach_target, AttachTarget::ArmL | AttachTarget::ArmR)
-            && it
-                .target_deformer_id
-                .as_deref()
-                .is_none_or(|s| s.trim().is_empty())
-    });
-    let base_model = has_auto_arm_item.then(|| model.clone());
+    let active_items: Vec<&CostumeItem> =
+        project.custom_items.iter().filter(|it| it.visible).collect();
+    let orig_model = (!active_items.is_empty()).then(|| model.clone());
     hide_parts_and_meshes(&mut model, &project.hidden_part_ids, &project.hidden_mesh_ids);
 
     let inferred_base_tex = model
@@ -861,9 +1256,6 @@ pub fn build_modified_model(
         .max()
         .unwrap_or(1)
         .max(base_texture_count);
-
-    let active_items: Vec<&CostumeItem> =
-        project.custom_items.iter().filter(|it| it.visible).collect();
 
     if active_items.is_empty() {
         let warnings = ayatsuri_import::export_warnings(&model, ExportVersion::V4_02);
@@ -901,6 +1293,10 @@ pub fn build_modified_model(
     } else {
         1.0
     };
+    let rest_puppet = orig_model
+        .as_ref()
+        .map(create_rest_puppet)
+        .unwrap_or_else(|| create_rest_puppet(&model));
 
     for (order_idx, (item, placement)) in
         active_items.iter().zip(packed.placements.iter()).enumerate()
@@ -979,8 +1375,12 @@ pub fn build_modified_model(
             ),
         };
 
-        let (draw_order, beside) =
-            resolve_draw_order_and_beside(&model, item, 510.0 + order_idx as f32);
+        let (draw_order, beside) = resolve_draw_order_and_beside(
+            &model,
+            &rest_puppet,
+            item,
+            510.0 + order_idx as f32,
+        );
 
         let is_auto_arm = matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR)
             && item
@@ -989,10 +1389,10 @@ pub fn build_modified_model(
                 .is_none_or(|s| s.trim().is_empty());
 
         let baked_arm = if is_auto_arm
-            && let Some(orig_model) = base_model.as_ref()
+            && let Some(orig) = orig_model.as_ref()
         {
             try_bake_arm_binding(
-                orig_model,
+                orig,
                 &item.attach_target,
                 &world_points,
                 item.opacity,
@@ -1070,14 +1470,37 @@ pub fn build_modified_model(
         };
 
         let new_mesh_idx = edit::insert_art_mesh(&mut model, art_mesh, None, beside.as_deref());
-        let rounded = draw_order.round() as i32;
-        for g in &mut model.draw_groups {
-            g.min_order = g.min_order.min(rounded);
-            g.max_order = g.max_order.max(rounded);
-        }
-
         if let Some(def_idx) = post_parent_deformer {
             edit::set_parent(&mut model, Child::Mesh(new_mesh_idx), Some(def_idx));
+        }
+
+        if let Some(orig) = orig_model.as_ref() {
+            let ref_meshes = collect_dynamic_order_ref_meshes(orig, item, post_parent_deformer);
+            let prefer_behind_ref = item.draw_order_anchor.side == DrawAnchorSide::Before
+                && item.draw_order_anchor.part_id.as_deref().is_some_and(|pid| {
+                    let norm = normalize_id(pid);
+                    matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true)
+                });
+            if let Some((order_param, order_keys, order_vals)) = detect_dynamic_draw_order(
+                orig,
+                &rest_puppet,
+                &ref_meshes,
+                draw_order,
+                prefer_behind_ref,
+            ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
+            {
+                apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
+            }
+        }
+
+        if let Some(m) = model.art_meshes.get(new_mesh_idx) {
+            for &ord in &m.draw_orders {
+                let rounded = ord.round() as i32;
+                for g in &mut model.draw_groups {
+                    g.min_order = g.min_order.min(rounded);
+                    g.max_order = g.max_order.max(rounded);
+                }
+            }
         }
     }
 

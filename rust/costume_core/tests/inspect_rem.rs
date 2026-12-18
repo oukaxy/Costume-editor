@@ -935,4 +935,306 @@ fn leg_anchor_resolves_dedicated_foot_deformer_and_falls_back_to_lower_body() {
     assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::Leg), Some(d_foot as usize));
 }
 
+#[test]
+fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
+    use ayatsuri_format::model::{ArtMesh, Blend};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        width: 1000.0,
+        height: 1000.0,
+    };
+
+    let add_param = |m: &mut Model, id: &str, min: f32, max: f32| -> u32 {
+        let idx = m.parameters.len() as u32;
+        m.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+        idx
+    };
+    let p_sh_r = add_param(&mut model, "PARAM_SHOULDER_R_ROTATE", -30.0, 30.0);
+    let p_arm_r = add_param(&mut model, "PARAM_ARM_R_ROTATE", -30.0, 45.0);
+    let p_arm_r_order = add_param(&mut model, "PARAM_ARM_R_ORDER", 0.0, 1.0);
+
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let part_upper = add_part(&mut model, "PartUpperBody");
+    let part_skirt = add_part(&mut model, "PartLowerBody");
+    let part_arm_r = add_part(&mut model, "PartArmR");
+
+    // Shoulder -> Elbow rotation skeleton on ArmR
+    model.deformers.push(Deformer {
+        id: "B_ARM_R_69".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis { parameter: p_sh_r, keys: vec![-30.0, 0.0, 30.0] }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![-100.0; 3],
+            origins_y: vec![0.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "B_ARM_R_70".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis { parameter: p_arm_r, keys: vec![-30.0, 0.0, 45.0] }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 45.0],
+            origins_x: vec![0.0; 3],
+            origins_y: vec![-100.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    // Mesh 0: UpperBody at static draw order 420
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshUpperBody".into(),
+        parent_part: Some(part_upper),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-50.0, 0.0, 50.0, 0.0, 0.0, -100.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    // Mesh 1: Skirt at static draw order 440
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshSkirt".into(),
+        parent_part: Some(part_skirt),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![440.0],
+        positions: vec![-60.0, -100.0, 60.0, -100.0, 0.0, -220.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    // Mesh 2: ArmR skin mesh with dynamic draw order: 520.0 at PARAM_ARM_R_ORDER=0 (front), 160.0 at 1.0 (behind back!)
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshArmR".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis { parameter: p_arm_r_order, keys: vec![0.0, 1.0] }],
+            curves: Vec::new(),
+        },
+        opacities: vec![1.0, 1.0],
+        draw_orders: vec![520.0, 160.0],
+        positions: vec![
+            -10.0, 0.0, 10.0, 0.0, 0.0, -100.0,
+            -10.0, 0.0, 10.0, 0.0, 0.0, -100.0,
+        ],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("base moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("cuff_auto".into(), (32u32, 32u32, vec![255u8; 32 * 32 * 4]));
+    rgba_map.insert("cuff_custom".into(), (32u32, 32u32, vec![255u8; 32 * 32 * 4]));
+
+    let project = CostumeProject {
+        id: "arm_order_test".into(),
+        name: "Arm Order Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![
+            CostumeItem {
+                id: "cuff_auto".into(),
+                name: "Wrist Cuff Auto".into(),
+                source_png_path: String::new(),
+                visible: true,
+                transform: ItemTransform {
+                    center_x: -100.0,
+                    center_y: -160.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_deg: 0.0,
+                },
+                attach_target: AttachTarget::ArmR,
+                target_deformer_id: None,
+                mesh_preset: MeshPreset::Light,
+                // User left default "Dpn Badan" (AFTER PartUpperBody)
+                draw_order_anchor: DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartUpperBody".into()),
+                    value: 435.0,
+                },
+                opacity: 1.0,
+                blend_mode: ItemBlendMode::Normal,
+                mirror_x: false,
+            },
+            CostumeItem {
+                id: "cuff_custom".into(),
+                name: "Wrist Cuff Custom".into(),
+                source_png_path: String::new(),
+                visible: true,
+                transform: ItemTransform {
+                    center_x: -100.0,
+                    center_y: -160.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_deg: 0.0,
+                },
+                attach_target: AttachTarget::Custom,
+                target_deformer_id: Some("B_ARM_R_70".into()),
+                mesh_preset: MeshPreset::Light,
+                // User even set "Paling Dpn" (950)
+                draw_order_anchor: DrawOrderAnchor {
+                    side: DrawAnchorSide::Exact,
+                    part_id: None,
+                    value: 950.0,
+                },
+                opacity: 1.0,
+                blend_mode: ItemBlendMode::Normal,
+                mirror_x: false,
+            },
+        ],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build modified model");
+
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export V4_02 moc3");
+    let reparsed = from_moc3(&exported).expect("reparse exported moc3");
+
+    let upper_idx = reparsed.art_meshes.iter().position(|m| m.id == "ArtMeshUpperBody").unwrap();
+    let skirt_idx = reparsed.art_meshes.iter().position(|m| m.id == "ArtMeshSkirt").unwrap();
+    let arm_idx = reparsed.art_meshes.iter().position(|m| m.id == "ArtMeshArmR").unwrap();
+    let cuff_auto_idx = reparsed.art_meshes.len() - 2;
+    let cuff_custom_idx = reparsed.art_meshes.len() - 1;
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+
+    // 1. At PARAM_ARM_R_ORDER = 0.0 (front): cuffs draw IN FRONT of UpperBody (and custom cuff in front of skirt)
+    puppet.set_value(p_arm_r_order as usize, 0.0);
+    puppet.update();
+    let pos_of = |p: &ayatsuri_core::Puppet, mi: usize| -> usize {
+        p.drawables().position(|d| d.mesh == mi).expect("drawable visible")
+    };
+    assert!(pos_of(&puppet, cuff_auto_idx) > pos_of(&puppet, upper_idx));
+    assert!(pos_of(&puppet, cuff_custom_idx) > pos_of(&puppet, skirt_idx));
+
+    // 2. At PARAM_ARM_R_ORDER = 1.0 (hands behind back): BOTH cuffs drop BEHIND UpperBody & Skirt,
+    //    while staying IN FRONT of the arm skin mesh!
+    puppet.set_value(p_arm_r_order as usize, 1.0);
+    puppet.update();
+    assert!(
+        pos_of(&puppet, cuff_auto_idx) < pos_of(&puppet, upper_idx),
+        "auto arm cuff must go behind upper body when arm moves behind back"
+    );
+    assert!(
+        pos_of(&puppet, cuff_auto_idx) < pos_of(&puppet, skirt_idx),
+        "auto arm cuff must go behind skirt when arm moves behind back"
+    );
+    assert!(
+        pos_of(&puppet, cuff_auto_idx) > pos_of(&puppet, arm_idx),
+        "auto arm cuff must stay on top of arm skin even behind back"
+    );
+    assert!(
+        pos_of(&puppet, cuff_custom_idx) < pos_of(&puppet, upper_idx)
+            && pos_of(&puppet, cuff_custom_idx) < pos_of(&puppet, skirt_idx),
+        "custom arm-deformer cuff must also tuck behind body & skirt when arm moves behind back"
+    );
+}
+
+
 
