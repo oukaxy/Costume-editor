@@ -43,6 +43,7 @@ data class EditorUiState(
     val modelSummary: ModelSummary? = null,
     val selectedItemId: String? = null,
     val showGizmo: Boolean = true,
+    val isCameraMode: Boolean = false,
     val camera: CameraState = CameraState(),
     val paramValues: Map<String, Float> = emptyMap(),
     val canUndo: Boolean = false,
@@ -253,6 +254,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 activeProject = null,
                 modelSummary = null,
                 selectedItemId = null,
+                isCameraMode = false,
                 pendingPngCrop = null,
                 isPreviewPlaying = false,
                 availableMotions = emptyList(),
@@ -279,8 +281,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(showGizmo = !it.showGizmo) }
     }
 
+    fun toggleCameraMode() {
+        _uiState.update { it.copy(isCameraMode = !it.isCameraMode) }
+    }
+
     fun selectItem(itemId: String?) {
-        _uiState.update { it.copy(selectedItemId = itemId) }
+        _uiState.update {
+            it.copy(
+                selectedItemId = itemId,
+                isCameraMode = if (itemId != null) false else it.isCameraMode
+            )
+        }
     }
 
     fun togglePreviewPlay() {
@@ -777,6 +788,53 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun nudgeSelectedItem(dirX: Float, dirY: Float) {
+        val selectedId = _uiState.value.selectedItemId ?: return
+        val canvasHeight = _uiState.value.modelSummary?.canvas?.height?.takeIf { it > 0f }
+            ?: previewRenderer.lastCanvasHeight.takeIf { it > 0f }
+            ?: 2000f
+        val zoom = _uiState.value.camera.zoom.coerceAtLeast(0.5f)
+        val step = (canvasHeight * 0.004f / zoom).coerceAtLeast(0.001f)
+        mutateProject(recordUndo = true, debounceMs = 60L) { proj ->
+            proj.copy(
+                customItems = proj.customItems.map { item ->
+                    if (item.id != selectedId) item
+                    else {
+                        val t = item.transform
+                        item.copy(
+                            transform = t.copy(
+                                centerX = t.centerX + dirX * step,
+                                centerY = t.centerY + dirY * step
+                            )
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun duplicateAndMirrorItem(itemId: String) {
+        val current = _uiState.value.activeProject ?: return
+        val source = current.customItems.find { it.id == itemId } ?: return
+        val newId = UUID.randomUUID().toString().take(8)
+        val duplicated = mirrorCostumeItem(
+            item = source,
+            summary = _uiState.value.modelSummary,
+            newId = newId
+        )
+        mutateProject { proj ->
+            val list = proj.customItems.toMutableList()
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx >= 0) {
+                list.add(idx + 1, duplicated)
+            } else {
+                list.add(duplicated)
+            }
+            proj.copy(customItems = list)
+        }
+        _uiState.update { it.copy(selectedItemId = duplicated.id, isCameraMode = false) }
+    }
+
     fun resetSelectedTransform() {
         val selectedId = _uiState.value.selectedItemId ?: return
         updateItem(selectedId) {
@@ -917,3 +975,115 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         if (h != 0L) CostumeCoreBridge.destroySession(h)
     }
 }
+
+internal fun swapSideInId(id: String): String? {
+    val patterns: List<Pair<Regex, (MatchResult) -> String>> = listOf(
+        Regex("(?i)(_|^)(left)(_|$)") to { m -> "${m.groupValues[1]}${if (m.groupValues[2].first().isUpperCase()) "Right" else "right"}${m.groupValues[3]}" },
+        Regex("(?i)(_|^)(right)(_|$)") to { m -> "${m.groupValues[1]}${if (m.groupValues[2].first().isUpperCase()) "Left" else "left"}${m.groupValues[3]}" },
+        Regex("(?i)(Arm|Hand|Shoulder|Elbow|Wrist|Sleeve|Leg|Foot|Thigh|Shoe|Sock|Eye|Brow|Ear)(R)(?=$|[^a-z])") to { m -> "${m.groupValues[1]}L" },
+        Regex("(?i)(Arm|Hand|Shoulder|Elbow|Wrist|Sleeve|Leg|Foot|Thigh|Shoe|Sock|Eye|Brow|Ear)(L)(?=$|[^a-z])") to { m -> "${m.groupValues[1]}R" },
+        Regex("(_)(R)(?=_|$|[0-9])") to { m -> "${m.groupValues[1]}L" },
+        Regex("(_)(L)(?=_|$|[0-9])") to { m -> "${m.groupValues[1]}R" }
+    )
+    for ((regex, replacer) in patterns) {
+        if (regex.containsMatchIn(id)) {
+            val swapped = regex.replace(id, replacer)
+            if (!swapped.equals(id, ignoreCase = true)) {
+                return swapped
+            }
+        }
+    }
+    return null
+}
+
+private fun mirroredItemName(name: String): String {
+    val trimmed = name.trim()
+    return when {
+        trimmed.endsWith("(Kiri)", ignoreCase = true) ->
+            trimmed.dropLast(6).trimEnd() + " (Kanan)"
+        trimmed.endsWith("(Kanan)", ignoreCase = true) ->
+            trimmed.dropLast(7).trimEnd() + " (Kiri)"
+        trimmed.endsWith("(Cermin)", ignoreCase = true) ->
+            trimmed
+        else -> "$trimmed (Cermin)"
+    }
+}
+
+internal fun mirrorCostumeItem(
+    item: CostumeItem,
+    summary: ModelSummary?,
+    newId: String
+): CostumeItem {
+    val swappedTarget = when (item.attachTarget) {
+        AttachTarget.ARM_R -> AttachTarget.ARM_L
+        AttachTarget.ARM_L -> AttachTarget.ARM_R
+        else -> item.attachTarget
+    }
+
+    var swappedDeformerId = item.targetDeformerId
+    if (item.attachTarget == AttachTarget.CUSTOM && !item.targetDeformerId.isNullOrBlank() && summary != null) {
+        val deformers = summary.deformers
+        val byId = swapSideInId(item.targetDeformerId)?.let { cand ->
+            deformers.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id
+        }
+        val byParams = if (byId == null) {
+            val srcDef = deformers.firstOrNull { it.id == item.targetDeformerId }
+            val swappedParams = srcDef?.boundParams
+                ?.mapNotNull(::swapSideInId)
+                ?.map { it.lowercase() }
+                ?.toSet()
+                .orEmpty()
+            if (swappedParams.isNotEmpty()) {
+                deformers.firstOrNull { cand ->
+                    cand.id != item.targetDeformerId &&
+                        cand.kind == srcDef?.kind &&
+                        cand.boundParams.any { it.lowercase() in swappedParams }
+                }?.id
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        swappedDeformerId = byId ?: byParams ?: item.targetDeformerId
+    }
+
+    val swappedAnchorPart = item.drawOrderAnchor.partId?.let { pid ->
+        val cand = swapSideInId(pid)
+        if (cand != null && summary != null) {
+            summary.parts.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id ?: pid
+        } else {
+            pid
+        }
+    }
+
+    val swappedFollowVis = item.followVisibilityId?.let { fid ->
+        val cand = swapSideInId(fid)
+        if (cand != null && summary != null) {
+            summary.meshes.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id
+                ?: summary.parts.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id
+                ?: fid
+        } else {
+            fid
+        }
+    }
+
+    val t = item.transform
+    val mirroredRot = if (t.rotationDeg == 0f) 0f else -t.rotationDeg
+    val mirroredX = if (t.centerX == 0f) 0f else -t.centerX
+
+    return item.copy(
+        id = newId,
+        name = mirroredItemName(item.name),
+        transform = t.copy(
+            centerX = mirroredX,
+            rotationDeg = mirroredRot
+        ),
+        attachTarget = swappedTarget,
+        targetDeformerId = swappedDeformerId,
+        drawOrderAnchor = item.drawOrderAnchor.copy(partId = swappedAnchorPart),
+        mirrorX = !item.mirrorX,
+        followVisibilityId = swappedFollowVis
+    )
+}
+

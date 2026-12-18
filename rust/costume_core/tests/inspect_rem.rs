@@ -52,6 +52,8 @@ fn inspect_real_rem_swimsuit_if_present() {
             opacity: 1.0,
             blend_mode: costume_core::project::ItemBlendMode::Normal,
             mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -454,6 +456,8 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
             opacity: 1.0,
             blend_mode: costume_core::project::ItemBlendMode::Normal,
             mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -1157,6 +1161,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 opacity: 1.0,
                 blend_mode: ItemBlendMode::Normal,
                 mirror_x: false,
+                follow_visibility_id: None,
+                invert_follow_visibility: false,
             },
             CostumeItem {
                 id: "cuff_custom".into(),
@@ -1182,6 +1188,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 opacity: 1.0,
                 blend_mode: ItemBlendMode::Normal,
                 mirror_x: false,
+                follow_visibility_id: None,
+                invert_follow_visibility: false,
             },
         ],
         max_atlas_size: 2048,
@@ -1235,6 +1243,341 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
         "custom arm-deformer cuff must also tuck behind body & skirt when arm moves behind back"
     );
 }
+
+#[test]
+fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, DrawGroup, Model,
+        Parameter, Part, RotationDeformer,
+    };
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::default();
+    model.canvas = Canvas {
+        width: 1000.0,
+        height: 1000.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        pixels_per_unit: 1.0,
+    };
+
+    let p_shoulder_r = 0u32;
+    let p_arm_r_rot = 1u32;
+    let p_hand_wave = 2u32;
+    let p_part_swap = 3u32;
+
+    model.parameters = vec![
+        Parameter {
+            id: "PARAM_SHOULDER_R_ROTATE".into(),
+            min: -30.0,
+            max: 30.0,
+            default: 0.0,
+            repeat: false,
+            blend_shape: false,
+        },
+        Parameter {
+            id: "PARAM_ARM_R_ROTATE".into(),
+            min: -30.0,
+            max: 30.0,
+            default: 0.0,
+            repeat: false,
+            blend_shape: false,
+        },
+        Parameter {
+            id: "PARAM_HAND_R_05".into(),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            repeat: false,
+            blend_shape: false,
+        },
+        Parameter {
+            id: "PARAM_ARM_SWAP".into(),
+            min: 0.0,
+            max: 1.0,
+            default: 0.0,
+            repeat: false,
+            blend_shape: false,
+        },
+    ];
+
+    let part_arm_r = 0u32;
+    let part_arm_swap = 1u32;
+    model.parts = vec![
+        Part {
+            id: "PartArmR".into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![500.0],
+        },
+        Part {
+            id: "PartArmSwap".into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: p_part_swap,
+                    keys: vec![0.0, 1.0],
+                }],
+                curves: Vec::new(),
+            },
+            opacities: vec![0.0, 1.0],
+            draw_orders: vec![500.0, 500.0],
+        },
+    ];
+
+    model.deformers = vec![
+        Deformer {
+            id: "B_ARM_R_70".into(),
+            parent_part: Some(part_arm_r),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: p_shoulder_r,
+                    keys: vec![-30.0, 0.0, 30.0],
+                }],
+                curves: Vec::new(),
+            },
+            opacities: vec![1.0, 1.0, 1.0],
+            kind: DeformerKind::Rotation(RotationDeformer {
+                origins: vec![-100.0, 0.0, -100.0, 0.0, -100.0, 0.0],
+                angles: vec![-30.0, 0.0, 30.0],
+                scales: vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                reflect_x: false,
+                reflect_y: false,
+            }),
+        },
+        Deformer {
+            id: "B_ARM_R_71".into(),
+            parent_part: Some(part_arm_r),
+            parent_deformer: Some(0),
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: p_arm_r_rot,
+                    keys: vec![-30.0, 0.0, 30.0],
+                }],
+                curves: Vec::new(),
+            },
+            opacities: vec![1.0, 1.0, 1.0],
+            kind: DeformerKind::Rotation(RotationDeformer {
+                origins: vec![0.0, -120.0, 0.0, -120.0, 0.0, -120.0],
+                angles: vec![-30.0, 0.0, 30.0],
+                scales: vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
+                reflect_x: false,
+                reflect_y: false,
+            }),
+        },
+    ];
+
+    let quad = vec![-20.0, 20.0, 20.0, 20.0, 20.0, -20.0, -20.0, -20.0];
+    let quad2 = [quad.clone(), quad.clone()].concat();
+
+    // Outer arm mesh: visible at rest (PARAM_HAND_R_05=0), hidden when waving (1.0)
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshArmR_Outer".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 4,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_hand_wave,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        opacities: vec![1.0, 0.0],
+        draw_orders: vec![520.0, 520.0],
+        positions: quad2.clone(),
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    // Inner arm mesh: hidden at rest (0.0), visible when waving (1.0)
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshArmR_Inner".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 4,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_hand_wave,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        opacities: vec![0.0, 1.0],
+        draw_orders: vec![520.0, 520.0],
+        positions: quad2,
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    // Mesh inside PartArmSwap (mesh opacity constant 1.0, part opacity toggles 0 -> 1)
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshArmSwapChild".into(),
+        parent_part: Some(part_arm_swap),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 4,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![520.0],
+        positions: quad,
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    model.draw_groups.push(DrawGroup {
+        id: "RootGroup".into(),
+        min_order: 0,
+        max_order: 1000,
+        meshes: vec![0, 1, 2],
+    });
+
+    let summary = summarize_model(&model);
+    let outer_info = summary.meshes.iter().find(|m| m.id == "ArtMeshArmR_Outer").unwrap();
+    assert_eq!(outer_info.opacity_params, vec!["PARAM_HAND_R_05".to_string()]);
+    let swap_part_info = summary.parts.iter().find(|p| p.id == "PartArmSwap").unwrap();
+    assert_eq!(swap_part_info.opacity_params, vec!["PARAM_ARM_SWAP".to_string()]);
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    for id in ["outer_sleeve", "inner_sleeve", "inverted_sleeve", "part_follower"] {
+        rgba_map.insert(id.to_string(), (32u32, 32u32, vec![255u8; 32 * 32 * 4]));
+    }
+
+    let make_item = |id: &str, follow: &str, invert: bool| CostumeItem {
+        id: id.into(),
+        name: id.into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: ItemTransform {
+            center_x: -100.0,
+            center_y: -150.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+        },
+        attach_target: AttachTarget::ArmR,
+        target_deformer_id: None,
+        mesh_preset: MeshPreset::Light,
+        draw_order_anchor: DrawOrderAnchor {
+            side: DrawAnchorSide::Exact,
+            part_id: None,
+            value: 530.0,
+        },
+        opacity: 1.0,
+        blend_mode: ItemBlendMode::Normal,
+        mirror_x: false,
+        follow_visibility_id: Some(follow.into()),
+        invert_follow_visibility: invert,
+    };
+
+    // Hide PartArmSwap to confirm part_follower STILL tracks PARAM_ARM_SWAP from orig_model!
+    let project = CostumeProject {
+        id: "vis_test".into(),
+        name: "Visibility Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec!["PartArmSwap".into()],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![
+            make_item("outer_sleeve", "ArtMeshArmR_Outer", false),
+            make_item("inner_sleeve", "ArtMeshArmR_Inner", false),
+            make_item("inverted_sleeve", "ArtMeshArmR_Outer", true),
+            make_item("part_follower", "PartArmSwap", false),
+        ],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build modified model");
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export V4_02 moc3");
+    let reparsed = from_moc3(&exported).expect("reparse exported moc3");
+
+    let n = reparsed.art_meshes.len();
+    let idx_outer = n - 4;
+    let idx_inner = n - 3;
+    let idx_inv = n - 2;
+    let idx_part = n - 1;
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let opacity_of = |p: &ayatsuri_core::Puppet, mi: usize| -> f32 {
+        p.drawables()
+            .find(|d| d.mesh == mi)
+            .map(|d| d.opacity)
+            .unwrap_or(0.0)
+    };
+
+    // At rest (PARAM_HAND_R_05 = 0, PARAM_ARM_SWAP = 0):
+    puppet.set_value(p_hand_wave as usize, 0.0);
+    puppet.set_value(p_part_swap as usize, 0.0);
+    puppet.update();
+    assert!(opacity_of(&puppet, idx_outer) > 0.95, "outer sleeve visible at rest");
+    assert!(opacity_of(&puppet, idx_inner) < 0.05, "inner sleeve hidden at rest");
+    assert!(opacity_of(&puppet, idx_inv) < 0.05, "inverted outer sleeve hidden at rest");
+    assert!(opacity_of(&puppet, idx_part) < 0.05, "hidden-part follower hidden at rest");
+
+    // During waving / arm swap (PARAM_HAND_R_05 = 1, PARAM_ARM_SWAP = 1):
+    puppet.set_value(p_hand_wave as usize, 1.0);
+    puppet.set_value(p_part_swap as usize, 1.0);
+    puppet.update();
+    assert!(opacity_of(&puppet, idx_outer) < 0.05, "outer sleeve hides during waving");
+    assert!(opacity_of(&puppet, idx_inner) > 0.95, "inner sleeve appears during waving");
+    assert!(opacity_of(&puppet, idx_inv) > 0.95, "inverted outer sleeve appears during waving");
+    assert!(opacity_of(&puppet, idx_part) > 0.95, "hidden-part follower appears during swap");
+}
+
 
 
 

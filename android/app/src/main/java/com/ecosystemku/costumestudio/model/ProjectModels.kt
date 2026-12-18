@@ -64,7 +64,9 @@ data class CostumeItem(
     val drawOrderAnchor: DrawOrderAnchor = DrawOrderAnchor(),
     val opacity: Float = 1f,
     val blendMode: ItemBlendMode = ItemBlendMode.NORMAL,
-    val mirrorX: Boolean = false
+    val mirrorX: Boolean = false,
+    val followVisibilityId: String? = null,
+    val invertFollowVisibility: Boolean = false
 )
 
 @Serializable
@@ -98,7 +100,8 @@ data class PartInfo(
     val minDrawOrder: Float,
     val maxDrawOrder: Float,
     val centerX: Float = 0f,
-    val centerY: Float = 0f
+    val centerY: Float = 0f,
+    val opacityParams: List<String> = emptyList()
 )
 
 @Serializable
@@ -125,7 +128,8 @@ data class ArtMeshInfo(
     val id: String,
     val parentPart: Int? = null,
     val drawOrder: Float = 500f,
-    val visible: Boolean = true
+    val visible: Boolean = true,
+    val opacityParams: List<String> = emptyList()
 )
 
 @Serializable

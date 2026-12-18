@@ -232,6 +232,7 @@ Proses inti `build_modified_model`:
 4. **Resolusi Urutan Lapisan & Dynamic Draw-Order (`resolve_draw_order_and_beside`, `detect_dynamic_draw_order`):**
    - Menghitung nilai `draw_order` pose istirahat (menggunakan evaluasi `Puppet` pada nilai default) dan referensi mesh tetangga (`beside`) berdasarkan `DrawAnchorSide::Before` (`min_order - 2`), `After` (`max_order + 2`), atau `Exact`.
    - Mendeteksi parameter pengubah urutan lapisan dinamis pada bagian asli (seperti `PARAM_ARM_R_ORDER` / `PARAM_ARM_L_ORDER` saat animasi menggerakkan tangan ke belakang punggung) lalu otomatis menambahkan sumbu `draw_orders` tersebut ke item kostum lengan sehingga manset/lengan baju ikut masuk ke belakang badan & rok.
+   - Mendukung **Ikut Tampil/Sembunyi Otomatis (`apply_follow_visibility`)**: item dapat mengikuti visibilitas/opasitas dinamis dari `ArtMesh` atau `Part` asli tertentu (termasuk mode *kebalikan* untuk menukar gambar lengan tampak luar ↔ tampak dalam saat pose menyapa, serta mewarisi `parent_part` bila bagian target tidak disembunyikan agar kurva `PartOpacity` dari `.motion3.json` eksternal ikut berjalan).
    - Memperbarui rentang `min_order`..`max_order` pada `model.draw_groups` untuk seluruh keyform `draw_orders` agar sistem rendering tidak memotong item baru.
 5. **Pengikatan Gerak (Binding) — Termasuk Multi-Joint Arm Binding (`try_bake_arm_binding`):**
    - Untuk target non-lengan (`HEAD`, `BODY`, `NECK`, `ROOT`, `CUSTOM`), `ArtMesh` baru dipasangkan langsung ke deformer target melalui `edit::set_parent(..., Child::Mesh(...), Some(def_idx))`.
@@ -327,12 +328,13 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 
 ### 6.4 Antarmuka Pengguna & Kamus Istilah Awam (`ui/`)
 - **`ProjectListScreen.kt`**: Daftar kostum tersimpan, impor paket ZIP baru, duplikasi proyek, dan hapus proyek.
-- **`EditorScreen.kt`**: Tata letak terbagi 62% viewport kanvas Live2D di atas dan 38% panel kontrol 3 tab di bawah (`Item`, `Bagian Asli`, `Tes Gerak`).
+- **`EditorScreen.kt`**: Tata letak terbagi 62% viewport kanvas Live2D di atas dan 38% panel kontrol 3 tab di bawah (`Item`, `Bagian Asli`, `Tes Gerak`), dilengkapi tombol cepat pergantian mode **Geser Item ↔ Zoom Layar** tanpa melepas pilihan item serta **tombol geser halus 4 arah** (*fine nudge*) di pojok kiri bawah viewport yang otomatis menyesuaikan langkah terhadap tingkat zoom.
 - **`ItemTab.kt` & `PngCropDialog.kt`**:
   - Impor gambar PNG dengan layar potong gambar (*crop* manual sudut/sisi/geser kotak, *auto-zoom* halus ke area potongan, kaca pembesar *loupe* saat menarik ujung/sisi agar tidak terhalang jari, serta tombol otomatis *Potong Area Kosong* untuk memangkas margin transparan) atau memilih layer dari file `.psd` (`PsdLayerPickerDialog`).
   - Pengaturan pengikatan gerak cepat (`Badan`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Kaki`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori (`Semua`, `Lengan`, `Kaki`, `Badan`, `Kepala`) & pencarian.
   - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Dpn Kaki`, `Blkg Rok`, `Paling Dpn`, atau pemilih bebas `DrawOrderPartPickerDialog`).
-  - Pilihan kelenturan lipatan (`Lipatan Ringan`, `Normal`, `Sangat Halus`), naik/turun urutan, balik kiri-kanan, skala/putar presisi, dan reset posisi.
+  - Pemilih **Ikut Tampil/Sembunyi Otomatis (`FollowVisibilityPickerDialog`)** dengan filter khusus bagian/gambar yang berubah saat ganti pose serta opsi *Mode Kebalikan*.
+  - Pilihan kelenturan lipatan (`Lipatan Ringan`, `Normal`, `Sangat Halus`), naik/turun urutan, balik kiri-kanan, **Duplikat & Cermin otomatis** (memantulkan posisi, rotasi, dan otomatis menukar sisi kiri ↔ kanan target lengan/deformer), skala/putar presisi, dan reset posisi.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
 - **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
 - **`ExportSheet.kt`**: Memilih nama file output dan resolusi kualitas gambar kostum (`1024` / `2048`), lalu menulis bundel `.zip` final melalui Android Storage Access Framework (`ActivityResultContracts.CreateDocument`).

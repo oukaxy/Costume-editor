@@ -27,6 +27,7 @@ pub struct PartInfo {
     pub max_draw_order: f32,
     pub center_x: f32,
     pub center_y: f32,
+    pub opacity_params: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -57,6 +58,7 @@ pub struct ArtMeshInfo {
     pub parent_part: Option<u32>,
     pub draw_order: f32,
     pub visible: bool,
+    pub opacity_params: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -80,15 +82,97 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     let mut puppet = ayatsuri_core::Puppet::new(model.clone());
     puppet.update();
 
+    let slice_varies = |vals: &[f32], eps: f32| -> bool {
+        let mut iter = vals.iter().copied().filter(|v| v.is_finite());
+        let Some(first) = iter.next() else {
+            return false;
+        };
+        let (mut mn, mut mx) = (first, first);
+        for v in iter {
+            mn = mn.min(v);
+            mx = mx.max(v);
+        }
+        mx - mn > eps
+    };
+
+    let mut part_direct_op_params: Vec<Vec<String>> = Vec::with_capacity(model.parts.len());
+    for p in &model.parts {
+        let mut params = Vec::new();
+        if slice_varies(&p.opacities, 0.05) {
+            for ax in &p.binding.axes {
+                if let Some(param) = model.parameters.get(ax.parameter as usize)
+                    && !params.contains(&param.id)
+                {
+                    params.push(param.id.clone());
+                }
+            }
+        }
+        part_direct_op_params.push(params);
+    }
+
+    let mut part_effective_op_params: Vec<Vec<String>> = Vec::with_capacity(model.parts.len());
+    for idx in 0..model.parts.len() {
+        let mut combined = Vec::new();
+        let mut cur = Some(idx);
+        let mut hops = 0usize;
+        while let Some(pi) = cur
+            && hops < model.parts.len()
+        {
+            if let Some(list) = part_direct_op_params.get(pi) {
+                for pid in list {
+                    if !combined.contains(pid) {
+                        combined.push(pid.clone());
+                    }
+                }
+            }
+            cur = model
+                .parts
+                .get(pi)
+                .and_then(|p| p.parent_part.map(|v| v as usize));
+            hops += 1;
+        }
+        part_effective_op_params.push(combined);
+    }
+
+    let mut part_child_op_params: Vec<Vec<String>> = vec![Vec::new(); model.parts.len()];
     let mut meshes = Vec::with_capacity(model.art_meshes.len());
     for (mi, m) in model.art_meshes.iter().enumerate() {
         let order = m.draw_orders.first().copied().unwrap_or(500.0);
+        let mut mesh_op_params = Vec::new();
+        if slice_varies(&m.opacities, 0.05) {
+            for ax in &m.binding.axes {
+                if let Some(param) = model.parameters.get(ax.parameter as usize)
+                    && !mesh_op_params.contains(&param.id)
+                {
+                    mesh_op_params.push(param.id.clone());
+                }
+            }
+        }
+        if let Some(pi) = m.parent_part.map(|v| v as usize)
+            && let Some(plist) = part_effective_op_params.get(pi)
+        {
+            for pid in plist {
+                if !mesh_op_params.contains(pid) {
+                    mesh_op_params.push(pid.clone());
+                }
+            }
+        }
+        if let Some(pi) = m.parent_part.map(|v| v as usize)
+            && let Some(bucket) = part_child_op_params.get_mut(pi)
+        {
+            for pid in &mesh_op_params {
+                if !bucket.contains(pid) {
+                    bucket.push(pid.clone());
+                }
+            }
+        }
         meshes.push(ArtMeshInfo {
             index: mi,
             id: m.id.clone(),
             parent_part: m.parent_part,
             draw_order: order,
             visible: m.visible && m.enabled && !m.indices.is_empty(),
+            opacity_params: mesh_op_params,
         });
         let Some(pi) = m.parent_part.map(|v| v as usize) else {
             continue;
@@ -136,6 +220,15 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
                 Some((x0, y0, x1, y1)) if x0 <= x1 && y0 <= y1 => ((x0 + x1) * 0.5, (y0 + y1) * 0.5),
                 _ => (0.0, 0.0),
             };
+            let mut op_params = part_effective_op_params
+                .get(index)
+                .cloned()
+                .unwrap_or_default();
+            if op_params.is_empty()
+                && let Some(child_params) = part_child_op_params.get(index)
+            {
+                op_params = child_params.clone();
+            }
             PartInfo {
                 index,
                 id: p.id.clone(),
@@ -146,6 +239,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
                 max_draw_order: max_order,
                 center_x: cx,
                 center_y: cy,
+                opacity_params: op_params,
             }
         })
         .collect();

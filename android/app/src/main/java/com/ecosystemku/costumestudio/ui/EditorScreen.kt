@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -16,12 +17,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.CenterFocusStrong
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.OpenWith
+import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -124,16 +130,27 @@ fun EditorScreen(
                     camera = state.camera,
                     selectedItem = selectedItem,
                     showGizmo = state.showGizmo,
+                    isCameraMode = state.isCameraMode,
                     onCameraChange = viewModel::setCamera,
                     onTransformSelectedItem = viewModel::transformSelectedItem,
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Status badge if an item is selected for gesture transform
+                // Quick mode toggle badge (Item Move <-> Zoom/Pan Screen without losing selection)
                 if (selectedItem != null) {
+                    val modeBg = if (state.isCameraMode) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                    } else {
+                        Color.Black.copy(alpha = 0.68f)
+                    }
+                    val modeFg = if (state.isCameraMode) {
+                        MaterialTheme.colorScheme.onPrimaryContainer
+                    } else {
+                        Color.White
+                    }
                     Surface(
-                        onClick = { viewModel.selectItem(null) },
-                        color = Color.Black.copy(alpha = 0.65f),
+                        onClick = viewModel::toggleCameraMode,
+                        color = modeBg,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .align(Alignment.TopStart)
@@ -143,17 +160,86 @@ fun EditorScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
-                            Text(
-                                "Menggeser: ${selectedItem.name} • Ketuk untuk Geser Layar",
-                                color = Color.White,
-                                style = MaterialTheme.typography.labelSmall
+                            Icon(
+                                imageVector = if (state.isCameraMode) Icons.Default.ZoomIn else Icons.Default.OpenWith,
+                                contentDescription = null,
+                                tint = modeFg,
+                                modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Icon(
-                                Icons.Default.Close,
-                                contentDescription = "Geser Layar",
-                                tint = Color.White
+                            Text(
+                                text = if (state.isCameraMode) {
+                                    "Zoom Layar • Ketuk: Geser ${selectedItem.name}"
+                                } else {
+                                    "Geser: ${selectedItem.name} • Ketuk: Zoom Layar"
+                                },
+                                color = modeFg,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                    }
+                }
+
+                // Bottom-left 4-direction fine nudge pad when editing an item
+                if (selectedItem != null && !state.isCameraMode) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.56f),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.padding(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.nudgeSelectedItem(0f, 1f) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Geser Atas Halus",
+                                    tint = Color.White
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(24.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { viewModel.nudgeSelectedItem(-1f, 0f) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowLeft,
+                                        contentDescription = "Geser Kiri Halus",
+                                        tint = Color.White
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { viewModel.nudgeSelectedItem(1f, 0f) },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowRight,
+                                        contentDescription = "Geser Kanan Halus",
+                                        tint = Color.White
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { viewModel.nudgeSelectedItem(0f, -1f) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.KeyboardArrowDown,
+                                    contentDescription = "Geser Bawah Halus",
+                                    tint = Color.White
+                                )
+                            }
                         }
                     }
                 }
@@ -165,6 +251,18 @@ fun EditorScreen(
                         .align(Alignment.BottomEnd)
                         .padding(10.dp)
                 ) {
+                    if (selectedItem != null) {
+                        FilledTonalIconButton(onClick = viewModel::toggleCameraMode) {
+                            Icon(
+                                if (state.isCameraMode) Icons.Default.PanTool else Icons.Default.ZoomIn,
+                                contentDescription = if (state.isCameraMode) {
+                                    "Kembali ke Geser Item"
+                                } else {
+                                    "Ganti ke Zoom/Geser Layar"
+                                }
+                            )
+                        }
+                    }
                     FilledTonalIconButton(onClick = viewModel::toggleGizmo) {
                         Icon(Icons.Default.OpenWith, contentDescription = "Tampilkan/Sembunyikan Kotak Pengatur")
                     }
@@ -215,6 +313,7 @@ fun EditorScreen(
                             onImportPsd = viewModel::openPsdPicker,
                             onUpdateItem = viewModel::updateItem,
                             onMoveOrder = viewModel::moveItemOrder,
+                            onDuplicateMirror = viewModel::duplicateAndMirrorItem,
                             onRemoveItem = viewModel::removeItem,
                             onResetTransform = viewModel::resetSelectedTransform
                         )

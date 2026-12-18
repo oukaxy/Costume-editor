@@ -29,6 +29,7 @@ fun Live2DPreviewView(
     camera: CameraState,
     selectedItem: CostumeItem?,
     showGizmo: Boolean,
+    isCameraMode: Boolean = false,
     onCameraChange: (CameraState) -> Unit,
     onTransformSelectedItem: (dxModel: Float, dyModel: Float, scaleFactor: Float, rotationDeltaDeg: Float) -> Unit,
     modifier: Modifier = Modifier
@@ -38,6 +39,7 @@ fun Live2DPreviewView(
 
     val latestCamera by rememberUpdatedState(camera)
     val latestSelected by rememberUpdatedState(selectedItem)
+    val latestCameraMode by rememberUpdatedState(isCameraMode)
     val latestOnCamera by rememberUpdatedState(onCameraChange)
     val latestOnTransform by rememberUpdatedState(onTransformSelectedItem)
 
@@ -60,7 +62,7 @@ fun Live2DPreviewView(
                     val dyModel = (-pan.y * 2f / viewH) / vt.sy
 
                     val item = latestSelected
-                    if (item != null) {
+                    if (item != null && !latestCameraMode) {
                         latestOnTransform(dxModel, dyModel, zoom, rotation)
                     } else {
                         val nextZoom = (cam.zoom * zoom).coerceIn(0.35f, 4.0f)
@@ -123,12 +125,13 @@ fun Live2DPreviewView(
                     lineTo(p3.x, p3.y)
                     close()
                 }
-                drawPath(path, color = Color(0xFF64B5F6), style = Stroke(width = 3f))
+                val gizmoAlpha = if (isCameraMode) 0.42f else 1f
+                drawPath(path, color = Color(0xFF64B5F6).copy(alpha = gizmoAlpha), style = Stroke(width = 3f))
                 for (pt in listOf(p0, p1, p2, p3)) {
-                    drawCircle(color = Color.White, radius = 8f, center = pt)
-                    drawCircle(color = Color(0xFF1E88E5), radius = 5f, center = pt)
+                    drawCircle(color = Color.White.copy(alpha = gizmoAlpha), radius = 8f, center = pt)
+                    drawCircle(color = Color(0xFF1E88E5).copy(alpha = gizmoAlpha), radius = 5f, center = pt)
                 }
-                drawCircle(color = Color(0xFFFFB74D), radius = 7f, center = center)
+                drawCircle(color = Color(0xFFFFB74D).copy(alpha = gizmoAlpha), radius = 7f, center = center)
             }
         }
     }

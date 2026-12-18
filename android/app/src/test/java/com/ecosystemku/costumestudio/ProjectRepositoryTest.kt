@@ -4,12 +4,14 @@ import com.ecosystemku.costumestudio.core.FramePacketDecoder
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
+import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.ui.NormalizedCropRect
 import com.ecosystemku.costumestudio.ui.computeAutoTrimNormalizedFromArgb
 import com.ecosystemku.costumestudio.ui.computeAutoZoomViewRect
 import com.ecosystemku.costumestudio.ui.computePixelCropRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -364,6 +366,83 @@ class ProjectRepositoryTest {
         assertEquals(com.ecosystemku.costumestudio.model.DrawAnchorSide.BEFORE, behindSkirt.anchor.side)
         assertEquals("PartLowerBody", behindSkirt.anchor.partId)
     }
+
+    @Test
+    fun mirrorCostumeItemSwapsPositionRotationArmTargetDeformerAndVisibility() {
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(2000f, 2000f, 1000f, 1000f, 1f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartArmR", null, true, 2, 500f, 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartArmL", null, true, 2, 500f, 520f)
+            ),
+            meshes = listOf(
+                com.ecosystemku.costumestudio.model.ArtMeshInfo(0, "ArtMesh_HandR_05", 0, 520f, true, listOf("PARAM_HAND_R_05")),
+                com.ecosystemku.costumestudio.model.ArtMeshInfo(1, "ArtMesh_HandL_05", 1, 520f, true, listOf("PARAM_HAND_L_05"))
+            ),
+            deformers = listOf(
+                com.ecosystemku.costumestudio.model.DeformerInfo(0, "B_ARM_R_70", "rotation", null, listOf("PARAM_SHOULDER_R_ROTATE")),
+                // Copy-pasted opposite-side ID like Konofan models
+                com.ecosystemku.costumestudio.model.DeformerInfo(1, "B_ARM_R_71", "rotation", null, listOf("PARAM_SHOULDER_L_ROTATE"))
+            ),
+            parameters = emptyList()
+        )
+
+        val cuffLeft = CostumeItem(
+            id = "c1",
+            name = "Manset (Kiri)",
+            sourcePngPath = "/tmp/cuff.png",
+            transform = ItemTransform(centerX = -140f, centerY = -220f, scaleX = 1.2f, scaleY = 1.2f, rotationDeg = 18f),
+            attachTarget = AttachTarget.ARM_R,
+            drawOrderAnchor = DrawOrderAnchor(com.ecosystemku.costumestudio.model.DrawAnchorSide.AFTER, "PartArmR", 520f),
+            mirrorX = false,
+            followVisibilityId = "ArtMesh_HandR_05",
+            invertFollowVisibility = true
+        )
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(cuffLeft, summary, "c2")
+        assertEquals("c2", mirrored.id)
+        assertEquals("Manset (Kanan)", mirrored.name)
+        assertEquals(140f, mirrored.transform.centerX, 0.001f)
+        assertEquals(-220f, mirrored.transform.centerY, 0.001f)
+        assertEquals(-18f, mirrored.transform.rotationDeg, 0.001f)
+        assertEquals(AttachTarget.ARM_L, mirrored.attachTarget)
+        assertEquals("PartArmL", mirrored.drawOrderAnchor.partId)
+        assertEquals("ArtMesh_HandL_05", mirrored.followVisibilityId)
+        assertTrue(mirrored.mirrorX)
+        assertTrue(mirrored.invertFollowVisibility)
+
+        val customArm = cuffLeft.copy(
+            id = "c3",
+            name = "Lengan",
+            attachTarget = AttachTarget.CUSTOM,
+            targetDeformerId = "B_ARM_R_70"
+        )
+        val mirroredCustom = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(customArm, summary, "c4")
+        assertEquals("Lengan (Cermin)", mirroredCustom.name)
+        assertEquals("B_ARM_R_71", mirroredCustom.targetDeformerId)
+    }
+
+    @Test
+    fun followVisibilityFieldsSerializeAndDefaultCleanly() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val item = CostumeItem(
+            id = "vis1",
+            name = "Lengan Dalam",
+            sourcePngPath = "/tmp/in.png",
+            followVisibilityId = "ArtMesh_HandR_05",
+            invertFollowVisibility = true
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), item)
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals("ArtMesh_HandR_05", decoded.followVisibilityId)
+        assertTrue(decoded.invertFollowVisibility)
+
+        // Legacy JSON without followVisibility fields still decodes cleanly
+        val legacy = """{"id":"old","name":"Old","sourcePngPath":"/tmp/a.png"}"""
+        val decodedLegacy = json.decodeFromString(CostumeItem.serializer(), legacy)
+        assertEquals(null, decodedLegacy.followVisibilityId)
+        assertFalse(decodedLegacy.invertFollowVisibility)
+    }
 }
+
 
 

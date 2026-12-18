@@ -148,6 +148,10 @@ pub struct CostumeItem {
     pub blend_mode: ItemBlendMode,
     #[serde(default)]
     pub mirror_x: bool,
+    #[serde(default)]
+    pub follow_visibility_id: Option<String>,
+    #[serde(default)]
+    pub invert_follow_visibility: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

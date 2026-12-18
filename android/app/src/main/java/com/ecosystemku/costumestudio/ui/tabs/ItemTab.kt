@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Layers
@@ -56,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ecosystemku.costumestudio.model.ArtMeshInfo
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.CostumeProject
@@ -64,8 +66,10 @@ import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
+import com.ecosystemku.costumestudio.model.PartInfo
 import com.ecosystemku.costumestudio.ui.friendlyDeformerKind
 import com.ecosystemku.costumestudio.ui.friendlyDeformerName
+import com.ecosystemku.costumestudio.ui.friendlyMeshName
 import com.ecosystemku.costumestudio.ui.friendlyParamName
 import com.ecosystemku.costumestudio.ui.friendlyPartName
 
@@ -160,6 +164,7 @@ fun ItemTab(
     onImportPsd: (Uri) -> Unit,
     onUpdateItem: (String, (CostumeItem) -> CostumeItem) -> Unit,
     onMoveOrder: (String, Int) -> Unit,
+    onDuplicateMirror: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
     onResetTransform: () -> Unit
 ) {
@@ -172,7 +177,10 @@ fun ItemTab(
 
     var anchorDialogItemId by remember { mutableStateOf<String?>(null) }
     var deformerDialogItemId by remember { mutableStateOf<String?>(null) }
-    val partIds = remember(summary) { summary?.parts?.map { it.id }.orEmpty() }
+    var visibilityDialogItemId by remember { mutableStateOf<String?>(null) }
+    val parts = remember(summary) { summary?.parts.orEmpty() }
+    val meshes = remember(summary) { summary?.meshes.orEmpty() }
+    val partIds = remember(parts) { parts.map { it.id } }
     val deformers = remember(summary) { summary?.deformers.orEmpty() }
     val presets = remember(partIds) { buildLayerPresets(partIds) }
 
@@ -249,6 +257,8 @@ fun ItemTab(
                             onUpdateItem(item.id) { it.copy(drawOrderAnchor = anchor) }
                         },
                         onOpenCustomAnchorPicker = { anchorDialogItemId = item.id },
+                        onOpenVisibilityPicker = { visibilityDialogItemId = item.id },
+                        hasVisibilityTargets = parts.isNotEmpty() || meshes.isNotEmpty(),
                         onScaleStep = { factor ->
                             onUpdateItem(item.id) { cur ->
                                 val t = cur.transform
@@ -271,6 +281,7 @@ fun ItemTab(
                             }
                         },
                         onMirror = { onUpdateItem(item.id) { it.copy(mirrorX = !it.mirrorX) } },
+                        onDuplicateMirror = { onDuplicateMirror(item.id) },
                         onResetTransform = onResetTransform,
                         onDelete = { onRemoveItem(item.id) }
                     )
@@ -306,6 +317,194 @@ fun ItemTab(
             onDismiss = { deformerDialogItemId = null }
         )
     }
+
+    val visibilityTargetItem = project.customItems.find { it.id == visibilityDialogItemId }
+    if (visibilityTargetItem != null && (parts.isNotEmpty() || meshes.isNotEmpty())) {
+        FollowVisibilityPickerDialog(
+            currentId = visibilityTargetItem.followVisibilityId,
+            currentInvert = visibilityTargetItem.invertFollowVisibility,
+            parts = parts,
+            meshes = meshes,
+            onSelect = { targetId, invert ->
+                onUpdateItem(visibilityTargetItem.id) {
+                    it.copy(
+                        followVisibilityId = targetId,
+                        invertFollowVisibility = if (targetId == null) false else invert
+                    )
+                }
+                visibilityDialogItemId = null
+            },
+            onDismiss = { visibilityDialogItemId = null }
+        )
+    }
+}
+
+private data class VisOption(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val isPart: Boolean,
+    val isDynamic: Boolean
+)
+
+@Composable
+private fun FollowVisibilityPickerDialog(
+    currentId: String?,
+    currentInvert: Boolean,
+    parts: List<PartInfo>,
+    meshes: List<ArtMeshInfo>,
+    onSelect: (String?, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val hasDynamic = remember(parts, meshes) {
+        meshes.any { it.opacityParams.isNotEmpty() } || parts.any { it.opacityParams.isNotEmpty() }
+    }
+    var category by remember(hasDynamic) {
+        mutableStateOf(if (hasDynamic) "Ganti Pose" else "Bagian")
+    }
+    var invert by remember(currentInvert) { mutableStateOf(currentInvert) }
+    var query by remember { mutableStateOf("") }
+
+    val allOptions = remember(parts, meshes) {
+        val partOpts = parts.map { p ->
+            val paramsText = p.opacityParams.map(::friendlyParamName).distinct().take(2).joinToString(", ")
+            VisOption(
+                id = p.id,
+                title = friendlyPartName(p.id),
+                subtitle = if (paramsText.isNotEmpty()) {
+                    "Bagian • Berubah saat: $paramsText"
+                } else {
+                    "Bagian (${p.meshCount} gambar)"
+                },
+                isPart = true,
+                isDynamic = p.opacityParams.isNotEmpty()
+            )
+        }
+        val meshOpts = meshes.map { m ->
+            val paramsText = m.opacityParams.map(::friendlyParamName).distinct().take(2).joinToString(", ")
+            VisOption(
+                id = m.id,
+                title = friendlyMeshName(m.id),
+                subtitle = if (paramsText.isNotEmpty()) {
+                    "Gambar • Berubah saat: $paramsText"
+                } else {
+                    "Gambar asli"
+                },
+                isPart = false,
+                isDynamic = m.opacityParams.isNotEmpty()
+            )
+        }
+        partOpts + meshOpts
+    }
+
+    val filtered = remember(allOptions, category, query) {
+        val q = query.trim().lowercase()
+        allOptions.filter { opt ->
+            val matchesCat = when (category) {
+                "Ganti Pose" -> opt.isDynamic
+                "Bagian" -> opt.isPart
+                else -> !opt.isPart
+            }
+            val matchesQuery = q.isEmpty() ||
+                opt.id.lowercase().contains(q) ||
+                opt.title.lowercase().contains(q) ||
+                opt.subtitle.lowercase().contains(q)
+            matchesCat && matchesQuery
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Ikut Tampil / Sembunyi Otomatis") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Item ini bisa otomatis hilang/muncul mengikuti bagian atau pose tangan tertentu (misal saat gerakan menyapa).",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    FilterChip(
+                        selected = currentId == null,
+                        onClick = { onSelect(null, false) },
+                        label = { Text("Selalu Tampil", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = invert,
+                        onClick = { invert = !invert },
+                        label = {
+                            Text(
+                                if (invert) "Mode: Kebalikan (Aktif)" else "Mode: Kebalikan",
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf("Ganti Pose", "Bagian", "Gambar").forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = { Text("Cari tangan, lengan, pose...") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 240.dp)
+                ) {
+                    items(filtered, key = { (if (it.isPart) "p:" else "m:") + it.id }) { opt ->
+                        val isCurrent = currentId == opt.id
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(opt.id, invert) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Text(
+                                opt.title,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                opt.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup") }
+        }
+    )
 }
 
 @Composable
@@ -490,9 +689,12 @@ private fun ItemRowCard(
     onSetMesh: (MeshPreset) -> Unit,
     onSetAnchor: (DrawOrderAnchor) -> Unit,
     onOpenCustomAnchorPicker: () -> Unit,
+    onOpenVisibilityPicker: () -> Unit,
+    hasVisibilityTargets: Boolean,
     onScaleStep: (Float) -> Unit,
     onRotateStep: (Float) -> Unit,
     onMirror: () -> Unit,
+    onDuplicateMirror: () -> Unit,
     onResetTransform: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -541,6 +743,9 @@ private fun ItemRowCard(
                 }
                 IconButton(onClick = onMirror) {
                     Icon(Icons.Default.Flip, contentDescription = "Balik Kiri-Kanan")
+                }
+                IconButton(onClick = onDuplicateMirror) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = "Duplikat & Cermin")
                 }
                 if (isSelected) {
                     IconButton(onClick = onResetTransform) {
@@ -645,6 +850,31 @@ private fun ItemRowCard(
                         selected = item.meshPreset == preset,
                         onClick = { onSetMesh(preset) },
                         label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+                if (hasVisibilityTargets) {
+                    val fid = item.followVisibilityId?.takeIf { it.isNotBlank() }
+                    val visLabel = if (fid != null) {
+                        val baseName = if (fid.startsWith("Part", ignoreCase = true)) {
+                            friendlyPartName(fid)
+                        } else {
+                            friendlyMeshName(fid)
+                        }
+                        if (item.invertFollowVisibility) "Kebalikan: $baseName" else "Ikut Tampil: $baseName"
+                    } else {
+                        "Ikut Tampil..."
+                    }
+                    FilterChip(
+                        selected = fid != null,
+                        onClick = onOpenVisibilityPicker,
+                        label = {
+                            Text(
+                                visLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
                 }
                 if (isSelected) {

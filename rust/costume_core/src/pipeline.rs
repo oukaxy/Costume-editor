@@ -572,6 +572,471 @@ fn apply_dynamic_draw_order_axis(
     mesh.draw_orders = new_orders;
 }
 
+fn bracket_axis_keys(keys: &[f32], x: f32) -> (usize, usize, f32) {
+    let n = keys.len();
+    if n <= 1 {
+        return (0, 0, 0.0);
+    }
+    let first = keys.first().copied().unwrap_or(0.0);
+    if x <= first {
+        return (0, 0, 0.0);
+    }
+    let last_idx = n - 1;
+    let last = keys.get(last_idx).copied().unwrap_or(first);
+    if x >= last {
+        return (last_idx, last_idx, 0.0);
+    }
+    for i in 0..last_idx {
+        let k0 = keys.get(i).copied().unwrap_or(0.0);
+        let k1 = keys.get(i + 1).copied().unwrap_or(k0);
+        if x >= k0 && x <= k1 {
+            let span = k1 - k0;
+            if span.abs() <= 1e-6 {
+                return (i + 1, i + 1, 0.0);
+            }
+            return (i, i + 1, ((x - k0) / span).clamp(0.0, 1.0));
+        }
+    }
+    (last_idx, last_idx, 0.0)
+}
+
+fn eval_binding_scalar(
+    axes: &[BindingAxis],
+    values: &[f32],
+    model: &Model,
+    override_param: usize,
+    override_val: f32,
+) -> f32 {
+    if values.is_empty() {
+        return 1.0;
+    }
+    if axes.is_empty() {
+        return values.first().copied().unwrap_or(1.0);
+    }
+    let mut cur: Vec<f32> = values.to_vec();
+    for ax in axes {
+        let klen = ax.keys.len().max(1);
+        if cur.len() < klen {
+            break;
+        }
+        let x = if ax.parameter as usize == override_param {
+            override_val
+        } else {
+            model
+                .parameters
+                .get(ax.parameter as usize)
+                .map(|p| p.default.clamp(p.min, p.max))
+                .unwrap_or(0.0)
+        };
+        let (i0, i1, t) = bracket_axis_keys(&ax.keys, x);
+        let mut next = Vec::with_capacity(cur.len() / klen);
+        for chunk in cur.chunks_exact(klen) {
+            let v0 = chunk.get(i0).copied().unwrap_or(1.0);
+            let v1 = chunk.get(i1).copied().unwrap_or(v0);
+            next.push(v0 + (v1 - v0) * t);
+        }
+        cur = next;
+    }
+    cur.first().copied().unwrap_or(1.0)
+}
+
+fn eval_part_chain_opacity(
+    model: &Model,
+    start_part: Option<u32>,
+    override_param: usize,
+    override_val: f32,
+) -> f32 {
+    let mut acc = 1.0f32;
+    let mut cur = start_part.map(|v| v as usize);
+    let mut hops = 0usize;
+    while let Some(pi) = cur
+        && hops < model.parts.len()
+    {
+        let Some(part) = model.parts.get(pi) else {
+            break;
+        };
+        let op = eval_binding_scalar(
+            &part.binding.axes,
+            &part.opacities,
+            model,
+            override_param,
+            override_val,
+        )
+        .clamp(0.0, 1.0);
+        acc *= op;
+        cur = part.parent_part.map(|v| v as usize);
+        hops += 1;
+    }
+    acc.clamp(0.0, 1.0)
+}
+
+fn axis_max_table(axes: &[BindingAxis], values: &[f32], target_ax_idx: usize) -> Vec<f32> {
+    let Some(target_ax) = axes.get(target_ax_idx) else {
+        return Vec::new();
+    };
+    let klen = target_ax.keys.len();
+    if klen == 0 || values.is_empty() {
+        return Vec::new();
+    }
+    let mut stride = 1usize;
+    for ax in axes.iter().take(target_ax_idx) {
+        stride = stride.saturating_mul(ax.keys.len().max(1));
+    }
+    let mut max_vals = vec![0.0f32; klen];
+    for (kf, &val) in values.iter().enumerate() {
+        let ki = (kf / stride) % klen;
+        if let Some(slot) = max_vals.get_mut(ki) {
+            *slot = slot.max(val.clamp(0.0, 1.0));
+        }
+    }
+    max_vals
+}
+
+fn is_part_or_ancestor_hidden(
+    model: &Model,
+    part_idx: usize,
+    hidden_part_ids: &[String],
+) -> bool {
+    let mut cur = Some(part_idx);
+    let mut hops = 0usize;
+    while let Some(pi) = cur
+        && hops < model.parts.len()
+    {
+        let Some(part) = model.parts.get(pi) else {
+            break;
+        };
+        if hidden_part_ids.iter().any(|h| h == &part.id) {
+            return true;
+        }
+        cur = part.parent_part.map(|v| v as usize);
+        hops += 1;
+    }
+    false
+}
+
+fn is_part_or_descendant_of(model: &Model, part: Option<u32>, ancestor_idx: usize) -> bool {
+    let mut cur = part.map(|v| v as usize);
+    let mut hops = 0usize;
+    while let Some(pi) = cur
+        && hops < model.parts.len()
+    {
+        if pi == ancestor_idx {
+            return true;
+        }
+        cur = model
+            .parts
+            .get(pi)
+            .and_then(|p| p.parent_part.map(|v| v as usize));
+        hops += 1;
+    }
+    false
+}
+
+fn apply_dynamic_opacity_axis(
+    mesh: &mut ArtMesh,
+    param_idx: usize,
+    keys: Vec<f32>,
+    opacity_factors: Vec<f32>,
+) {
+    let k_len = keys.len();
+    if k_len < 2 || opacity_factors.len() != k_len {
+        return;
+    }
+
+    if let Some(existing_ax_idx) = mesh
+        .binding
+        .axes
+        .iter()
+        .position(|ax| ax.parameter as usize == param_idx)
+    {
+        let mut stride = 1usize;
+        for ax in mesh.binding.axes.iter().take(existing_ax_idx) {
+            stride = stride.saturating_mul(ax.keys.len().max(1));
+        }
+        let ax_keys = mesh
+            .binding
+            .axes
+            .get(existing_ax_idx)
+            .map(|ax| ax.keys.clone())
+            .unwrap_or_default();
+        let ax_len = ax_keys.len().max(1);
+        for (kf, slot) in mesh.opacities.iter_mut().enumerate() {
+            let ki = (kf / stride) % ax_len;
+            let x = ax_keys.get(ki).copied().unwrap_or(0.0);
+            let factor = sample_piecewise_linear(&keys, &opacity_factors, x).clamp(0.0, 1.0);
+            *slot = (*slot * factor).clamp(0.0, 1.0);
+        }
+        return;
+    }
+
+    let old_kf = mesh.binding.keyform_count().max(1);
+    if old_kf.saturating_mul(k_len) > 512 {
+        return;
+    }
+
+    mesh.binding.axes.push(BindingAxis {
+        parameter: param_idx as u32,
+        keys,
+    });
+
+    let old_pos = mesh.positions.clone();
+    mesh.positions
+        .reserve(old_pos.len().saturating_mul(k_len.saturating_sub(1)));
+    for _ in 1..k_len {
+        mesh.positions.extend_from_slice(&old_pos);
+    }
+
+    let old_orders = mesh.draw_orders.clone();
+    mesh.draw_orders
+        .reserve(old_orders.len().saturating_mul(k_len.saturating_sub(1)));
+    for _ in 1..k_len {
+        mesh.draw_orders.extend_from_slice(&old_orders);
+    }
+
+    let old_op = mesh.opacities.clone();
+    let mut new_op = Vec::with_capacity(old_kf.saturating_mul(k_len));
+    for &factor in &opacity_factors {
+        let clamped = factor.clamp(0.0, 1.0);
+        for &base_op in &old_op {
+            new_op.push((base_op * clamped).clamp(0.0, 1.0));
+        }
+    }
+    mesh.opacities = new_op;
+}
+
+fn apply_follow_visibility(
+    orig_model: &Model,
+    model: &mut Model,
+    new_mesh_idx: usize,
+    item: &CostumeItem,
+    hidden_part_ids: &[String],
+) {
+    let Some(raw_id) = item.follow_visibility_id.as_deref() else {
+        return;
+    };
+    let fid = raw_id.trim();
+    if fid.is_empty() {
+        return;
+    }
+
+    enum VisTarget {
+        Mesh(usize),
+        Part(usize),
+    }
+
+    let target = if let Some(mi) = orig_model.art_meshes.iter().position(|m| m.id == fid) {
+        VisTarget::Mesh(mi)
+    } else if let Some(pi) = orig_model.parts.iter().position(|p| p.id == fid) {
+        VisTarget::Part(pi)
+    } else {
+        return;
+    };
+
+    let ref_part_opt: Option<usize> = match target {
+        VisTarget::Mesh(mi) => orig_model
+            .art_meshes
+            .get(mi)
+            .and_then(|m| m.parent_part.map(|v| v as usize)),
+        VisTarget::Part(pi) => Some(pi),
+    };
+
+    let inherited_part = if !item.invert_follow_visibility
+        && let Some(pi) = ref_part_opt
+        && pi < model.parts.len()
+        && !is_part_or_ancestor_hidden(orig_model, pi, hidden_part_ids)
+    {
+        Some(pi)
+    } else {
+        None
+    };
+
+    if let Some(pi) = inherited_part
+        && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
+    {
+        mesh_mut.parent_part = Some(pi as u32);
+    }
+
+    let include_part_opacities = inherited_part.is_none();
+
+    let ref_meshes: Vec<usize> = match target {
+        VisTarget::Mesh(mi) => vec![mi],
+        VisTarget::Part(pi) => orig_model
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| is_part_or_descendant_of(orig_model, m.parent_part, pi))
+            .map(|(mi, _)| mi)
+            .collect(),
+    };
+
+    let mut cand_params: HashMap<usize, Vec<f32>> = HashMap::new();
+    for &mi in &ref_meshes {
+        let Some(m) = orig_model.art_meshes.get(mi) else {
+            continue;
+        };
+        if slice_varies(&m.opacities, 0.05) {
+            for ax in &m.binding.axes {
+                cand_params
+                    .entry(ax.parameter as usize)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+    }
+
+    if include_part_opacities {
+        let mut cur = ref_part_opt;
+        let mut hops = 0usize;
+        while let Some(pi) = cur
+            && hops < orig_model.parts.len()
+        {
+            if let Some(part) = orig_model.parts.get(pi) {
+                if slice_varies(&part.opacities, 0.05) {
+                    for ax in &part.binding.axes {
+                        cand_params
+                            .entry(ax.parameter as usize)
+                            .or_default()
+                            .extend_from_slice(&ax.keys);
+                    }
+                }
+                cur = part.parent_part.map(|v| v as usize);
+            } else {
+                break;
+            }
+            hops += 1;
+        }
+    }
+
+    let mut cand_list: Vec<(usize, Vec<f32>)> = cand_params.into_iter().collect();
+    cand_list.sort_by_key(|(pi, _)| *pi);
+
+    let mut detected: Vec<(f32, usize, Vec<f32>, Vec<f32>)> = Vec::new();
+    for (pi, raw_keys) in cand_list {
+        let Some(param) = orig_model.parameters.get(pi) else {
+            continue;
+        };
+        if param.blend_shape || (param.max - param.min).abs() <= 1e-4 {
+            continue;
+        }
+        let keys = build_axis_keys(param.min, param.default, param.max, &raw_keys, 5);
+        if keys.len() < 2 {
+            continue;
+        }
+
+        let mut ops: Vec<f32> = Vec::with_capacity(keys.len());
+        match target {
+            VisTarget::Mesh(mi) => {
+                let Some(m) = orig_model.art_meshes.get(mi) else {
+                    continue;
+                };
+                for &k in &keys {
+                    let mesh_op =
+                        eval_binding_scalar(&m.binding.axes, &m.opacities, orig_model, pi, k)
+                            .clamp(0.0, 1.0);
+                    let part_op = if include_part_opacities {
+                        eval_part_chain_opacity(orig_model, m.parent_part, pi, k)
+                    } else {
+                        1.0
+                    };
+                    ops.push((mesh_op * part_op).clamp(0.0, 1.0));
+                }
+                if !slice_varies(&ops, 0.05)
+                    && let Some(ax_idx) = m
+                        .binding
+                        .axes
+                        .iter()
+                        .position(|ax| ax.parameter as usize == pi)
+                    && let Some(ax) = m.binding.axes.get(ax_idx)
+                {
+                    let max_profile = axis_max_table(&m.binding.axes, &m.opacities, ax_idx);
+                    if slice_varies(&max_profile, 0.05) {
+                        ops = keys
+                            .iter()
+                            .map(|&k| {
+                                let mop = sample_piecewise_linear(&ax.keys, &max_profile, k)
+                                    .clamp(0.0, 1.0);
+                                let pop = if include_part_opacities {
+                                    eval_part_chain_opacity(orig_model, m.parent_part, pi, k)
+                                } else {
+                                    1.0
+                                };
+                                (mop * pop).clamp(0.0, 1.0)
+                            })
+                            .collect();
+                    }
+                }
+            }
+            VisTarget::Part(part_idx) => {
+                let varying_children: Vec<usize> = ref_meshes
+                    .iter()
+                    .copied()
+                    .filter(|&mi| {
+                        orig_model.art_meshes.get(mi).is_some_and(|m| {
+                            slice_varies(&m.opacities, 0.05)
+                                && m.binding.axes.iter().any(|ax| ax.parameter as usize == pi)
+                        })
+                    })
+                    .collect();
+                for &k in &keys {
+                    let part_op = if include_part_opacities {
+                        eval_part_chain_opacity(orig_model, Some(part_idx as u32), pi, k)
+                    } else {
+                        1.0
+                    };
+                    let child_op = if varying_children.is_empty() {
+                        1.0
+                    } else {
+                        let mut vals: Vec<f32> = varying_children
+                            .iter()
+                            .filter_map(|&mi| orig_model.art_meshes.get(mi))
+                            .map(|m| {
+                                eval_binding_scalar(
+                                    &m.binding.axes,
+                                    &m.opacities,
+                                    orig_model,
+                                    pi,
+                                    k,
+                                )
+                                .clamp(0.0, 1.0)
+                            })
+                            .collect();
+                        median_f32(&mut vals).clamp(0.0, 1.0)
+                    };
+                    ops.push((part_op * child_op).clamp(0.0, 1.0));
+                }
+            }
+        }
+
+        let mut mn = f32::MAX;
+        let mut mx = f32::MIN;
+        for &v in &ops {
+            mn = mn.min(v);
+            mx = mx.max(v);
+        }
+        let swing = mx - mn;
+        if swing > 0.05 {
+            detected.push((swing, pi, keys, ops));
+        }
+    }
+
+    detected.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+
+    if item.invert_follow_visibility {
+        if let Some((_, pi, keys, ops)) = detected.into_iter().next()
+            && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
+        {
+            let inv_ops: Vec<f32> = ops.into_iter().map(|v| (1.0 - v).clamp(0.0, 1.0)).collect();
+            apply_dynamic_opacity_axis(mesh_mut, pi, keys, inv_ops);
+        }
+    } else {
+        for (_, pi, keys, ops) in detected.into_iter().take(2) {
+            if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
+                apply_dynamic_opacity_axis(mesh_mut, pi, keys, ops);
+            }
+        }
+    }
+}
+
 fn sanitize_mesh_id(model: &Model, item_id: &str) -> String {
     let mut base: String = item_id
         .chars()
@@ -1491,6 +1956,13 @@ pub fn build_modified_model(
             {
                 apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
             }
+            apply_follow_visibility(
+                orig,
+                &mut model,
+                new_mesh_idx,
+                item,
+                &project.hidden_part_ids,
+            );
         }
 
         if let Some(m) = model.art_meshes.get(new_mesh_idx) {
