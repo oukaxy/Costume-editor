@@ -2229,6 +2229,364 @@ fn reference_template_a_pose_opens_arms_and_unrotates_back_to_rest_accurately() 
     assert!((sy_l - (-450.0)).abs() < 0.25, "ARM_L shoulder pivot mismatch: ({sx_l}, {sy_l})");
 }
 
+#[test]
+fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_deformation() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, Model, Parameter,
+        Part, RotationData,
+    };
+    use costume_core::inspect::{resolve_anchor_deformer, resolve_leg_chain};
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    // === Part 1: Multi-joint left & right leg rigs (Thigh -> Knee) ===
+    let mut model = Model::new(Canvas {
+        width: 1000.0,
+        height: 2000.0,
+        origin_x: 500.0,
+        origin_y: 1000.0,
+        pixels_per_unit: 1.0,
+    });
+
+    for (id, min, max) in [
+        ("PARAM_LEG_R", -30.0f32, 30.0f32),
+        ("PARAM_KNEE_R", -30.0, 45.0),
+        ("PARAM_LEG_L", -30.0, 30.0),
+        ("PARAM_KNEE_L", -30.0, 45.0),
+    ] {
+        model.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            blend_shape: false,
+        });
+    }
+
+    for part_id in ["PartLegR", "PartLegL"] {
+        model.parts.push(Part {
+            id: part_id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![300.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+    }
+
+    let push_rot = |m: &mut Model,
+                    id: &str,
+                    part: u32,
+                    parent_def: Option<u32>,
+                    param: u32,
+                    ox: f32,
+                    oy: f32,
+                    keys: Vec<f32>| {
+        let angles = keys.clone();
+        let n = keys.len();
+        m.deformers.push(Deformer {
+            id: id.into(),
+            parent_part: Some(part),
+            parent_deformer: parent_def,
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: param,
+                    keys,
+                }],
+                curves: Vec::new(),
+            },
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0; n],
+                angles,
+                origins_x: vec![ox; n],
+                origins_y: vec![oy; n],
+                scales: vec![1.0; n],
+                reflect_x: vec![false; n],
+                reflect_y: vec![false; n],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+    };
+
+    // Deformer 0 -> 1: Screen-left leg (LegR) at x = -80
+    push_rot(&mut model, "DeformerThighR", 0, None, 0, -80.0, 0.0, vec![-30.0, 0.0, 30.0]);
+    push_rot(&mut model, "DeformerKneeR", 0, Some(0), 1, 0.0, -100.0, vec![-30.0, 0.0, 45.0]);
+    // Deformer 2 -> 3: Screen-right leg (LegL) at x = +80
+    push_rot(&mut model, "DeformerThighL", 1, None, 2, 80.0, 0.0, vec![-30.0, 0.0, 30.0]);
+    push_rot(&mut model, "DeformerKneeL", 1, Some(2), 3, 0.0, -100.0, vec![-30.0, 0.0, 45.0]);
+
+    for (mesh_id, part_idx, def_idx) in [("BaseShinR", 0u32, 1u32), ("BaseShinL", 1u32, 3u32)] {
+        model.art_meshes.push(ArtMesh {
+            id: mesh_id.into(),
+            parent_part: Some(part_idx),
+            parent_deformer: Some(def_idx),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![300.0],
+            positions: vec![-12.0, 0.0, 12.0, 0.0, 0.0, -100.0],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    }
+
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::LegR), Some(0));
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::LegL), Some(2));
+    let chain_r = resolve_leg_chain(&model, &AttachTarget::LegR);
+    assert_eq!(chain_r.top_deformer, Some(0));
+    assert!(chain_r.joints.contains(&0) && chain_r.joints.contains(&1));
+    assert!(!chain_r.joints.contains(&2) && !chain_r.joints.contains(&3));
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize multi-joint leg base moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("sock_r".into(), (60u32, 200u32, vec![255u8; 60 * 200 * 4]));
+    let project = CostumeProject {
+        id: "leg_bend_test".into(),
+        name: "Leg Bend Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "sock_r".into(),
+            name: "Sock R".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -80.0,
+                center_y: -100.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::LegR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Dense,
+            draw_order_anchor: DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build multi-joint leg model");
+    let sock_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export multi-joint leg moc3");
+    let reparsed = from_moc3(&exported).expect("reparse multi-joint leg moc3");
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    puppet.update();
+    let rest_pos = puppet.mesh_geometry(sock_idx).expect("rest sock geom").positions.to_vec();
+    let vcount = rest_pos.len() / 2;
+    let top_vi = (0..vcount)
+        .max_by(|&a, &b| rest_pos[a * 2 + 1].total_cmp(&rest_pos[b * 2 + 1]))
+        .expect("top vertex");
+    let bot_vi = (0..vcount)
+        .min_by(|&a, &b| rest_pos[a * 2 + 1].total_cmp(&rest_pos[b * 2 + 1]))
+        .expect("bottom vertex");
+    let rest_top = (rest_pos[top_vi * 2], rest_pos[top_vi * 2 + 1]);
+    let rest_bot = (rest_pos[bot_vi * 2], rest_pos[bot_vi * 2 + 1]);
+
+    // Bending right knee (PARAM_KNEE_R = 45) keeps top of sock anchored at thigh and swings ankle strongly!
+    puppet.set_value(1, 45.0);
+    puppet.update();
+    let bent_pos = puppet.mesh_geometry(sock_idx).expect("bent sock geom").positions.to_vec();
+    let top_disp = (bent_pos[top_vi * 2] - rest_top.0).hypot(bent_pos[top_vi * 2 + 1] - rest_top.1);
+    let bot_disp = (bent_pos[bot_vi * 2] - rest_bot.0).hypot(bent_pos[bot_vi * 2 + 1] - rest_bot.1);
+    assert!(top_disp < 8.0, "Thigh top of sock should stay anchored when knee bends, got {top_disp}");
+    assert!(bot_disp > 40.0, "Ankle bottom of sock should swing with knee bend, got {bot_disp}");
+
+    // Moving opposite leg (PARAM_LEG_L = 30, PARAM_KNEE_L = 45) must NOT move sock_r at all!
+    puppet.set_value(1, 0.0);
+    puppet.set_value(2, 30.0);
+    puppet.set_value(3, 45.0);
+    puppet.update();
+    let opp_pos = puppet.mesh_geometry(sock_idx).expect("opp leg sock geom").positions.to_vec();
+    let opp_disp = (opp_pos[bot_vi * 2] - rest_bot.0).hypot(opp_pos[bot_vi * 2 + 1] - rest_bot.1);
+    assert!(opp_disp < 0.5, "Opposite leg motion must not move LegR sock, got {opp_disp}");
+
+    // === Part 2: Shared PartFoot with direct vertex-bound leg motion (IDW side isolation) ===
+    let mut shared_model = Model::new(Canvas {
+        width: 1000.0,
+        height: 2000.0,
+        origin_x: 500.0,
+        origin_y: 1000.0,
+        pixels_per_unit: 1.0,
+    });
+    shared_model.parameters.push(Parameter {
+        id: "PARAM_STRETCH".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        blend_shape: false,
+    });
+    shared_model.parts.push(Part {
+        id: "PartFoot".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![300.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    // Two legs inside one shared PartFoot: left-of-screen leg shifts -35px on stretch, right-of-screen shifts +45px
+    let make_direct_leg = |id: &str, cx: f32, shift_x: f32| ArtMesh {
+        id: id.into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 4,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        opacities: vec![1.0, 1.0],
+        draw_orders: vec![300.0, 300.0],
+        positions: vec![
+            // keyform 0 (rest)
+            cx - 25.0, -50.0, cx + 25.0, -50.0, cx + 25.0, -250.0, cx - 25.0, -250.0,
+            // keyform 1 (PARAM_STRETCH = 1.0)
+            cx - 25.0 + shift_x, -50.0, cx + 25.0 + shift_x, -50.0, cx + 25.0 + shift_x, -250.0, cx - 25.0 + shift_x, -250.0,
+        ],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    };
+    shared_model.art_meshes.push(make_direct_leg("ArtMeshFoot01", -70.0, -35.0));
+    shared_model.art_meshes.push(make_direct_leg("ArtMeshFoot02", 70.0, 45.0));
+
+    let shared_moc = ayatsuri_import::to_moc3(&shared_model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize shared PartFoot moc3");
+    let mut shared_rgba = std::collections::HashMap::new();
+    shared_rgba.insert("left_sock".into(), (48u32, 160u32, vec![255u8; 48 * 160 * 4]));
+    shared_rgba.insert("right_sock".into(), (48u32, 160u32, vec![255u8; 48 * 160 * 4]));
+
+    let shared_proj = CostumeProject {
+        id: "shared_foot_idw".into(),
+        name: "Shared Foot IDW".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![
+            CostumeItem {
+                id: "left_sock".into(),
+                name: "Left Screen Sock".into(),
+                source_png_path: String::new(),
+                visible: true,
+                transform: ItemTransform {
+                    center_x: -70.0,
+                    center_y: -150.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_deg: 0.0,
+                },
+                attach_target: AttachTarget::LegR,
+                target_deformer_id: None,
+                mesh_preset: MeshPreset::Standard,
+                draw_order_anchor: DrawOrderAnchor::default(),
+                opacity: 1.0,
+                blend_mode: ItemBlendMode::Normal,
+                mirror_x: false,
+                follow_visibility_id: None,
+                invert_follow_visibility: false,
+            },
+            CostumeItem {
+                id: "right_sock".into(),
+                name: "Right Screen Sock".into(),
+                source_png_path: String::new(),
+                visible: true,
+                transform: ItemTransform {
+                    center_x: 70.0,
+                    center_y: -150.0,
+                    scale_x: 1.0,
+                    scale_y: 1.0,
+                    rotation_deg: 0.0,
+                },
+                attach_target: AttachTarget::LegL,
+                target_deformer_id: None,
+                mesh_preset: MeshPreset::Standard,
+                draw_order_anchor: DrawOrderAnchor::default(),
+                opacity: 1.0,
+                blend_mode: ItemBlendMode::Normal,
+                mirror_x: false,
+                follow_visibility_id: None,
+                invert_follow_visibility: false,
+            },
+        ],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let shared_mod =
+        costume_core::pipeline::build_modified_model(&shared_moc, 1, &shared_proj, &shared_rgba)
+            .expect("build shared PartFoot model");
+    let sock_r_idx = 2usize;
+    let sock_l_idx = 3usize;
+    let mut sp = ayatsuri_core::Puppet::new(shared_mod.model);
+    sp.update();
+    let mean_x = |p: &ayatsuri_core::Puppet, mi: usize| -> f32 {
+        let pos = &p.mesh_geometry(mi).expect("mesh geom").positions;
+        let xs: Vec<f32> = pos.chunks_exact(2).map(|c| c[0]).collect();
+        xs.iter().sum::<f32>() / xs.len() as f32
+    };
+    let rest_r_x = mean_x(&sp, sock_r_idx);
+    let rest_l_x = mean_x(&sp, sock_l_idx);
+
+    sp.set_value(0, 1.0);
+    sp.update();
+    let dx_r = mean_x(&sp, sock_r_idx) - rest_r_x;
+    let dx_l = mean_x(&sp, sock_l_idx) - rest_l_x;
+    assert!(dx_r < -25.0, "LegR sock on shared PartFoot should follow left-side -35px shift, got {dx_r}");
+    assert!(dx_l > 30.0, "LegL sock on shared PartFoot should follow right-side +45px shift, got {dx_l}");
+}
+
+
 
 
 

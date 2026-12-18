@@ -896,7 +896,77 @@ class ProjectRepositoryTest {
         assertEquals(-150f, txSkirt.centerY, 0.01f)
         assertEquals(0f, txSkirt.rotationDeg, 0.001f)
     }
+
+    @Test
+    fun legSideTargetsSerializeMirrorSwapAndResolvePartsCleanly() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val sockR = CostumeItem(
+            id = "sock_r",
+            name = "Kaos Kaki Kiri",
+            sourcePngPath = "/tmp/sock_r.png",
+            transform = ItemTransform(centerX = -80f, centerY = -400f, scaleX = 1f, scaleY = 1f, rotationDeg = 8f),
+            attachTarget = AttachTarget.LEG_R,
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.AFTER, "PartFootR", 300f)
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), sockR)
+        assertTrue(encoded.contains("\"LEG_R\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(AttachTarget.LEG_R, decoded.attachTarget)
+
+        // Legacy LEG target still deserializes seamlessly for backward compatibility
+        val legacyDecoded = json.decodeFromString(
+            CostumeItem.serializer(),
+            encoded.replace("\"LEG_R\"", "\"LEG\"")
+        )
+        assertEquals(AttachTarget.LEG, legacyDecoded.attachTarget)
+
+        val partFootR = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 0, id = "PartFootR", visible = true, meshCount = 1, minDrawOrder = 290f, maxDrawOrder = 310f, centerX = -80f, centerY = -400f
+        )
+        val partFootL = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 1, id = "PartFootL", visible = true, meshCount = 1, minDrawOrder = 290f, maxDrawOrder = 310f, centerX = 80f, centerY = -400f
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = listOf(partFootR, partFootL),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(sockR, summary, "sock_l")
+        assertEquals(AttachTarget.LEG_L, mirrored.attachTarget)
+        assertEquals("PartFootL", mirrored.drawOrderAnchor.partId)
+        assertEquals(80f, mirrored.transform.centerX, 0.001f)
+        assertEquals(-8f, mirrored.transform.rotationDeg, 0.001f)
+
+        // Full costume splitter maps LEG_R -> AttachTarget.LEG_R & LEG_L -> AttachTarget.LEG_L
+        assertEquals(AttachTarget.LEG_R, com.ecosystemku.costumestudio.ui.CostumeZone.LEG_R.attachTarget)
+        assertEquals(AttachTarget.LEG_L, com.ecosystemku.costumestudio.ui.CostumeZone.LEG_L.attachTarget)
+        assertEquals(
+            "PartFootR",
+            com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(
+                com.ecosystemku.costumestudio.ui.CostumeZone.LEG_R,
+                summary
+            ).partId
+        )
+        assertEquals(
+            "PartFootL",
+            com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(
+                com.ecosystemku.costumestudio.ui.CostumeZone.LEG_L,
+                summary
+            ).partId
+        )
+        assertEquals("PartFootR", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(sockR, summary)?.id)
+        assertEquals("PartFootL", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(mirrored, summary)?.id)
+
+        // UI labels cover leg/knee/foot parameters cleanly
+        assertEquals("Lutut Kiri Layar", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_KNEE_R"))
+        assertEquals("Kaki Kanan Layar", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_LEG_L"))
+    }
 }
+
 
 
 

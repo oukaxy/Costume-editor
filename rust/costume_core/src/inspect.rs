@@ -328,6 +328,8 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         ("ARM_L", AttachTarget::ArmL),
         ("ARM_R", AttachTarget::ArmR),
         ("LEG", AttachTarget::Leg),
+        ("LEG_L", AttachTarget::LegL),
+        ("LEG_R", AttachTarget::LegR),
         ("ROOT", AttachTarget::Root),
     ] {
         resolved_anchors.insert(key.to_string(), resolve_anchor_deformer(model, &target));
@@ -354,6 +356,15 @@ pub struct ArmRigChain {
     pub top_deformer: Option<usize>,
     pub joints: Vec<usize>,
     pub arm_part: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct LegRigChain {
+    pub top_deformer: Option<usize>,
+    pub joints: Vec<usize>,
+    pub leg_parts: Vec<usize>,
+    /// `Some(false)` = screen-left leg (`LegR`), `Some(true)` = screen-right leg (`LegL`), `None` = both (`Leg`).
+    pub side_is_left: Option<bool>,
 }
 
 pub fn resolve_anchor_deformer(model: &Model, target: &AttachTarget) -> Option<usize> {
@@ -599,6 +610,126 @@ pub fn resolve_anchor_with_custom(
             )
         })
         .or_else(|| resolve_anchor_deformer(model, &AttachTarget::Body)),
+        AttachTarget::LegR => find_best_deformer_opts(
+            model,
+            &FindDeformerOpts {
+                param_tokens: &[
+                    "paramlegr",
+                    "paramfootr",
+                    "paramthighr",
+                    "paramkneer",
+                    "paramcalfr",
+                    "paramankler",
+                    "paramrightleg",
+                    "paramrightfoot",
+                ],
+                prefer_part_tokens: &[
+                    "legr",
+                    "footr",
+                    "thighr",
+                    "kneer",
+                    "calfr",
+                    "ankler",
+                    "shoer",
+                    "sockr",
+                    "rightleg",
+                    "rightfoot",
+                    "rleg",
+                    "rfoot",
+                ],
+                avoid_part_tokens: &[
+                    "legl",
+                    "footl",
+                    "thighl",
+                    "kneel",
+                    "calfl",
+                    "anklel",
+                    "shoel",
+                    "sockl",
+                    "leftleg",
+                    "leftfoot",
+                    "lleg",
+                    "lfoot",
+                    "arm",
+                    "hand",
+                    "head",
+                    "face",
+                    "eye",
+                    "brow",
+                    "mouth",
+                    "cheek",
+                    "hair",
+                    "neck",
+                    "expression",
+                    "upperbody",
+                ],
+                require_param_hit: false,
+                require_part_or_id_hit: true,
+                prefer_rotation: true,
+                prefer_wide_warp: false,
+            },
+        )
+        .or_else(|| resolve_anchor_deformer(model, &AttachTarget::Leg)),
+        AttachTarget::LegL => find_best_deformer_opts(
+            model,
+            &FindDeformerOpts {
+                param_tokens: &[
+                    "paramlegl",
+                    "paramfootl",
+                    "paramthighl",
+                    "paramkneel",
+                    "paramcalfl",
+                    "paramanklel",
+                    "paramleftleg",
+                    "paramleftfoot",
+                ],
+                prefer_part_tokens: &[
+                    "legl",
+                    "footl",
+                    "thighl",
+                    "kneel",
+                    "calfl",
+                    "anklel",
+                    "shoel",
+                    "sockl",
+                    "leftleg",
+                    "leftfoot",
+                    "lleg",
+                    "lfoot",
+                ],
+                avoid_part_tokens: &[
+                    "legr",
+                    "footr",
+                    "thighr",
+                    "kneer",
+                    "calfr",
+                    "ankler",
+                    "shoer",
+                    "sockr",
+                    "rightleg",
+                    "rightfoot",
+                    "rleg",
+                    "rfoot",
+                    "arm",
+                    "hand",
+                    "head",
+                    "face",
+                    "eye",
+                    "brow",
+                    "mouth",
+                    "cheek",
+                    "hair",
+                    "neck",
+                    "expression",
+                    "upperbody",
+                ],
+                require_param_hit: false,
+                require_part_or_id_hit: true,
+                prefer_rotation: true,
+                prefer_wide_warp: false,
+            },
+        )
+        .or_else(|| resolve_anchor_deformer(model, &AttachTarget::Leg)),
     }
 }
 
@@ -991,6 +1122,323 @@ pub fn resolve_arm_chain(model: &Model, target: &AttachTarget) -> ArmRigChain {
         top_deformer,
         joints: candidates,
         arm_part,
+    }
+}
+
+pub fn resolve_leg_chain(model: &Model, target: &AttachTarget) -> LegRigChain {
+    let side_is_left = match target {
+        AttachTarget::LegL => Some(true),
+        AttachTarget::LegR => Some(false),
+        AttachTarget::Leg => None,
+        _ => return LegRigChain::default(),
+    };
+
+    const LEG_R_TOKENS: &[&str] = &[
+        "legr",
+        "footr",
+        "thighr",
+        "kneer",
+        "calfr",
+        "ankler",
+        "shoer",
+        "sockr",
+        "rightleg",
+        "rightfoot",
+        "rleg",
+        "rfoot",
+        "rthigh",
+        "rknee",
+    ];
+    const LEG_L_TOKENS: &[&str] = &[
+        "legl",
+        "footl",
+        "thighl",
+        "kneel",
+        "calfl",
+        "anklel",
+        "shoel",
+        "sockl",
+        "leftleg",
+        "leftfoot",
+        "lleg",
+        "lfoot",
+        "lthigh",
+        "lknee",
+    ];
+    const SHARED_LEG_TOKENS: &[&str] = &[
+        "foot", "leg", "thigh", "calf", "knee", "ankle", "shoe", "sock", "boot", "stocking",
+    ];
+    const LEG_R_PARAM_TOKENS: &[&str] = &[
+        "paramlegr",
+        "paramfootr",
+        "paramthighr",
+        "paramkneer",
+        "paramcalfr",
+        "paramankler",
+        "paramrightleg",
+        "paramrightfoot",
+    ];
+    const LEG_L_PARAM_TOKENS: &[&str] = &[
+        "paramlegl",
+        "paramfootl",
+        "paramthighl",
+        "paramkneel",
+        "paramcalfl",
+        "paramanklel",
+        "paramleftleg",
+        "paramleftfoot",
+    ];
+    const SHARED_LEG_PARAM_TOKENS: &[&str] = &[
+        "paramleg",
+        "paramfoot",
+        "paramthigh",
+        "paramknee",
+        "paramcalf",
+        "paramankle",
+    ];
+
+    let (side_tokens, opp_tokens, side_param_tokens): (&[&str], &[&str], &[&str]) =
+        match side_is_left {
+            Some(true) => (LEG_L_TOKENS, LEG_R_TOKENS, LEG_L_PARAM_TOKENS),
+            Some(false) => (LEG_R_TOKENS, LEG_L_TOKENS, LEG_R_PARAM_TOKENS),
+            None => (SHARED_LEG_TOKENS, &[], SHARED_LEG_PARAM_TOKENS),
+        };
+
+    let mut side_parts: Vec<usize> = Vec::new();
+    let mut shared_parts: Vec<usize> = Vec::new();
+    for (pi, part) in model.parts.iter().enumerate() {
+        let pid = normalize_id(&part.id);
+        if opp_tokens.iter().any(|t| pid.contains(t)) {
+            continue;
+        }
+        if side_is_left.is_some() && side_tokens.iter().any(|t| pid.contains(t)) {
+            side_parts.push(pi);
+        } else if SHARED_LEG_TOKENS.iter().any(|t| pid.contains(t)) {
+            shared_parts.push(pi);
+        }
+    }
+    let leg_parts = if !side_parts.is_empty() {
+        side_parts
+    } else {
+        shared_parts
+    };
+
+    let primary = resolve_anchor_deformer(model, target);
+    if model.deformers.is_empty() {
+        return LegRigChain {
+            top_deformer: primary,
+            joints: Vec::new(),
+            leg_parts,
+            side_is_left,
+        };
+    }
+
+    let mut def_part_ids: Vec<HashSet<String>> = vec![HashSet::new(); model.deformers.len()];
+    let mut def_part_indices: Vec<HashSet<usize>> = vec![HashSet::new(); model.deformers.len()];
+    for m in &model.art_meshes {
+        let Some(pi) = m.parent_part.map(|v| v as usize) else {
+            continue;
+        };
+        let Some(part_name) = model.parts.get(pi).map(|p| normalize_id(&p.id)) else {
+            continue;
+        };
+        let mut at = m.parent_deformer;
+        let mut hops = 0usize;
+        while let Some(di) = at
+            && hops < model.deformers.len()
+        {
+            if let Some(set) = def_part_ids.get_mut(di as usize) {
+                set.insert(part_name.clone());
+            }
+            if let Some(idx_set) = def_part_indices.get_mut(di as usize) {
+                idx_set.insert(pi);
+            }
+            at = model
+                .deformers
+                .get(di as usize)
+                .and_then(|d| d.parent_deformer);
+            hops += 1;
+        }
+    }
+
+    let param_norm: Vec<String> = model
+        .parameters
+        .iter()
+        .map(|p| normalize_id(&p.id))
+        .collect();
+
+    let ancestors_root_to_self = |start: usize| -> Vec<usize> {
+        let mut chain = Vec::new();
+        let mut cur = Some(start);
+        let mut hops = 0usize;
+        while let Some(di) = cur
+            && hops < model.deformers.len()
+        {
+            chain.push(di);
+            cur = model
+                .deformers
+                .get(di)
+                .and_then(|d| d.parent_deformer.map(|p| p as usize));
+            hops += 1;
+        }
+        chain.reverse();
+        chain
+    };
+
+    let mut depth = vec![0usize; model.deformers.len()];
+    for (i, slot) in depth.iter_mut().enumerate() {
+        *slot = ancestors_root_to_self(i).len().saturating_sub(1);
+    }
+
+    let mut candidates: Vec<usize> = Vec::new();
+    for (di, def) in model.deformers.iter().enumerate() {
+        if !def.visible || !def.enabled {
+            continue;
+        }
+        let did = normalize_id(&def.id);
+        let has_opp_param = def.binding.axes.iter().any(|ax| {
+            param_norm
+                .get(ax.parameter as usize)
+                .is_some_and(|pid| opp_tokens.iter().any(|t| pid.contains(t)))
+        });
+        let subtree_has_opp = def_part_ids
+            .get(di)
+            .is_some_and(|set| set.iter().any(|p| opp_tokens.iter().any(|t| p.contains(t))));
+        if has_opp_param || subtree_has_opp {
+            continue;
+        }
+
+        let is_primary = Some(di) == primary;
+        let has_motion_axis = def.binding.axes.iter().any(|ax| {
+            let is_motion = model
+                .parameters
+                .get(ax.parameter as usize)
+                .is_some_and(|p| !p.blend_shape);
+            is_motion
+                && param_norm
+                    .get(ax.parameter as usize)
+                    .is_some_and(|pid| !is_non_motion_arm_param(pid))
+        });
+        if !has_motion_axis && !is_primary {
+            continue;
+        }
+
+        let has_side_param = def.binding.axes.iter().any(|ax| {
+            let is_motion = model
+                .parameters
+                .get(ax.parameter as usize)
+                .is_some_and(|p| !p.blend_shape);
+            is_motion
+                && param_norm.get(ax.parameter as usize).is_some_and(|pid| {
+                    !is_non_motion_arm_param(pid)
+                        && side_param_tokens
+                            .iter()
+                            .any(|tok| pid == tok || pid.starts_with(tok))
+                })
+        });
+        let owns_this_leg = def_part_indices
+            .get(di)
+            .is_some_and(|s| leg_parts.iter().any(|lp| s.contains(lp)))
+            || def_part_ids.get(di).is_some_and(|s| {
+                s.iter()
+                    .any(|p| side_tokens.iter().any(|t| p.contains(t)))
+            });
+
+        let has_opp_id = opp_tokens.iter().any(|t| did.contains(t));
+        if has_opp_id && !has_side_param && !owns_this_leg && !is_primary {
+            continue;
+        }
+
+        let anc_chain = ancestors_root_to_self(di);
+        let under_primary = primary.is_some_and(|p| anc_chain.contains(&p));
+        let has_side_name = !has_opp_id && side_tokens.iter().any(|t| did.contains(t));
+        let subtree_has_non_leg = def_part_ids.get(di).is_some_and(|s| {
+            s.iter()
+                .any(|p| !SHARED_LEG_TOKENS.iter().any(|t| p.contains(t)))
+        });
+
+        let keep = is_primary
+            || (under_primary && (owns_this_leg || has_side_param || has_side_name))
+            || (!subtree_has_non_leg && (owns_this_leg || has_side_param || has_side_name))
+            || (has_side_param && !subtree_has_non_leg);
+        if keep {
+            candidates.push(di);
+        }
+    }
+
+    if let Some(p) = primary {
+        if !candidates.contains(&p) {
+            candidates.push(p);
+        }
+        let p_ancs = ancestors_root_to_self(p);
+        let has_descendant_joint = candidates
+            .iter()
+            .any(|&c| c != p && ancestors_root_to_self(c).contains(&p));
+        if has_descendant_joint {
+            candidates.retain(|&c| c == p || ancestors_root_to_self(c).contains(&p));
+        } else if p_ancs.len() > 1 {
+            candidates.retain(|&c| {
+                if c == p {
+                    return true;
+                }
+                let c_ancs = ancestors_root_to_self(c);
+                c_ancs.contains(&p) || p_ancs.iter().any(|a| *a != c && c_ancs.contains(a))
+            });
+        }
+
+        let rot_count = candidates
+            .iter()
+            .filter(|&&c| {
+                model
+                    .deformers
+                    .get(c)
+                    .is_some_and(|d| matches!(d.kind, DeformerKind::Rotation(_)))
+            })
+            .count();
+        if rot_count >= 2 {
+            let snapshot = candidates.clone();
+            candidates.retain(|&c| {
+                if c == p {
+                    return true;
+                }
+                match model.deformers.get(c) {
+                    Some(def) if !matches!(def.kind, DeformerKind::Warp(_)) => true,
+                    Some(_) => snapshot
+                        .iter()
+                        .any(|&other| other != c && ancestors_root_to_self(other).contains(&c)),
+                    None => false,
+                }
+            });
+        }
+    }
+
+    candidates.sort_by_key(|&di| (depth.get(di).copied().unwrap_or(0), di));
+    candidates.dedup();
+    candidates.truncate(6);
+
+    let top_deformer = if let Some(&first) = candidates.first() {
+        let first_path = ancestors_root_to_self(first);
+        let mut lca = None;
+        for &anc in &first_path {
+            if candidates
+                .iter()
+                .all(|&c| ancestors_root_to_self(c).contains(&anc))
+            {
+                lca = Some(anc);
+            } else {
+                break;
+            }
+        }
+        lca.or(primary)
+    } else {
+        primary
+    };
+
+    LegRigChain {
+        top_deformer,
+        joints: candidates,
+        leg_parts,
+        side_is_left,
     }
 }
 

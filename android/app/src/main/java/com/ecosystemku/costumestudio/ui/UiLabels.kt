@@ -122,6 +122,22 @@ private val EXACT_PARAM_LABELS = mapOf(
     "paramhandlrotate" to "Tangan Kanan Layar",
     "param_hand_l" to "Tangan Kanan Layar",
     "paramhandl" to "Tangan Kanan Layar",
+    "param_leg_r" to "Kaki Kiri Layar",
+    "paramlegr" to "Kaki Kiri Layar",
+    "param_leg_r_rotate" to "Kaki Kiri Layar",
+    "paramlegrrotate" to "Kaki Kiri Layar",
+    "param_leg_l" to "Kaki Kanan Layar",
+    "paramlegl" to "Kaki Kanan Layar",
+    "param_leg_l_rotate" to "Kaki Kanan Layar",
+    "paramleglrotate" to "Kaki Kanan Layar",
+    "param_knee_r" to "Lutut Kiri Layar",
+    "paramkneer" to "Lutut Kiri Layar",
+    "param_knee_l" to "Lutut Kanan Layar",
+    "paramkneel" to "Lutut Kanan Layar",
+    "param_foot_r" to "Telapak Kaki Kiri Layar",
+    "paramfootr" to "Telapak Kaki Kiri Layar",
+    "param_foot_l" to "Telapak Kaki Kanan Layar",
+    "paramfootl" to "Telapak Kaki Kanan Layar",
     "param_eye_r_open" to "Kedip Mata Kiri Layar",
     "parameyeropen" to "Kedip Mata Kiri Layar",
     "param_eye_l_open" to "Kedip Mata Kanan Layar",
@@ -321,13 +337,13 @@ fun friendlyDeformerName(deformer: DeformerInfo): String {
     val paramCompact = deformer.boundParams.map { it.lowercase().replace(Regex("[^a-z0-9]"), "") }
 
     // Detect copy-pasted opposite-side IDs (e.g. `B_ARM_R_71` bound to `PARAM_SHOULDER_L_ROTATE`)
-    val idSaysRight = rawLower.contains("_r_") || rawLower.endsWith("_r") || rawLower.contains("arm_r")
-    val idSaysLeft = rawLower.contains("_l_") || rawLower.endsWith("_l") || rawLower.contains("arm_l")
+    val idSaysRight = rawLower.contains("_r_") || rawLower.endsWith("_r") || rawLower.contains("arm_r") || rawLower.contains("leg_r") || rawLower.contains("foot_r")
+    val idSaysLeft = rawLower.contains("_l_") || rawLower.endsWith("_l") || rawLower.contains("arm_l") || rawLower.contains("leg_l") || rawLower.contains("foot_l")
     val paramsSayLeft = paramCompact.any {
-        it.contains("shoulderl") || it.contains("arml") || it.contains("handl")
+        it.contains("shoulderl") || it.contains("arml") || it.contains("handl") || it.contains("legl") || it.contains("footl") || it.contains("kneel") || it.contains("thighl")
     }
     val paramsSayRight = paramCompact.any {
-        it.contains("shoulderr") || it.contains("armr") || it.contains("handr")
+        it.contains("shoulderr") || it.contains("armr") || it.contains("handr") || it.contains("legr") || it.contains("footr") || it.contains("kneer") || it.contains("thighr")
     }
     val sideConflict = (idSaysRight && paramsSayLeft) || (idSaysLeft && paramsSayRight)
 

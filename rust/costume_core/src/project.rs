@@ -9,6 +9,8 @@ pub enum AttachTarget {
     ArmL,
     ArmR,
     Leg,
+    LegL,
+    LegR,
     Root,
     Custom,
 }

@@ -863,6 +863,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
             AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
             AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+            AttachTarget.LEG_R -> listOf("PartFootR", "PartLegR", "FootR", "LegR", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
+            AttachTarget.LEG_L -> listOf("PartFootL", "PartLegL", "FootL", "LegL", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
             AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
             else -> listOf("PartUpperBody", "UpperBody", "Body")
         }
@@ -1744,6 +1746,8 @@ internal fun mirrorCostumeItem(
     val swappedTarget = when (item.attachTarget) {
         AttachTarget.ARM_R -> AttachTarget.ARM_L
         AttachTarget.ARM_L -> AttachTarget.ARM_R
+        AttachTarget.LEG_R -> AttachTarget.LEG_L
+        AttachTarget.LEG_L -> AttachTarget.LEG_R
         else -> item.attachTarget
     }
 
@@ -1850,6 +1854,8 @@ internal fun resolveTargetPartForItem(
         AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
         AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
         AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+        AttachTarget.LEG_R -> listOf("PartFootR", "PartLegR", "FootR", "LegR", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
+        AttachTarget.LEG_L -> listOf("PartFootL", "PartLegL", "FootL", "LegL", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
         AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
         else -> listOf("PartUpperBody", "UpperBody", "Body")
     }

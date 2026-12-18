@@ -61,14 +61,14 @@ enum class CostumeZone(
         id = 6,
         label = "Kaki Kiri Layar",
         shortLabel = "Kaki Kiri",
-        attachTarget = AttachTarget.LEG,
+        attachTarget = AttachTarget.LEG_R,
         argbColor = 0xFF9CCC65.toInt()
     ),
     LEG_L(
         id = 7,
         label = "Kaki Kanan Layar",
         shortLabel = "Kaki Kanan",
-        attachTarget = AttachTarget.LEG,
+        attachTarget = AttachTarget.LEG_L,
         argbColor = 0xFF26C6DA.toInt()
     ),
     SKIP(
@@ -525,8 +525,17 @@ fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): Draw
             if (pid != null) DrawOrderAnchor(DrawAnchorSide.AFTER, pid, 460f)
             else DrawOrderAnchor(DrawAnchorSide.EXACT, null, 460f)
         }
-        CostumeZone.LEG_R, CostumeZone.LEG_L -> {
-            val footPid = findPart("PartFoot", "PartLeg", "Foot", "Leg")
+        CostumeZone.LEG_R -> {
+            val footPid = findPart("PartFootR", "PartLegR", "FootR", "LegR", "PartFoot", "PartLeg", "Foot", "Leg")
+            val skirtPid = findPart("PartLowerBody", "PartSkirt", "LowerBody", "Skirt")
+            when {
+                footPid != null -> DrawOrderAnchor(DrawAnchorSide.AFTER, footPid, 300f)
+                skirtPid != null -> DrawOrderAnchor(DrawAnchorSide.BEFORE, skirtPid, 300f)
+                else -> DrawOrderAnchor(DrawAnchorSide.EXACT, null, 300f)
+            }
+        }
+        CostumeZone.LEG_L -> {
+            val footPid = findPart("PartFootL", "PartLegL", "FootL", "LegL", "PartFoot", "PartLeg", "Foot", "Leg")
             val skirtPid = findPart("PartLowerBody", "PartSkirt", "LowerBody", "Skirt")
             when {
                 footPid != null -> DrawOrderAnchor(DrawAnchorSide.AFTER, footPid, 300f)

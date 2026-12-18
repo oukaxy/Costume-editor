@@ -1136,7 +1136,9 @@ private fun ItemRowCard(
                     AttachTarget.NECK to "Leher",
                     AttachTarget.ARM_R to "Lgn Kiri Layar",
                     AttachTarget.ARM_L to "Lgn Kanan Layar",
-                    AttachTarget.LEG to "Kaki",
+                    AttachTarget.LEG_R to "Kaki Kiri Layar",
+                    AttachTarget.LEG_L to "Kaki Kanan Layar",
+                    AttachTarget.LEG to "Kedua Kaki",
                     AttachTarget.ROOT to "Diam"
                 ).forEach { (target, label) ->
                     FilterChip(

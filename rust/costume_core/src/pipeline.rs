@@ -17,6 +17,7 @@ use crate::CoreError;
 use crate::atlas::{AtlasInput, decode_and_normalize_image, pack_atlas};
 use crate::inspect::{
     is_non_motion_arm_param, normalize_id, resolve_anchor_with_custom, resolve_arm_chain,
+    resolve_leg_chain,
 };
 use crate::project::{
     AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, ItemBlendMode, MeshPreset,
@@ -2018,6 +2019,679 @@ fn try_bake_arm_binding(
     })
 }
 
+fn is_motion_leg_mesh_param(param_id: &str, side_is_left: Option<bool>) -> bool {
+    let norm = normalize_id(param_id);
+    if is_non_motion_arm_param(&norm) {
+        return false;
+    }
+    let opp_tokens: &[&str] = match side_is_left {
+        Some(true) => &[
+            "legr", "footr", "thighr", "kneer", "calfr", "ankler", "rightleg", "rightfoot",
+        ],
+        Some(false) => &[
+            "legl", "footl", "thighl", "kneel", "calfl", "anklel", "leftleg", "leftfoot",
+        ],
+        None => &[],
+    };
+    if opp_tokens.iter().any(|tok| norm.contains(tok)) {
+        return false;
+    }
+    let non_leg_tokens = [
+        "eye", "mouth", "brow", "hair", "cheek", "tear", "sweat", "face", "head", "arm", "hand",
+        "shoulder", "sholder", "elbow", "wrist", "bust", "bast", "ribbon", "frill", "fluffy",
+        "necklace",
+    ];
+    if non_leg_tokens.iter().any(|tok| norm.contains(tok)) {
+        return false;
+    }
+    [
+        "leg",
+        "foot",
+        "thigh",
+        "knee",
+        "calf",
+        "ankle",
+        "hip",
+        "waist",
+        "lowerbody",
+        "bodyangle",
+        "stretch",
+        "pos",
+        "breath",
+    ]
+    .iter()
+    .any(|tok| norm.contains(tok))
+}
+
+fn try_bake_leg_binding(
+    base_model: &Model,
+    target: &AttachTarget,
+    world_points: &[(f32, f32)],
+    opacity: f32,
+    draw_order: f32,
+) -> Option<BakedArmMesh> {
+    if world_points.is_empty() || base_model.parameters.is_empty() {
+        return None;
+    }
+    let chain = resolve_leg_chain(base_model, target);
+    if chain.top_deformer.is_none() && chain.joints.is_empty() && chain.leg_parts.is_empty() {
+        return None;
+    }
+
+    let rest_puppet = create_rest_puppet(base_model);
+
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    for d in rest_puppet.drawables() {
+        if d.opacity <= 0.01 {
+            continue;
+        }
+        if let Some(geom) = rest_puppet.mesh_geometry(d.mesh) {
+            for pair in geom.positions.chunks_exact(2) {
+                if let Some(&x) = pair.first()
+                    && x.is_finite()
+                {
+                    min_x = min_x.min(x);
+                    max_x = max_x.max(x);
+                }
+            }
+        }
+    }
+    let model_center_x = if min_x < max_x {
+        (min_x + max_x) * 0.5
+    } else {
+        0.0
+    };
+
+    let opp_tokens: &[&str] = match chain.side_is_left {
+        Some(true) => &[
+            "legr", "footr", "thighr", "kneer", "calfr", "ankler", "shoer", "sockr", "rightleg",
+            "rightfoot",
+        ],
+        Some(false) => &[
+            "legl", "footl", "thighl", "kneel", "calfl", "anklel", "shoel", "sockl", "leftleg",
+            "leftfoot",
+        ],
+        None => &[],
+    };
+    let side_tokens: &[&str] = match chain.side_is_left {
+        Some(true) => &[
+            "legl", "footl", "thighl", "kneel", "calfl", "anklel", "shoel", "sockl", "leftleg",
+            "leftfoot",
+        ],
+        Some(false) => &[
+            "legr", "footr", "thighr", "kneer", "calfr", "ankler", "shoer", "sockr", "rightleg",
+            "rightfoot",
+        ],
+        None => &[],
+    };
+    const SHARED_LEG_TOKENS: &[&str] = &[
+        "foot", "leg", "thigh", "calf", "knee", "ankle", "shoe", "sock", "boot", "stocking",
+    ];
+
+    let is_under_any_joint = |start_def: Option<u32>| -> bool {
+        let mut cur = start_def.map(|v| v as usize);
+        let mut hops = 0usize;
+        while let Some(di) = cur
+            && hops < base_model.deformers.len()
+        {
+            if chain.joints.contains(&di) {
+                return true;
+            }
+            cur = base_model
+                .deformers
+                .get(di)
+                .and_then(|d| d.parent_deformer.map(|p| p as usize));
+            hops += 1;
+        }
+        false
+    };
+
+    let leg_meshes: Vec<usize> = base_model
+        .art_meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            if !m.visible || !m.enabled || m.indices.is_empty() {
+                return false;
+            }
+            let mid = normalize_id(&m.id);
+            let pid_str = m
+                .parent_part
+                .and_then(|pi| base_model.parts.get(pi as usize))
+                .map(|p| normalize_id(&p.id))
+                .unwrap_or_default();
+            if opp_tokens
+                .iter()
+                .any(|t| mid.contains(t) || pid_str.contains(t))
+            {
+                return false;
+            }
+            let in_leg_part = m
+                .parent_part
+                .is_some_and(|pi| chain.leg_parts.contains(&(pi as usize)));
+            let in_leg_joint = !chain.joints.is_empty() && is_under_any_joint(m.parent_deformer);
+            let name_is_leg = SHARED_LEG_TOKENS.iter().any(|t| mid.contains(t));
+            in_leg_part || in_leg_joint || name_is_leg
+        })
+        .map(|(mi, _)| mi)
+        .collect();
+
+    let mut side_raw_samples: Vec<(usize, usize)> = Vec::new();
+    let mut all_raw_samples: Vec<(usize, usize)> = Vec::new();
+    for &mi in &leg_meshes {
+        let Some(geom) = rest_puppet.mesh_geometry(mi) else {
+            continue;
+        };
+        let Some(m) = base_model.art_meshes.get(mi) else {
+            continue;
+        };
+        let mid = normalize_id(&m.id);
+        let pid_str = m
+            .parent_part
+            .and_then(|pi| base_model.parts.get(pi as usize))
+            .map(|p| normalize_id(&p.id))
+            .unwrap_or_default();
+        let mesh_matches_side_explicit = side_tokens
+            .iter()
+            .any(|t| mid.contains(t) || pid_str.contains(t));
+
+        for vi in 0..(m.vertex_count as usize) {
+            if let (Some(&x), Some(&y)) =
+                (geom.positions.get(vi * 2), geom.positions.get(vi * 2 + 1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                all_raw_samples.push((mi, vi));
+                let matches_side = match chain.side_is_left {
+                    None => true,
+                    Some(false) => mesh_matches_side_explicit || x <= model_center_x + 15.0,
+                    Some(true) => mesh_matches_side_explicit || x >= model_center_x - 15.0,
+                };
+                if matches_side {
+                    side_raw_samples.push((mi, vi));
+                }
+            }
+        }
+    }
+    let chosen_raw = if !side_raw_samples.is_empty() {
+        side_raw_samples
+    } else {
+        all_raw_samples
+    };
+    let sample_stride = (chosen_raw.len() / 220).max(1);
+    let leg_samples: Vec<(usize, usize)> = chosen_raw
+        .into_iter()
+        .step_by(sample_stride)
+        .take(220)
+        .collect();
+
+    let mut param_extra_keys: HashMap<usize, Vec<f32>> = HashMap::new();
+    let mut deformer_params: Vec<usize> = Vec::new();
+    for &di in &chain.joints {
+        if Some(di) == chain.top_deformer {
+            continue;
+        }
+        if let Some(def) = base_model.deformers.get(di) {
+            for ax in &def.binding.axes {
+                let pi = ax.parameter as usize;
+                let valid = base_model.parameters.get(pi).is_some_and(|p| {
+                    !p.blend_shape
+                        && (p.max - p.min).abs() > 1e-4
+                        && !is_non_motion_arm_param(&normalize_id(&p.id))
+                });
+                if !valid {
+                    continue;
+                }
+                if !deformer_params.contains(&pi) {
+                    deformer_params.push(pi);
+                }
+                param_extra_keys
+                    .entry(pi)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+    }
+
+    let mut mesh_params: Vec<usize> = Vec::new();
+    for &mi in &leg_meshes {
+        let Some(mesh) = base_model.art_meshes.get(mi) else {
+            continue;
+        };
+        let has_zero_opacity = mesh.opacities.iter().any(|&o| o <= 0.05);
+        let has_visible_opacity = mesh.opacities.iter().any(|&o| o > 0.1);
+        if has_zero_opacity && has_visible_opacity {
+            continue;
+        }
+        for ax in &mesh.binding.axes {
+            let pi = ax.parameter as usize;
+            let Some(param) = base_model.parameters.get(pi) else {
+                continue;
+            };
+            if param.blend_shape
+                || (param.max - param.min).abs() <= 1e-4
+                || deformer_params.contains(&pi)
+                || !is_motion_leg_mesh_param(&param.id, chain.side_is_left)
+            {
+                continue;
+            }
+            if !mesh_params.contains(&pi) {
+                mesh_params.push(pi);
+            }
+            param_extra_keys
+                .entry(pi)
+                .or_default()
+                .extend_from_slice(&ax.keys);
+        }
+
+        // Also capture any intermediate child deformers between this leg mesh and `top_deformer`.
+        let mut cur = mesh.parent_deformer.map(|v| v as usize);
+        let mut hops = 0usize;
+        while let Some(di) = cur
+            && hops < base_model.deformers.len()
+        {
+            if Some(di) == chain.top_deformer {
+                break;
+            }
+            if let Some(def) = base_model.deformers.get(di) {
+                for ax in &def.binding.axes {
+                    let pi = ax.parameter as usize;
+                    let Some(param) = base_model.parameters.get(pi) else {
+                        continue;
+                    };
+                    if param.blend_shape
+                        || (param.max - param.min).abs() <= 1e-4
+                        || deformer_params.contains(&pi)
+                        || !is_motion_leg_mesh_param(&param.id, chain.side_is_left)
+                    {
+                        continue;
+                    }
+                    if !mesh_params.contains(&pi) {
+                        mesh_params.push(pi);
+                    }
+                    param_extra_keys
+                        .entry(pi)
+                        .or_default()
+                        .extend_from_slice(&ax.keys);
+                }
+                cur = def.parent_deformer.map(|p| p as usize);
+            } else {
+                break;
+            }
+            hops += 1;
+        }
+    }
+
+    if deformer_params.is_empty() && mesh_params.is_empty() {
+        return None;
+    }
+
+    let top_deformer = chain.top_deformer;
+    let joint_pivots: Vec<(usize, (f32, f32))> = chain
+        .joints
+        .iter()
+        .filter_map(|&di| {
+            let p = joint_rest_world(&rest_puppet, base_model, di);
+            (p.0.is_finite() && p.1.is_finite()).then_some((di, p))
+        })
+        .collect();
+
+    // Precompute sample rest positions in `top_deformer` local space so we can measure
+    // true world-space residual displacement beyond what `top_deformer` alone provides.
+    let sample_rest_top_probe: Vec<(usize, usize, (f32, f32))> = leg_samples
+        .iter()
+        .filter_map(|&(mi, vi)| {
+            let g0 = rest_puppet.mesh_geometry(mi)?;
+            let x0 = *g0.positions.get(vi * 2)?;
+            let y0 = *g0.positions.get(vi * 2 + 1)?;
+            if !(x0.is_finite() && y0.is_finite()) {
+                return None;
+            }
+            let rt = to_local_deformer(&rest_puppet, top_deformer, (x0, y0));
+            Some((mi, vi, rt))
+        })
+        .collect();
+
+    let mut probe_puppet = create_rest_puppet(base_model);
+    let mut scored_params: Vec<(usize, bool, f32)> = Vec::new();
+    for (&pi, is_def) in deformer_params
+        .iter()
+        .map(|p| (p, true))
+        .chain(mesh_params.iter().map(|p| (p, false)))
+    {
+        let Some(param) = base_model.parameters.get(pi) else {
+            continue;
+        };
+        let mut max_residual = 0.0f32;
+        for test_val in [param.min, param.max] {
+            reset_puppet_to_defaults(&mut probe_puppet, base_model);
+            probe_puppet.set_value(pi, test_val);
+            probe_puppet.update();
+
+            if is_def {
+                for &(di, rest_p) in &joint_pivots {
+                    if Some(di) == top_deformer {
+                        continue;
+                    }
+                    let probe_offsets = [(0.0f32, 0.0f32), (0.0, 80.0), (80.0, 0.0)];
+                    for (ox, oy) in probe_offsets {
+                        let w0 = (rest_p.0 + ox, rest_p.1 + oy);
+                        let loc_j = to_local_deformer(&rest_puppet, Some(di), w0);
+                        let w1 = probe_puppet.deformer_point(di, loc_j.0, loc_j.1);
+                        let predicted = match top_deformer {
+                            Some(td) => {
+                                let loc_t = to_local_deformer(&rest_puppet, Some(td), w0);
+                                probe_puppet.deformer_point(td, loc_t.0, loc_t.1)
+                            }
+                            None => w0,
+                        };
+                        let d = ((w1.0 - predicted.0).powi(2) + (w1.1 - predicted.1).powi(2))
+                            .sqrt();
+                        if d.is_finite() {
+                            max_residual = max_residual.max(d);
+                        }
+                    }
+                }
+            }
+            for &(mi, vi, rest_top) in &sample_rest_top_probe {
+                if let Some(g1) = probe_puppet.mesh_geometry(mi)
+                    && let (Some(&x1), Some(&y1)) =
+                        (g1.positions.get(vi * 2), g1.positions.get(vi * 2 + 1))
+                {
+                    let predicted = match top_deformer {
+                        Some(td) => probe_puppet.deformer_point(td, rest_top.0, rest_top.1),
+                        None => rest_top,
+                    };
+                    let d = ((x1 - predicted.0).powi(2) + (y1 - predicted.1).powi(2)).sqrt();
+                    if d.is_finite() {
+                        max_residual = max_residual.max(d);
+                    }
+                }
+            }
+        }
+        if max_residual > 1.5 {
+            scored_params.push((pi, is_def, max_residual));
+        }
+    }
+
+    if scored_params.is_empty() {
+        return None;
+    }
+
+    scored_params.sort_by(|a, b| {
+        b.1.cmp(&a.1)
+            .then_with(|| b.2.total_cmp(&a.2))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+    if scored_params.len() > 2 {
+        let keep_third = scored_params.get(2).is_some_and(|x| x.2 > 5.0);
+        scored_params.truncate(if keep_third { 3 } else { 2 });
+    }
+
+    let axis_caps: &[usize] = match scored_params.len() {
+        1 => &[9],
+        2 => &[7, 5],
+        _ => &[4, 4, 4],
+    };
+
+    let mut axes = Vec::with_capacity(scored_params.len());
+    for (idx, &(pi, _, _)) in scored_params.iter().enumerate() {
+        let Some(param) = base_model.parameters.get(pi) else {
+            continue;
+        };
+        let cap = axis_caps.get(idx).copied().unwrap_or(4);
+        let extra = param_extra_keys.get(&pi).map(Vec::as_slice).unwrap_or(&[]);
+        let keys = build_axis_keys(param.min, param.default, param.max, extra, cap);
+        axes.push(BindingAxis {
+            parameter: pi as u32,
+            keys,
+        });
+    }
+
+    let binding = Binding {
+        axes,
+        curves: Vec::new(),
+    };
+    let keyform_count = binding.keyform_count();
+    if keyform_count <= 1 {
+        return None;
+    }
+
+    let all_axes_from_deformers = scored_params.iter().all(|x| x.1);
+    let mut active_joints: Vec<(usize, (f32, f32))> = Vec::new();
+    if let (Some(&(_, p_first)), Some(&(_, p_last))) = (joint_pivots.first(), joint_pivots.last()) {
+        let dx = p_last.0 - p_first.0;
+        let dy = p_last.1 - p_first.1;
+        let len = (dx * dx + dy * dy).sqrt();
+        let leg_dir = if len > 10.0 {
+            (dx / len, dy / len)
+        } else {
+            (0.0, 1.0)
+        };
+        for &(di, pj) in &joint_pivots {
+            if let Some(&(_, prev_p)) = active_joints.last() {
+                let proj = (pj.0 - prev_p.0) * leg_dir.0 + (pj.1 - prev_p.1) * leg_dir.1;
+                let dist = ((pj.0 - prev_p.0).powi(2) + (pj.1 - prev_p.1).powi(2)).sqrt();
+                let is_last = Some(&(di, pj)) == joint_pivots.last();
+                if proj > 15.0 || (is_last && dist > 15.0) {
+                    active_joints.push((di, pj));
+                }
+            } else {
+                active_joints.push((di, pj));
+            }
+        }
+    }
+
+    let use_lbs = all_axes_from_deformers && active_joints.len() >= 2;
+    if !use_lbs && leg_samples.is_empty() {
+        return None;
+    }
+
+    let rest_in_top: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, top_deformer, wp))
+        .collect();
+
+    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+    let mut pose_puppet = create_rest_puppet(base_model);
+
+    if use_lbs {
+        let joint_count = active_joints.len();
+        let mut vertex_weights: Vec<Vec<f32>> = Vec::with_capacity(world_points.len());
+        let mut vertex_rest_locals: Vec<Vec<(f32, f32)>> = Vec::with_capacity(world_points.len());
+
+        for &wp in world_points {
+            let mut w = vec![0.0f32; joint_count];
+            if let Some(first_w) = w.first_mut() {
+                *first_w = 1.0;
+            }
+            for k in 1..joint_count {
+                if let (Some(&(_, p_prev)), Some(&(_, p_curr))) =
+                    (active_joints.get(k - 1), active_joints.get(k))
+                {
+                    let sx = p_curr.0 - p_prev.0;
+                    let sy = p_curr.1 - p_prev.1;
+                    let seg_len = (sx * sx + sy * sy).sqrt().max(1e-3);
+                    let ux = sx / seg_len;
+                    let uy = sy / seg_len;
+                    let along = (wp.0 - p_curr.0) * ux + (wp.1 - p_curr.1) * uy;
+                    let radius = (seg_len * 0.35).clamp(15.0, 90.0);
+                    let s = ((along + radius) / (2.0 * radius)).clamp(0.0, 1.0);
+                    let blend = s * s * (3.0 - 2.0 * s);
+                    let prev_w = w.get(k - 1).copied().unwrap_or(0.0);
+                    let transfer = prev_w * blend;
+                    if let Some(pw) = w.get_mut(k - 1) {
+                        *pw -= transfer;
+                    }
+                    if let Some(cw) = w.get_mut(k) {
+                        *cw += transfer;
+                    }
+                }
+            }
+            vertex_weights.push(w);
+
+            let locals: Vec<(f32, f32)> = active_joints
+                .iter()
+                .map(|&(ji, _)| to_local_deformer(&rest_puppet, Some(ji), wp))
+                .collect();
+            vertex_rest_locals.push(locals);
+        }
+
+        for kf in 0..keyform_count {
+            reset_puppet_to_defaults(&mut pose_puppet, base_model);
+            let mut rem = kf;
+            for ax in &binding.axes {
+                let len = ax.keys.len().max(1);
+                let ki = rem % len;
+                rem /= len;
+                if let Some(&val) = ax.keys.get(ki) {
+                    pose_puppet.set_value(ax.parameter as usize, val);
+                }
+            }
+            pose_puppet.update();
+
+            for (vi, (weights, locals)) in vertex_weights
+                .iter()
+                .zip(vertex_rest_locals.iter())
+                .enumerate()
+            {
+                let mut sum_x = 0.0f32;
+                let mut sum_y = 0.0f32;
+                let mut w_sum = 0.0f32;
+                for ((&(ji, _), &w), &loc) in active_joints
+                    .iter()
+                    .zip(weights.iter())
+                    .zip(locals.iter())
+                {
+                    if w <= 1e-6 {
+                        continue;
+                    }
+                    let world_pose = pose_puppet.deformer_point(ji, loc.0, loc.1);
+                    let top_pose = to_local_deformer(&pose_puppet, top_deformer, world_pose);
+                    if top_pose.0.is_finite() && top_pose.1.is_finite() {
+                        sum_x += w * top_pose.0;
+                        sum_y += w * top_pose.1;
+                        w_sum += w;
+                    }
+                }
+                let fallback = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
+                if w_sum > 1e-5 {
+                    positions_flat.push(sum_x / w_sum);
+                    positions_flat.push(sum_y / w_sum);
+                } else {
+                    positions_flat.push(fallback.0);
+                    positions_flat.push(fallback.1);
+                }
+            }
+        }
+    } else {
+        // IDW deformation transfer from original leg meshes in `top_deformer` local space.
+        let mut sample_rest_world: Vec<(f32, f32)> = Vec::with_capacity(leg_samples.len());
+        let mut valid_samples: Vec<(usize, usize)> = Vec::with_capacity(leg_samples.len());
+        for &(mi, vi) in &leg_samples {
+            if let Some(g) = rest_puppet.mesh_geometry(mi)
+                && let (Some(&x), Some(&y)) = (g.positions.get(vi * 2), g.positions.get(vi * 2 + 1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                valid_samples.push((mi, vi));
+                sample_rest_world.push((x, y));
+            }
+        }
+        if valid_samples.is_empty() {
+            return None;
+        }
+        let sample_rest_top: Vec<(f32, f32)> = sample_rest_world
+            .iter()
+            .map(|&sw| to_local_deformer(&rest_puppet, top_deformer, sw))
+            .collect();
+
+        const K_NEIGHBORS: usize = 8;
+        const SIGMA_SQ: f32 = 40.0 * 40.0;
+        let mut vertex_neighbors: Vec<Vec<(usize, f32)>> = Vec::with_capacity(world_points.len());
+        for &wp in world_points {
+            let mut dists: Vec<(usize, f32)> = sample_rest_world
+                .iter()
+                .enumerate()
+                .map(|(si, &sp)| {
+                    let dx = wp.0 - sp.0;
+                    let dy = wp.1 - sp.1;
+                    (si, dx * dx + dy * dy)
+                })
+                .collect();
+            dists.sort_by(|a, b| a.1.total_cmp(&b.1));
+            dists.truncate(K_NEIGHBORS);
+            let mut weights: Vec<(usize, f32)> = dists
+                .into_iter()
+                .map(|(si, d2)| (si, 1.0 / (d2 + SIGMA_SQ)))
+                .collect();
+            let total_w: f32 = weights.iter().map(|x| x.1).sum();
+            if total_w > 0.0 {
+                for (_, w) in &mut weights {
+                    *w /= total_w;
+                }
+            }
+            vertex_neighbors.push(weights);
+        }
+
+        for kf in 0..keyform_count {
+            reset_puppet_to_defaults(&mut pose_puppet, base_model);
+            let mut rem = kf;
+            for ax in &binding.axes {
+                let len = ax.keys.len().max(1);
+                let ki = rem % len;
+                rem /= len;
+                if let Some(&val) = ax.keys.get(ki) {
+                    pose_puppet.set_value(ax.parameter as usize, val);
+                }
+            }
+            pose_puppet.update();
+
+            let mut sample_deltas: Vec<(f32, f32)> = Vec::with_capacity(valid_samples.len());
+            for (si, &(mi, vi)) in valid_samples.iter().enumerate() {
+                let rest_top = sample_rest_top.get(si).copied().unwrap_or((0.0, 0.0));
+                let delta = if let Some(g) = pose_puppet.mesh_geometry(mi)
+                    && let (Some(&x), Some(&y)) =
+                        (g.positions.get(vi * 2), g.positions.get(vi * 2 + 1))
+                {
+                    let pose_top = to_local_deformer(&pose_puppet, top_deformer, (x, y));
+                    (pose_top.0 - rest_top.0, pose_top.1 - rest_top.1)
+                } else {
+                    (0.0, 0.0)
+                };
+                sample_deltas.push(delta);
+            }
+
+            for (vi, neighbors) in vertex_neighbors.iter().enumerate() {
+                let base_top = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
+                let mut dx = 0.0f32;
+                let mut dy = 0.0f32;
+                for &(si, w) in neighbors {
+                    if let Some(&(sdx, sdy)) = sample_deltas.get(si) {
+                        dx += w * sdx;
+                        dy += w * sdy;
+                    }
+                }
+                positions_flat.push(base_top.0 + dx);
+                positions_flat.push(base_top.1 + dy);
+            }
+        }
+    }
+
+    if positions_flat.len() != keyform_count.saturating_mul(world_points.len() * 2) {
+        return None;
+    }
+
+    Some(BakedArmMesh {
+        parent_deformer: top_deformer,
+        binding,
+        positions: positions_flat,
+        opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
+        draw_orders: vec![draw_order; keyform_count],
+    })
+}
+
 pub fn build_modified_model(
     base_moc3: &[u8],
     base_texture_count: usize,
@@ -2171,16 +2845,34 @@ pub fn build_modified_model(
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty());
 
-        let baked_arm = if is_auto_arm
-            && let Some(orig) = orig_model.as_ref()
-        {
-            try_bake_arm_binding(
-                orig,
-                &item.attach_target,
-                &world_points,
-                item.opacity,
-                draw_order,
-            )
+        let is_auto_leg = matches!(
+            item.attach_target,
+            AttachTarget::Leg | AttachTarget::LegL | AttachTarget::LegR
+        ) && item
+            .target_deformer_id
+            .as_deref()
+            .is_none_or(|s| s.trim().is_empty());
+
+        let baked_arm = if let Some(orig) = orig_model.as_ref() {
+            if is_auto_arm {
+                try_bake_arm_binding(
+                    orig,
+                    &item.attach_target,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_leg {
+                try_bake_leg_binding(
+                    orig,
+                    &item.attach_target,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else {
+                None
+            }
         } else {
             None
         };

@@ -10,6 +10,8 @@ enum class AttachTarget {
     ARM_L,
     ARM_R,
     LEG,
+    LEG_L,
+    LEG_R,
     ROOT,
     CUSTOM
 }
