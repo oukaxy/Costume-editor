@@ -1051,7 +1051,9 @@ internal fun mirrorCostumeItem(
     val swappedAnchorPart = item.drawOrderAnchor.partId?.let { pid ->
         val cand = swapSideInId(pid)
         if (cand != null && summary != null) {
-            summary.parts.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id ?: pid
+            summary.parts.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id
+                ?: summary.meshes.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id
+                ?: pid
         } else {
             pid
         }

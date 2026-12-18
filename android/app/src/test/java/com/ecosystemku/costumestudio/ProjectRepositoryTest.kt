@@ -414,11 +414,21 @@ class ProjectRepositoryTest {
             id = "c3",
             name = "Lengan",
             attachTarget = AttachTarget.CUSTOM,
-            targetDeformerId = "B_ARM_R_70"
+            targetDeformerId = "B_ARM_R_70",
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.AFTER, "ArtMesh_HandR_05", 500f)
         )
         val mirroredCustom = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(customArm, summary, "c4")
         assertEquals("Lengan (Cermin)", mirroredCustom.name)
         assertEquals("B_ARM_R_71", mirroredCustom.targetDeformerId)
+        assertEquals("ArtMesh_HandL_05", mirroredCustom.drawOrderAnchor.partId)
+
+        val exactAnchorItem = cuffLeft.copy(
+            id = "c5",
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.EXACT, null, 487f)
+        )
+        val mirroredExact = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(exactAnchorItem, summary, "c6")
+        assertEquals(DrawAnchorSide.EXACT, mirroredExact.drawOrderAnchor.side)
+        assertEquals(487f, mirroredExact.drawOrderAnchor.value, 0.001f)
     }
 
     @Test

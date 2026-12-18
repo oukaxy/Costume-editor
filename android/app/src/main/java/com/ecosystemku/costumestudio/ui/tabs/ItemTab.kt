@@ -45,10 +45,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,6 +59,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.ecosystemku.costumestudio.model.ArtMeshInfo
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
@@ -240,7 +243,8 @@ fun ItemTab(
                         item = item,
                         isSelected = isSelected,
                         presets = presets,
-                        hasParts = partIds.isNotEmpty(),
+                        parts = parts,
+                        meshes = meshes,
                         deformers = deformers,
                         onSelect = { onSelectItem(if (isSelected) null else item.id) },
                         onToggleVisible = { onUpdateItem(item.id) { it.copy(visible = !it.visible) } },
@@ -291,10 +295,11 @@ fun ItemTab(
     }
 
     val targetItem = project.customItems.find { it.id == anchorDialogItemId }
-    if (targetItem != null && partIds.isNotEmpty()) {
+    if (targetItem != null && (parts.isNotEmpty() || meshes.isNotEmpty())) {
         DrawOrderPartPickerDialog(
             current = targetItem.drawOrderAnchor,
-            partIds = partIds,
+            parts = parts,
+            meshes = meshes,
             onSelect = { anchor ->
                 onUpdateItem(targetItem.id) { it.copy(drawOrderAnchor = anchor) }
                 anchorDialogItemId = null
@@ -615,53 +620,261 @@ private fun DeformerPickerDialog(
 @Composable
 private fun DrawOrderPartPickerDialog(
     current: DrawOrderAnchor,
-    partIds: List<String>,
+    parts: List<PartInfo>,
+    meshes: List<ArtMeshInfo>,
     onSelect: (DrawOrderAnchor) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val partByIndex = remember(parts) { parts.associateBy { it.index } }
+    val initialTab = remember(current, meshes) {
+        when {
+            current.side == DrawAnchorSide.EXACT -> "Atur Bebas"
+            current.partId != null && meshes.any { it.id == current.partId } -> "Potongan"
+            current.partId != null && parts.any { it.id == current.partId } -> "Bagian"
+            meshes.isNotEmpty() -> "Potongan"
+            else -> "Bagian"
+        }
+    }
+    var tab by remember(current) { mutableStateOf(initialTab) }
     var side by remember(current) {
         mutableStateOf(
             if (current.side == DrawAnchorSide.BEFORE) DrawAnchorSide.BEFORE else DrawAnchorSide.AFTER
         )
     }
+    var category by remember { mutableStateOf("Semua") }
+    var query by remember { mutableStateOf("") }
+
+    val initialManualOrder = remember(current, parts, meshes) {
+        if (current.side == DrawAnchorSide.EXACT) {
+            current.value.coerceIn(0f, 1000f)
+        } else {
+            val pid = current.partId
+            val meshMatch = pid?.let { id -> meshes.firstOrNull { it.id == id } }
+            val partMatch = pid?.let { id -> parts.firstOrNull { it.id == id } }
+            when {
+                meshMatch != null -> meshMatch.drawOrder.coerceIn(0f, 1000f)
+                partMatch != null -> (if (current.side == DrawAnchorSide.BEFORE) partMatch.minDrawOrder else partMatch.maxDrawOrder).coerceIn(0f, 1000f)
+                else -> current.value.coerceIn(0f, 1000f)
+            }
+        }
+    }
+    var manualOrder by remember(current) { mutableFloatStateOf(initialManualOrder.roundToInt().toFloat()) }
+
+    val filteredParts = remember(parts, query) {
+        val q = query.trim().lowercase()
+        parts
+            .filter { p ->
+                q.isEmpty() || p.id.lowercase().contains(q) || friendlyPartName(p.id).lowercase().contains(q)
+            }
+            .sortedBy { it.minDrawOrder }
+    }
+
+    val filteredMeshes = remember(meshes, partByIndex, category, query) {
+        val q = query.trim().lowercase()
+        meshes
+            .filter { m ->
+                val parentPart = m.parentPart?.let { partByIndex[it] }
+                val parentLabel = parentPart?.let { friendlyPartName(it.id) } ?: ""
+                val hay = "${m.id} ${friendlyMeshName(m.id)} ${parentPart?.id.orEmpty()} $parentLabel".lowercase()
+                val matchesCat = when (category) {
+                    "Lengan" -> listOf("arm", "hand", "sleeve", "shoulder", "elbow", "wrist", "lengan", "tangan", "bahu", "siku").any { it in hay }
+                    "Badan" -> listOf("body", "chest", "torso", "skirt", "waist", "neck", "cloth", "dress", "badan", "baju", "rok", "leher").any { it in hay }
+                    "Kaki" -> listOf("foot", "leg", "thigh", "calf", "knee", "shoe", "sock", "kaki", "paha", "sepatu").any { it in hay }
+                    "Kepala" -> listOf("head", "face", "hair", "eye", "mouth", "brow", "cheek", "kepala", "wajah", "rambut", "poni").any { it in hay }
+                    else -> true
+                }
+                val matchesQuery = q.isEmpty() || hay.contains(q)
+                matchesCat && matchesQuery
+            }
+            .sortedBy { it.drawOrder }
+    }
+
+    val referenceRanges = remember(parts) {
+        parts.filter { p ->
+            val n = p.id.lowercase()
+            p.meshCount > 0 && (n.contains("arm") || n.contains("upperbody") || n.contains("lowerbody") || n.contains("hand"))
+        }.take(4)
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Taruh di Depan / Belakang Mana?") },
+        title = { Text("Atur Urutan Lapisan") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = side == DrawAnchorSide.BEFORE,
-                        onClick = { side = DrawAnchorSide.BEFORE },
-                        label = { Text("Di Belakang") }
-                    )
-                    FilterChip(
-                        selected = side == DrawAnchorSide.AFTER,
-                        onClick = { side = DrawAnchorSide.AFTER },
-                        label = { Text("Di Depan") }
-                    )
-                }
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 280.dp)
+                        .horizontalScroll(rememberScrollState())
                 ) {
-                    items(partIds) { pid ->
-                        val isCurrent = current.partId == pid && current.side == side
+                    listOf("Potongan", "Bagian", "Atur Bebas").forEach { mode ->
+                        FilterChip(
+                            selected = tab == mode,
+                            onClick = { tab = mode },
+                            label = { Text(mode, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (tab == "Atur Bebas") {
+                    Text(
+                        "Urutan Lapisan: ${manualOrder.roundToInt()}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        "Angka lebih kecil = lebih ke belakang, angka lebih besar = lebih ke depan.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = manualOrder,
+                        onValueChange = { manualOrder = it.roundToInt().toFloat() },
+                        valueRange = 0f..1000f,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(-10, -1, 1, 10).forEach { delta ->
+                            OutlinedButton(
+                                onClick = {
+                                    manualOrder = (manualOrder + delta).coerceIn(0f, 1000f).roundToInt().toFloat()
+                                },
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (delta > 0) "+$delta" else "$delta", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    if (referenceRanges.isNotEmpty()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                "Patokan lapisan karakter ini:",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            referenceRanges.forEach { p ->
+                                Text(
+                                    "• ${friendlyPartName(p.id)}: ${p.minDrawOrder.roundToInt()}–${p.maxDrawOrder.roundToInt()}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                    Button(
+                        onClick = {
+                            onSelect(DrawOrderAnchor(side = DrawAnchorSide.EXACT, partId = null, value = manualOrder))
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Terapkan Lapisan ${manualOrder.roundToInt()}")
+                    }
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(
+                            selected = side == DrawAnchorSide.BEFORE,
+                            onClick = { side = DrawAnchorSide.BEFORE },
+                            label = { Text("Di Belakang") }
+                        )
+                        FilterChip(
+                            selected = side == DrawAnchorSide.AFTER,
+                            onClick = { side = DrawAnchorSide.AFTER },
+                            label = { Text("Di Depan") }
+                        )
+                    }
+                    if (tab == "Potongan") {
                         Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onSelect(DrawOrderAnchor(side = side, partId = pid)) }
-                                .padding(horizontal = 8.dp, vertical = 10.dp)
+                                .horizontalScroll(rememberScrollState())
                         ) {
+                            listOf("Semua", "Lengan", "Badan", "Kaki", "Kepala").forEach { cat ->
+                                FilterChip(
+                                    selected = category == cat,
+                                    onClick = { category = cat },
+                                    label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                                )
+                            }
+                        }
+                    }
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                        placeholder = {
                             Text(
-                                friendlyPartName(pid),
-                                style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                if (tab == "Potongan") "Cari potongan (misal: lengan, tangan)..."
+                                else "Cari bagian (misal: lengan, badan)..."
                             )
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 240.dp)
+                    ) {
+                        if (tab == "Bagian") {
+                            items(filteredParts, key = { "p:${it.id}" }) { p ->
+                                val isCurrent = current.partId == p.id && current.side == side
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelect(DrawOrderAnchor(side = side, partId = p.id)) }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        friendlyPartName(p.id),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "${p.meshCount} potongan • Lapisan ${p.minDrawOrder.roundToInt()}–${p.maxDrawOrder.roundToInt()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            items(filteredMeshes, key = { "m:${it.index}" }) { m ->
+                                val isCurrent = current.partId == m.id && current.side == side
+                                val parentLabel = m.parentPart?.let { partByIndex[it] }?.let { friendlyPartName(it.id) } ?: "Model"
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable { onSelect(DrawOrderAnchor(side = side, partId = m.id)) }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                                ) {
+                                    Text(
+                                        friendlyMeshName(m.id),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        "$parentLabel • Lapisan ${m.drawOrder.roundToInt()}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -678,7 +891,8 @@ private fun ItemRowCard(
     item: CostumeItem,
     isSelected: Boolean,
     presets: List<LayerPreset>,
-    hasParts: Boolean,
+    parts: List<PartInfo>,
+    meshes: List<ArtMeshInfo>,
     deformers: List<DeformerInfo>,
     onSelect: () -> Unit,
     onToggleVisible: () -> Unit,
@@ -817,19 +1031,53 @@ private fun ItemRowCard(
                         label = { Text(p.label, style = MaterialTheme.typography.labelSmall) }
                     )
                 }
-                if (hasParts) {
+                if (parts.isNotEmpty() || meshes.isNotEmpty()) {
                     val customTxt = if (matchedPreset == null) {
-                        val sideTxt = if (item.drawOrderAnchor.side == DrawAnchorSide.BEFORE) "Blkg" else "Dpn"
-                        val partLabel = item.drawOrderAnchor.partId?.let(::friendlyPartName) ?: "Bagian"
-                        "$sideTxt $partLabel"
+                        if (item.drawOrderAnchor.side == DrawAnchorSide.EXACT) {
+                            "Lapisan ${item.drawOrderAnchor.value.roundToInt()}"
+                        } else {
+                            val sideTxt = if (item.drawOrderAnchor.side == DrawAnchorSide.BEFORE) "Blkg" else "Dpn"
+                            val pid = item.drawOrderAnchor.partId
+                            val targetLabel = when {
+                                pid == null -> "Bagian"
+                                parts.any { it.id == pid } -> friendlyPartName(pid)
+                                meshes.any { it.id == pid } -> friendlyMeshName(pid)
+                                else -> friendlyPartName(pid)
+                            }
+                            "$sideTxt $targetLabel"
+                        }
                     } else {
-                        "Pilih Posisi..."
+                        "Bagian Lain..."
                     }
                     FilterChip(
                         selected = matchedPreset == null,
                         onClick = onOpenCustomAnchorPicker,
-                        label = { Text(customTxt, style = MaterialTheme.typography.labelSmall) }
+                        label = {
+                            Text(
+                                customTxt,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     )
+                    if (matchedPreset == null && item.drawOrderAnchor.side == DrawAnchorSide.EXACT) {
+                        listOf(-5, -1, 1, 5).forEach { delta ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    val next = (item.drawOrderAnchor.value + delta).coerceIn(0f, 1000f).roundToInt().toFloat()
+                                    onSetAnchor(DrawOrderAnchor(DrawAnchorSide.EXACT, null, next))
+                                },
+                                label = {
+                                    Text(
+                                        if (delta > 0) "+$delta" else "$delta",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                        }
+                    }
                 }
             }
 

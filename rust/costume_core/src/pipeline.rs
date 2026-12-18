@@ -123,55 +123,248 @@ fn ensure_custom_part(model: &mut Model) -> u32 {
     idx
 }
 
+struct ResolvedDrawOrder {
+    draw_order: f32,
+    beside: Option<String>,
+    insert_before_beside: bool,
+    anchored_to_mesh: bool,
+}
+
+fn find_mesh_draw_group_pos(model: &Model, mesh_idx: usize) -> Option<(usize, usize)> {
+    let target = mesh_idx as u32;
+    for (gi, g) in model.draw_groups.iter().enumerate() {
+        for (ii, it) in g.items.iter().enumerate() {
+            if !it.part && it.object == target {
+                return Some((gi, ii));
+            }
+        }
+    }
+    None
+}
+
+fn move_mesh_before_beside_in_draw_groups(model: &mut Model, new_mesh_idx: usize, beside_id: &str) {
+    let Some(beside_idx) = model.art_meshes.iter().position(|m| m.id == beside_id) else {
+        return;
+    };
+    let new_obj = new_mesh_idx as u32;
+    let beside_obj = beside_idx as u32;
+    for g in &mut model.draw_groups {
+        let new_pos = g
+            .items
+            .iter()
+            .position(|it| !it.part && it.object == new_obj);
+        let beside_pos = g
+            .items
+            .iter()
+            .position(|it| !it.part && it.object == beside_obj);
+        if let (Some(np), Some(bp)) = (new_pos, beside_pos)
+            && np > bp
+        {
+            let item = g.items.remove(np);
+            g.items.insert(bp, item);
+            break;
+        }
+    }
+}
+
 fn resolve_draw_order_and_beside(
     model: &Model,
     rest_puppet: &Puppet,
     item: &CostumeItem,
     fallback_order: f32,
-) -> (f32, Option<String>) {
+) -> ResolvedDrawOrder {
     let anchor = &item.draw_order_anchor;
     if anchor.side == DrawAnchorSide::Exact {
-        return (anchor.value.clamp(0.0, 1000.0), None);
+        return ResolvedDrawOrder {
+            draw_order: anchor.value.clamp(0.0, 1000.0),
+            beside: None,
+            insert_before_beside: false,
+            anchored_to_mesh: false,
+        };
     }
-    let Some(part_id) = anchor.part_id.as_deref() else {
-        return (anchor.value.clamp(0.0, 1000.0), None);
+    let Some(target_id) = anchor.part_id.as_deref() else {
+        return ResolvedDrawOrder {
+            draw_order: anchor.value.clamp(0.0, 1000.0),
+            beside: None,
+            insert_before_beside: false,
+            anchored_to_mesh: false,
+        };
     };
-    let Some(part_idx) = model.parts.iter().position(|p| p.id == part_id) else {
-        return (fallback_order.clamp(0.0, 1000.0), None);
-    };
-    let part_u32 = part_idx as u32;
 
-    let mut min_order = f32::MAX;
-    let mut max_order = f32::MIN;
-    let mut first_mesh_id: Option<String> = None;
-    let mut last_mesh_id: Option<String> = None;
+    // 1. Match a Part ID (whole group min/max range)
+    if let Some(part_idx) = model.parts.iter().position(|p| p.id == target_id) {
+        let part_u32 = part_idx as u32;
+        let mut min_order = f32::MAX;
+        let mut max_order = f32::MIN;
+        let mut first_mesh_id: Option<String> = None;
+        let mut last_mesh_id: Option<String> = None;
 
-    for (mi, m) in model.art_meshes.iter().enumerate() {
-        if m.parent_part == Some(part_u32) {
-            let o = if mi < rest_puppet.model().art_meshes.len() {
-                rest_puppet.mesh_draw_order_value(mi)
-            } else {
-                m.draw_orders.first().copied().unwrap_or(500.0)
-            };
-            if o < min_order {
-                min_order = o;
-                first_mesh_id = Some(m.id.clone());
+        for (mi, m) in model.art_meshes.iter().enumerate() {
+            if m.parent_part == Some(part_u32) {
+                let o = if mi < rest_puppet.model().art_meshes.len() {
+                    rest_puppet.mesh_draw_order_value(mi)
+                } else {
+                    m.draw_orders.first().copied().unwrap_or(500.0)
+                };
+                if o < min_order {
+                    min_order = o;
+                    first_mesh_id = Some(m.id.clone());
+                }
+                if o > max_order {
+                    max_order = o;
+                    last_mesh_id = Some(m.id.clone());
+                }
             }
-            if o > max_order {
-                max_order = o;
-                last_mesh_id = Some(m.id.clone());
+        }
+
+        if min_order > max_order {
+            return ResolvedDrawOrder {
+                draw_order: fallback_order.clamp(0.0, 1000.0),
+                beside: None,
+                insert_before_beside: false,
+                anchored_to_mesh: false,
+            };
+        }
+
+        return match anchor.side {
+            DrawAnchorSide::Before => ResolvedDrawOrder {
+                draw_order: (min_order - 2.0).clamp(0.0, 1000.0),
+                beside: first_mesh_id,
+                insert_before_beside: true,
+                anchored_to_mesh: false,
+            },
+            DrawAnchorSide::After => ResolvedDrawOrder {
+                draw_order: (max_order + 2.0).clamp(0.0, 1000.0),
+                beside: last_mesh_id,
+                insert_before_beside: false,
+                anchored_to_mesh: false,
+            },
+            DrawAnchorSide::Exact => ResolvedDrawOrder {
+                draw_order: anchor.value.clamp(0.0, 1000.0),
+                beside: None,
+                insert_before_beside: false,
+                anchored_to_mesh: false,
+            },
+        };
+    }
+
+    // 2. Match an individual ArtMesh ID (gap-aware + same-bucket slot ordering)
+    let Some(target_mi) = model.art_meshes.iter().position(|m| m.id == target_id) else {
+        return ResolvedDrawOrder {
+            draw_order: fallback_order.clamp(0.0, 1000.0),
+            beside: None,
+            insert_before_beside: false,
+            anchored_to_mesh: false,
+        };
+    };
+
+    let mesh_order = |mi: usize| -> f32 {
+        if mi < rest_puppet.model().art_meshes.len() {
+            rest_puppet.mesh_draw_order_value(mi)
+        } else {
+            model
+                .art_meshes
+                .get(mi)
+                .and_then(|m| m.draw_orders.first().copied())
+                .unwrap_or(500.0)
+        }
+    };
+
+    let target_order = mesh_order(target_mi);
+    let target_i = target_order.round() as i32;
+    let target_id_owned = model
+        .art_meshes
+        .get(target_mi)
+        .map(|m| m.id.clone())
+        .unwrap_or_else(|| target_id.to_string());
+
+    let has_groups = !model.draw_groups.is_empty();
+    let target_group_pos = find_mesh_draw_group_pos(model, target_mi);
+
+    let mut prev_i: Option<i32> = None;
+    let mut next_i: Option<i32> = None;
+    let mut has_tie_before = false;
+    let mut has_tie_after = false;
+
+    if let Some((tgi, tpos)) = target_group_pos
+        && let Some(group) = model.draw_groups.get(tgi)
+    {
+        for (ii, it) in group.items.iter().enumerate() {
+            if it.part {
+                continue;
+            }
+            let mi = it.object as usize;
+            if mi == target_mi {
+                continue;
+            }
+            let oi = mesh_order(mi).round() as i32;
+            if oi < target_i {
+                prev_i = Some(prev_i.map_or(oi, |p| p.max(oi)));
+            } else if oi > target_i {
+                next_i = Some(next_i.map_or(oi, |n| n.min(oi)));
+            } else if ii < tpos {
+                has_tie_before = true;
+            } else if ii > tpos {
+                has_tie_after = true;
+            }
+        }
+    } else {
+        for (mi, _) in model.art_meshes.iter().enumerate() {
+            if mi == target_mi {
+                continue;
+            }
+            let oi = mesh_order(mi).round() as i32;
+            if oi < target_i {
+                prev_i = Some(prev_i.map_or(oi, |p| p.max(oi)));
+            } else if oi > target_i {
+                next_i = Some(next_i.map_or(oi, |n| n.min(oi)));
+            } else if mi < target_mi {
+                has_tie_before = true;
+            } else {
+                has_tie_after = true;
             }
         }
     }
 
-    if min_order > max_order {
-        return (fallback_order.clamp(0.0, 1000.0), None);
-    }
-
     match anchor.side {
-        DrawAnchorSide::Before => ((min_order - 2.0).clamp(0.0, 1000.0), first_mesh_id),
-        DrawAnchorSide::After => ((max_order + 2.0).clamp(0.0, 1000.0), last_mesh_id),
-        DrawAnchorSide::Exact => (anchor.value.clamp(0.0, 1000.0), None),
+        DrawAnchorSide::After => {
+            let gap = next_i.map(|n| n - target_i);
+            let chosen = if has_tie_after || gap == Some(1) {
+                target_i
+            } else if gap == Some(2) {
+                target_i + 1
+            } else {
+                target_i + 2
+            };
+            ResolvedDrawOrder {
+                draw_order: (chosen as f32).clamp(0.0, 1000.0),
+                beside: Some(target_id_owned),
+                insert_before_beside: false,
+                anchored_to_mesh: true,
+            }
+        }
+        DrawAnchorSide::Before => {
+            let gap = prev_i.map(|p| target_i - p);
+            let chosen = if has_groups && (has_tie_before || gap == Some(1)) {
+                target_i
+            } else if gap == Some(1) || gap == Some(2) {
+                target_i - 1
+            } else {
+                target_i - 2
+            };
+            ResolvedDrawOrder {
+                draw_order: (chosen as f32).clamp(0.0, 1000.0),
+                beside: Some(target_id_owned),
+                insert_before_beside: true,
+                anchored_to_mesh: true,
+            }
+        }
+        DrawAnchorSide::Exact => ResolvedDrawOrder {
+            draw_order: anchor.value.clamp(0.0, 1000.0),
+            beside: None,
+            insert_before_beside: false,
+            anchored_to_mesh: false,
+        },
     }
 }
 
@@ -246,6 +439,23 @@ fn collect_dynamic_order_ref_meshes(
         .target_deformer_id
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
+
+    // Priority 0: If anchored directly to a specific ArtMesh that varies dynamically (or whose part varies),
+    // follow that exact ArtMesh so tight gaps between e.g. upper arm and forearm stay preserved.
+    if item.draw_order_anchor.side != DrawAnchorSide::Exact
+        && let Some(target_id) = item.draw_order_anchor.part_id.as_deref()
+        && let Some(mi) = orig_model.art_meshes.iter().position(|m| m.id == target_id)
+        && let Some(m) = orig_model.art_meshes.get(mi)
+    {
+        let mesh_varies = slice_varies(&m.draw_orders, 5.0);
+        let part_varies = m
+            .parent_part
+            .and_then(|pi| orig_model.parts.get(pi as usize))
+            .is_some_and(|p| slice_varies(&p.draw_orders, 5.0));
+        if mesh_varies || part_varies {
+            return vec![mi];
+        }
+    }
 
     // Priority A: ArmL / ArmR auto-attached items follow that arm/hand's dynamic draw-order switch.
     if !is_custom_def && matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
@@ -322,6 +532,7 @@ fn detect_dynamic_draw_order(
     ref_meshes: &[usize],
     rest_item_order: f32,
     prefer_behind_ref: bool,
+    preserve_exact_offset: bool,
 ) -> Option<(usize, Vec<f32>, Vec<f32>)> {
     if ref_meshes.is_empty() {
         return None;
@@ -448,6 +659,8 @@ fn detect_dynamic_draw_order(
             let delta = ref_k - base_ref_order;
             if delta.abs() <= 1.0 {
                 rest_item_order
+            } else if preserve_exact_offset {
+                (rest_item_order + delta).clamp(0.0, 1000.0)
             } else if delta < -30.0 {
                 let rel = if prefer_behind_ref {
                     (rest_item_order - base_ref_order).clamp(-15.0, -2.0)
@@ -1943,12 +2156,14 @@ pub fn build_modified_model(
             ),
         };
 
-        let (draw_order, beside) = resolve_draw_order_and_beside(
+        let resolved_order = resolve_draw_order_and_beside(
             &model,
             &rest_puppet,
             item,
             510.0 + order_idx as f32,
         );
+        let draw_order = resolved_order.draw_order;
+        let beside = resolved_order.beside;
 
         let is_auto_arm = matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR)
             && item
@@ -2038,6 +2253,11 @@ pub fn build_modified_model(
         };
 
         let new_mesh_idx = edit::insert_art_mesh(&mut model, art_mesh, None, beside.as_deref());
+        if resolved_order.insert_before_beside
+            && let Some(beside_id) = beside.as_deref()
+        {
+            move_mesh_before_beside_in_draw_groups(&mut model, new_mesh_idx, beside_id);
+        }
         if let Some(def_idx) = post_parent_deformer {
             edit::set_parent(&mut model, Child::Mesh(new_mesh_idx), Some(def_idx));
         }
@@ -2055,6 +2275,7 @@ pub fn build_modified_model(
                 &ref_meshes,
                 draw_order,
                 prefer_behind_ref,
+                resolved_order.anchored_to_mesh,
             ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
             {
                 apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);

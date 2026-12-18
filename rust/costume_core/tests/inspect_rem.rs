@@ -1609,6 +1609,233 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
     assert!(opacity_of(&puppet, idx_part) > 0.95, "hidden-part follower appears during swap");
 }
 
+#[test]
+fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps_and_dynamic_order() {
+    use ayatsuri_format::model::{ArtMesh, Blend, DrawGroup, DrawItem};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        width: 1000.0,
+        height: 1000.0,
+    };
+
+    let p_arm_r_order = 0u32;
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ORDER".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    let part_arm_r = 0u32;
+
+    let make_mesh = |id: &str, orders: Vec<f32>, dynamic: bool| -> ArtMesh {
+        let binding = if dynamic {
+            Binding {
+                axes: vec![BindingAxis {
+                    parameter: p_arm_r_order,
+                    keys: vec![0.0, 1.0],
+                }],
+                curves: Vec::new(),
+            }
+        } else {
+            Binding::default()
+        };
+        let kf = orders.len();
+        let mut pos = Vec::with_capacity(kf * 6);
+        for _ in 0..kf {
+            pos.extend_from_slice(&[-50.0, -50.0, 50.0, -50.0, 0.0, 50.0]);
+        }
+        ArtMesh {
+            id: id.into(),
+            parent_part: Some(part_arm_r),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding,
+            opacities: vec![1.0; kf],
+            draw_orders: orders,
+            positions: pos,
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        }
+    };
+
+    // Gap = 1 dynamic pair: UpperArm (500 -> 200) and Forearm (501 -> 201)
+    model
+        .art_meshes
+        .push(make_mesh("ArtMeshUpperArmR", vec![500.0, 200.0], true));
+    model
+        .art_meshes
+        .push(make_mesh("ArtMeshForearmR", vec![501.0, 201.0], true));
+    // Gap = 0 identical-order pair: UpperTie (600) and ForearmTie (600)
+    model
+        .art_meshes
+        .push(make_mesh("ArtMeshUpperTie", vec![600.0], false));
+    model
+        .art_meshes
+        .push(make_mesh("ArtMeshForearmTie", vec![600.0], false));
+
+    model.draw_groups.push(DrawGroup {
+        min_order: 100,
+        max_order: 700,
+        items: (0..4u32)
+            .map(|o| DrawItem {
+                part: false,
+                object: o,
+                child_group: None,
+            })
+            .collect(),
+    });
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize synthetic base moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    let solid = vec![255u8; 64 * 64 * 4];
+    for id in ["sleeve_after_upper", "sleeve_before_forearm", "tie_after", "tie_before"] {
+        rgba_map.insert(id.to_string(), (64, 64, solid.clone()));
+    }
+
+    let make_item = |id: &str, side: DrawAnchorSide, target: &str| CostumeItem {
+        id: id.into(),
+        name: id.into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: ItemTransform::default(),
+        attach_target: AttachTarget::Root,
+        target_deformer_id: None,
+        mesh_preset: MeshPreset::Light,
+        draw_order_anchor: DrawOrderAnchor {
+            side,
+            part_id: Some(target.into()),
+            value: 500.0,
+        },
+        opacity: 1.0,
+        blend_mode: ItemBlendMode::Normal,
+        mirror_x: false,
+        follow_visibility_id: None,
+        invert_follow_visibility: false,
+    };
+
+    let project = CostumeProject {
+        id: "per_mesh_order".into(),
+        name: "Per Mesh Order Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![
+            make_item("sleeve_after_upper", DrawAnchorSide::After, "ArtMeshUpperArmR"),
+            make_item("sleeve_before_forearm", DrawAnchorSide::Before, "ArtMeshForearmR"),
+            make_item("tie_after", DrawAnchorSide::After, "ArtMeshUpperTie"),
+            make_item("tie_before", DrawAnchorSide::Before, "ArtMeshForearmTie"),
+        ],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build modified model");
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export V4_02 moc3");
+    let reparsed = from_moc3(&exported).expect("reparse exported moc3");
+
+    let idx_upper = 0usize;
+    let idx_forearm = 1usize;
+    let idx_tie_upper = 2usize;
+    let idx_tie_forearm = 3usize;
+    let idx_after_upper = 4usize;
+    let idx_before_forearm = 5usize;
+    let idx_tie_after = 6usize;
+    let idx_tie_before = 7usize;
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let draw_rank = |p: &ayatsuri_core::Puppet, mi: usize| -> usize {
+        p.drawables()
+            .position(|d| d.mesh == mi)
+            .expect("mesh present in drawables")
+    };
+
+    // 1. At rest (PARAM_ARM_R_ORDER = 0): both sleeves sit strictly between upper arm (500) and forearm (501),
+    //    and both tie sleeves sit strictly between UpperTie (600) and ForearmTie (600).
+    puppet.set_value(p_arm_r_order as usize, 0.0);
+    puppet.update();
+    let r_upper = draw_rank(&puppet, idx_upper);
+    let r_forearm = draw_rank(&puppet, idx_forearm);
+    let r_after_upper = draw_rank(&puppet, idx_after_upper);
+    let r_before_forearm = draw_rank(&puppet, idx_before_forearm);
+    assert!(
+        r_upper < r_after_upper && r_after_upper < r_forearm,
+        "After UpperArmR must sit between upper ({r_upper}) and forearm ({r_forearm}), got {r_after_upper}"
+    );
+    assert!(
+        r_upper < r_before_forearm && r_before_forearm < r_forearm,
+        "Before ForearmR must sit between upper ({r_upper}) and forearm ({r_forearm}), got {r_before_forearm}"
+    );
+
+    let r_tu = draw_rank(&puppet, idx_tie_upper);
+    let r_tf = draw_rank(&puppet, idx_tie_forearm);
+    let r_ta = draw_rank(&puppet, idx_tie_after);
+    let r_tb = draw_rank(&puppet, idx_tie_before);
+    assert!(
+        r_tu < r_ta && r_ta < r_tf,
+        "Same-order After UpperTie must sit between ({r_tu}) and ({r_tf}), got {r_ta}"
+    );
+    assert!(
+        r_tu < r_tb && r_tb < r_tf,
+        "Same-order Before ForearmTie must sit between ({r_tu}) and ({r_tf}), got {r_tb}"
+    );
+
+    // 2. Arm moved behind back (PARAM_ARM_R_ORDER = 1 -> orders shift by -300 to 200 & 201):
+    //    Both sleeves must STILL follow behind the back AND stay strictly between upper arm and forearm!
+    puppet.set_value(p_arm_r_order as usize, 1.0);
+    puppet.update();
+    let r_upper_b = draw_rank(&puppet, idx_upper);
+    let r_forearm_b = draw_rank(&puppet, idx_forearm);
+    let r_after_upper_b = draw_rank(&puppet, idx_after_upper);
+    let r_before_forearm_b = draw_rank(&puppet, idx_before_forearm);
+    assert!(
+        r_upper_b < r_after_upper_b && r_after_upper_b < r_forearm_b,
+        "Behind-back After UpperArmR must stay between upper ({r_upper_b}) and forearm ({r_forearm_b}), got {r_after_upper_b}"
+    );
+    assert!(
+        r_upper_b < r_before_forearm_b && r_before_forearm_b < r_forearm_b,
+        "Behind-back Before ForearmR must stay between upper ({r_upper_b}) and forearm ({r_forearm_b}), got {r_before_forearm_b}"
+    );
+}
+
 
 
 

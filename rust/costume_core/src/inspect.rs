@@ -147,7 +147,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     let mut part_child_op_params: Vec<Vec<String>> = vec![Vec::new(); model.parts.len()];
     let mut meshes = Vec::with_capacity(model.art_meshes.len());
     for (mi, m) in model.art_meshes.iter().enumerate() {
-        let order = m.draw_orders.first().copied().unwrap_or(500.0);
+        let order = puppet.mesh_draw_order_value(mi);
         let mut mesh_op_params = Vec::new();
         if slice_varies(&m.opacities, 0.05) {
             for ax in &m.binding.axes {
