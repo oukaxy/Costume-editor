@@ -95,13 +95,13 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         mx - mn > eps
     };
 
-    let deformer_opacities = |def: &ayatsuri_format::model::Deformer| -> &[f32] {
+    fn deformer_opacities(def: &ayatsuri_format::model::Deformer) -> &[f32] {
         match &def.kind {
             DeformerKind::Warp(w) => &w.opacities,
             DeformerKind::Rotation(r) => &r.opacities,
             DeformerKind::Bone(b) => &b.rotation.opacities,
         }
-    };
+    }
 
     let mut part_direct_op_params: Vec<Vec<String>> = Vec::with_capacity(model.parts.len());
     for p in &model.parts {
