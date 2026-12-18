@@ -124,10 +124,13 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
         ├── debug.keystore               # Keystore debug PKCS12 konsisten untuk update APK mulus
         └── src/
             ├── main/
-            │   ├── AndroidManifest.xml  # Mewajibkan OpenGL ES 3.0 (0x00030000)
+            │   ├── AndroidManifest.xml  # Mewajibkan OpenGL ES 3.0 (0x00030000) & izin INTERNET (AI opsional)
             │   ├── assets/validator/    # Validator WebView Pixi + Live2D Cubism 4 JS
             │   └── java/com/ecosystemku/costumestudio/
             │       ├── MainActivity.kt
+            │       ├── ai/
+            │       │   ├── AiProviderConfig.kt        # Konfigurasi & penyimpanan lokal provider Gemini / OpenAI-Compatible
+            │       │   └── AiCostumeVisionClient.kt   # Klien HTTP Vision, tes koneksi & parser poligon zona kostum
             │       ├── core/CostumeCoreBridge.kt
             │       ├── data/
             │       │   ├── MotionClipPlayer.kt
@@ -137,12 +140,16 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │       │   └── Live2DPreviewView.kt
             │       ├── model/ProjectModels.kt
             │       └── ui/
+            │           ├── AiProviderSettingsDialog.kt
             │           ├── EditorScreen.kt
             │           ├── EditorViewModel.kt
             │           ├── ExportSheet.kt
+            │           ├── FullCostumeSplitterDialog.kt
+            │           ├── FullCostumeSplitterEngine.kt
             │           ├── PngCropDialog.kt
             │           ├── ProjectListScreen.kt
             │           ├── PsdLayerPickerDialog.kt
+            │           ├── ReferenceGuideDialog.kt
             │           ├── UiLabels.kt
             │           ├── WebViewValidatorDialog.kt
             │           └── tabs/

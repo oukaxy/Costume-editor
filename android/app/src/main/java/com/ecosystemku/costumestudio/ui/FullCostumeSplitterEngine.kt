@@ -546,3 +546,488 @@ fun buildZonePreviewTintArgb(
     }
     return out
 }
+
+data class AiZonePolygon(
+    val zone: CostumeZone,
+    val points: List<Pair<Float, Float>>
+)
+
+private fun pointInPolygon(px: Float, py: Float, poly: List<Pair<Float, Float>>): Boolean {
+    var inside = false
+    val n = poly.size
+    if (n < 3) return false
+    var j = n - 1
+    for (i in 0 until n) {
+        val xi = poly[i].first
+        val yi = poly[i].second
+        val xj = poly[j].first
+        val yj = poly[j].second
+        val intersects = ((yi > py) != (yj > py)) &&
+            (px < (xj - xi) * (py - yi) / ((yj - yi) + 1e-9f) + xi)
+        if (intersects) inside = !inside
+        j = i
+    }
+    return inside
+}
+
+private class IntFloatMinHeap(initialCapacity: Int) {
+    private var keys = IntArray(max(16, initialCapacity))
+    private var priorities = FloatArray(max(16, initialCapacity))
+    var size: Int = 0
+        private set
+
+    fun push(key: Int, priority: Float) {
+        if (size >= keys.size) {
+            keys = keys.copyOf(keys.size * 2)
+            priorities = priorities.copyOf(priorities.size * 2)
+        }
+        var idx = size++
+        keys[idx] = key
+        priorities[idx] = priority
+        while (idx > 0) {
+            val parent = (idx - 1) ushr 1
+            if (priorities[parent] <= priorities[idx]) break
+            val tk = keys[parent]
+            val tp = priorities[parent]
+            keys[parent] = keys[idx]
+            priorities[parent] = priorities[idx]
+            keys[idx] = tk
+            priorities[idx] = tp
+            idx = parent
+        }
+    }
+
+    fun popKey(): Int {
+        val res = keys[0]
+        size--
+        if (size > 0) {
+            keys[0] = keys[size]
+            priorities[0] = priorities[size]
+            var idx = 0
+            while (true) {
+                val left = (idx shl 1) + 1
+                val right = left + 1
+                var smallest = idx
+                if (left < size && priorities[left] < priorities[smallest]) smallest = left
+                if (right < size && priorities[right] < priorities[smallest]) smallest = right
+                if (smallest == idx) break
+                val tk = keys[idx]
+                val tp = priorities[idx]
+                keys[idx] = keys[smallest]
+                priorities[idx] = priorities[smallest]
+                keys[smallest] = tk
+                priorities[smallest] = tp
+                idx = smallest
+            }
+        }
+        return res
+    }
+
+    fun peekPriority(): Float = priorities[0]
+}
+
+/**
+ * Hybrid AI + Code refinement:
+ * 1. Rasterizes AI-detected garment polygons onto the zone grid (foreground appendages over torso/skirt).
+ * 2. Detects connected opaque costume islands so detached parts (headbands, socks/shoes, bows) stay unified.
+ * 3. Runs edge-aware Dijkstra watershed along inter-zone boundaries inside connected garments
+ *    so boundaries snap sharply onto dark anime outlines and fabric color seams.
+ * 4. Fills uncovered islands from [fallbackZoneGrid] and expands background cells via Voronoi BFS.
+ */
+fun refineAiPolygonsWithCostumeEdges(
+    polygons: List<AiZonePolygon>,
+    costumePreviewPixels: IntArray,
+    previewWidth: Int,
+    previewHeight: Int,
+    overlay: OverlayNormRect,
+    zoneWidth: Int,
+    zoneHeight: Int,
+    fallbackZoneGrid: ByteArray,
+    boundaryBandCells: Int = max(2, min(5, zoneWidth / 56))
+): ByteArray {
+    val total = zoneWidth * zoneHeight
+    if (zoneWidth <= 0 || zoneHeight <= 0 || total <= 0 || polygons.isEmpty()) {
+        return fallbackZoneGrid.copyOf()
+    }
+
+    // Step 1: Sample costume opacity & RGB at every zone cell
+    val opaque = BooleanArray(total)
+    val cellR = IntArray(total)
+    val cellG = IntArray(total)
+    val cellB = IntArray(total)
+    val cellLum = FloatArray(total)
+
+    val safeOverlayW = max(1e-4f, overlay.width)
+    val safeOverlayH = max(1e-4f, overlay.height)
+
+    for (zy in 0 until zoneHeight) {
+        val ty = (zy + 0.5f) / zoneHeight.toFloat()
+        val v = (ty - overlay.top) / safeOverlayH
+        val py = floor(v * previewHeight.toFloat()).toInt()
+        val zRow = zy * zoneWidth
+        if (py !in 0 until previewHeight) continue
+        val pRow = py * previewWidth
+        for (zx in 0 until zoneWidth) {
+            val tx = (zx + 0.5f) / zoneWidth.toFloat()
+            val u = (tx - overlay.left) / safeOverlayW
+            val px = floor(u * previewWidth.toFloat()).toInt()
+            if (px !in 0 until previewWidth) continue
+            val argb = costumePreviewPixels[pRow + px]
+            val a = (argb ushr 24) and 0xFF
+            if (a > 14) {
+                val idx = zRow + zx
+                val r = (argb ushr 16) and 0xFF
+                val g = (argb ushr 8) and 0xFF
+                val b = argb and 0xFF
+                opaque[idx] = true
+                cellR[idx] = r
+                cellG[idx] = g
+                cellB[idx] = b
+                cellLum[idx] = 0.299f * r + 0.587f * g + 0.114f * b
+            }
+        }
+    }
+
+    // Compute dark anime outline barrier score for opaque cells
+    val darkBarrier = FloatArray(total)
+    for (zy in 0 until zoneHeight) {
+        val zRow = zy * zoneWidth
+        for (zx in 0 until zoneWidth) {
+            val idx = zRow + zx
+            if (!opaque[idx]) continue
+            val lum = cellLum[idx]
+            var neighborMaxLum = lum
+            if (zx > 0 && opaque[idx - 1]) neighborMaxLum = max(neighborMaxLum, cellLum[idx - 1])
+            if (zx + 1 < zoneWidth && opaque[idx + 1]) neighborMaxLum = max(neighborMaxLum, cellLum[idx + 1])
+            if (zy > 0 && opaque[idx - zoneWidth]) neighborMaxLum = max(neighborMaxLum, cellLum[idx - zoneWidth])
+            if (zy + 1 < zoneHeight && opaque[idx + zoneWidth]) neighborMaxLum = max(neighborMaxLum, cellLum[idx + zoneWidth])
+            val darkness = ((115f - lum) / 115f).coerceIn(0f, 1f)
+            val localDrop = ((neighborMaxLum - lum) / 90f).coerceIn(0f, 1f)
+            darkBarrier[idx] = darkness * (0.4f + 0.6f * localDrop)
+        }
+    }
+
+    // Step 2: Rasterize AI polygons in priority order (torso/skirt first, sleeves/head/legs on top, SKIP last)
+    fun zonePriority(zone: CostumeZone): Int = when (zone) {
+        CostumeZone.SKIRT -> 1
+        CostumeZone.UPPER_BODY -> 2
+        CostumeZone.HEAD -> 3
+        CostumeZone.ARM_R -> 4
+        CostumeZone.ARM_L -> 5
+        CostumeZone.LEG_R -> 6
+        CostumeZone.LEG_L -> 7
+        CostumeZone.SKIP -> 8
+    }
+
+    val sortedPolys = polygons.sortedBy { zonePriority(it.zone) }
+    val rawZone = ByteArray(total)
+    val explicitSkip = BooleanArray(total)
+
+    for (poly in sortedPolys) {
+        if (poly.points.size < 3) continue
+        var minX = 1f
+        var minY = 1f
+        var maxX = 0f
+        var maxY = 0f
+        for ((x, y) in poly.points) {
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+        val ix0 = floor(minX * zoneWidth).toInt().coerceIn(0, zoneWidth - 1)
+        val ix1 = ceil(maxX * zoneWidth).toInt().coerceIn(0, zoneWidth - 1)
+        val iy0 = floor(minY * zoneHeight).toInt().coerceIn(0, zoneHeight - 1)
+        val iy1 = ceil(maxY * zoneHeight).toInt().coerceIn(0, zoneHeight - 1)
+
+        for (zy in iy0..iy1) {
+            val ty = (zy + 0.5f) / zoneHeight.toFloat()
+            val zRow = zy * zoneWidth
+            for (zx in ix0..ix1) {
+                val tx = (zx + 0.5f) / zoneWidth.toFloat()
+                if (pointInPolygon(tx, ty, poly.points)) {
+                    val idx = zRow + zx
+                    if (poly.zone == CostumeZone.SKIP) {
+                        rawZone[idx] = CostumeZone.SKIP.id
+                        explicitSkip[idx] = true
+                    } else {
+                        rawZone[idx] = poly.zone.id
+                        explicitSkip[idx] = false
+                    }
+                }
+            }
+        }
+    }
+
+    // Step 3: Connected-component labeling of opaque costume islands
+    val islandId = IntArray(total) { -1 }
+    val bfsQueue = IntArray(total)
+    var islandCount = 0
+    val islandSizes = ArrayList<Int>()
+
+    for (i in 0 until total) {
+        if (!opaque[i] || islandId[i] != -1) continue
+        val curId = islandCount++
+        var qHead = 0
+        var qTail = 0
+        islandId[i] = curId
+        bfsQueue[qTail++] = i
+        while (qHead < qTail) {
+            val cur = bfsQueue[qHead++]
+            val x = cur % zoneWidth
+            val y = cur / zoneWidth
+            if (x > 0 && opaque[cur - 1] && islandId[cur - 1] == -1) {
+                islandId[cur - 1] = curId
+                bfsQueue[qTail++] = cur - 1
+            }
+            if (x + 1 < zoneWidth && opaque[cur + 1] && islandId[cur + 1] == -1) {
+                islandId[cur + 1] = curId
+                bfsQueue[qTail++] = cur + 1
+            }
+            if (y > 0 && opaque[cur - zoneWidth] && islandId[cur - zoneWidth] == -1) {
+                islandId[cur - zoneWidth] = curId
+                bfsQueue[qTail++] = cur - zoneWidth
+            }
+            if (y + 1 < zoneHeight && opaque[cur + zoneWidth] && islandId[cur + zoneWidth] == -1) {
+                islandId[cur + zoneWidth] = curId
+                bfsQueue[qTail++] = cur + zoneWidth
+            }
+        }
+        islandSizes.add(qTail)
+    }
+
+    // Count AI zone votes and fallback votes per island
+    val islandAiVotes = Array(islandCount) { IntArray(8) }
+    val islandFallbackVotes = Array(islandCount) { IntArray(8) }
+    val islandSkipCount = IntArray(islandCount)
+    for (i in 0 until total) {
+        val iid = islandId[i]
+        if (iid < 0) continue
+        if (explicitSkip[i]) {
+            islandSkipCount[iid]++
+        } else {
+            val rz = rawZone[i].toInt()
+            if (rz in 1..7) islandAiVotes[iid][rz]++
+        }
+        val fb = if (i < fallbackZoneGrid.size) fallbackZoneGrid[i].toInt() else 0
+        if (fb in 1..7) islandFallbackVotes[iid][fb]++
+    }
+
+    // Decide unified islands (detached headbands, socks, shoes, floating bows) vs multi-zone islands (dress+sleeves)
+    val unifiedZoneForIsland = ByteArray(islandCount) { -1 }
+    for (iid in 0 until islandCount) {
+        val votes = islandAiVotes[iid]
+        var totalLabeled = 0
+        var bestZone = 0
+        var bestVotes = 0
+        var activeZoneKinds = 0
+        for (z in 1..7) {
+            if (votes[z] > 0) {
+                totalLabeled += votes[z]
+                activeZoneKinds++
+                if (votes[z] > bestVotes) {
+                    bestVotes = votes[z]
+                    bestZone = z
+                }
+            }
+        }
+        val skipRatio = islandSkipCount[iid].toFloat() / max(1, islandSizes[iid]).toFloat()
+        if (skipRatio >= 0.7f) {
+            unifiedZoneForIsland[iid] = CostumeZone.SKIP.id
+        } else if (totalLabeled == 0) {
+            // Uncovered by AI -> use fallback majority for this island
+            var fbBest = CostumeZone.UPPER_BODY.id.toInt()
+            var fbBestCount = -1
+            for (z in 1..7) {
+                if (islandFallbackVotes[iid][z] > fbBestCount) {
+                    fbBestCount = islandFallbackVotes[iid][z]
+                    fbBest = z
+                }
+            }
+            unifiedZoneForIsland[iid] = fbBest.toByte()
+        } else if (activeZoneKinds == 1 || bestVotes.toFloat() / totalLabeled.toFloat() >= 0.86f) {
+            unifiedZoneForIsland[iid] = bestZone.toByte()
+        }
+    }
+
+    val finalGrid = ByteArray(total)
+
+    // Assign unified islands directly
+    for (i in 0 until total) {
+        val iid = islandId[i]
+        if (iid >= 0) {
+            val u = unifiedZoneForIsland[iid]
+            if (u >= 0) {
+                finalGrid[i] = u
+            }
+        }
+    }
+
+    // Step 4: Edge-aware Dijkstra watershed on multi-zone connected islands!
+    // First compute BFS distance from inter-zone boundaries among AI-labeled opaque cells
+    val boundaryDist = IntArray(total) { -1 }
+    var bHead = 0
+    var bTail = 0
+    for (i in 0 until total) {
+        val iid = islandId[i]
+        if (iid < 0 || unifiedZoneForIsland[iid] >= 0) continue
+        val z = rawZone[i]
+        if (z <= 0) continue
+        val x = i % zoneWidth
+        val y = i / zoneWidth
+        var isBoundary = false
+        if (x > 0 && islandId[i - 1] == iid && rawZone[i - 1] > 0 && rawZone[i - 1] != z) isBoundary = true
+        if (!isBoundary && x + 1 < zoneWidth && islandId[i + 1] == iid && rawZone[i + 1] > 0 && rawZone[i + 1] != z) isBoundary = true
+        if (!isBoundary && y > 0 && islandId[i - zoneWidth] == iid && rawZone[i - zoneWidth] > 0 && rawZone[i - zoneWidth] != z) isBoundary = true
+        if (!isBoundary && y + 1 < zoneHeight && islandId[i + zoneWidth] == iid && rawZone[i + zoneWidth] > 0 && rawZone[i + zoneWidth] != z) isBoundary = true
+        if (isBoundary) {
+            boundaryDist[i] = 0
+            bfsQueue[bTail++] = i
+        }
+    }
+
+    while (bHead < bTail) {
+        val cur = bfsQueue[bHead++]
+        val curD = boundaryDist[cur]
+        if (curD >= boundaryBandCells) continue
+        val nextD = curD + 1
+        val iid = islandId[cur]
+        val x = cur % zoneWidth
+        val y = cur / zoneWidth
+        fun relax(nIdx: Int) {
+            if (islandId[nIdx] == iid && rawZone[nIdx] > 0 && boundaryDist[nIdx] == -1) {
+                boundaryDist[nIdx] = nextD
+                bfsQueue[bTail++] = nIdx
+            }
+        }
+        if (x > 0) relax(cur - 1)
+        if (x + 1 < zoneWidth) relax(cur + 1)
+        if (y > 0) relax(cur - zoneWidth)
+        if (y + 1 < zoneHeight) relax(cur + zoneWidth)
+    }
+
+    // Track per-(island, zone) whether any cell survived erosion; if not, keep its deepest interior cells as seeds
+    val seedCountPerIslandZone = Array(islandCount) { IntArray(8) }
+    val bestFallbackSeedIdx = Array(islandCount) { IntArray(8) { -1 } }
+    val bestFallbackSeedDist = Array(islandCount) { IntArray(8) { -1 } }
+
+    val distCost = FloatArray(total) { Float.POSITIVE_INFINITY }
+    val heap = IntFloatMinHeap(max(256, total / 8))
+
+    for (i in 0 until total) {
+        val iid = islandId[i]
+        if (iid < 0 || unifiedZoneForIsland[iid] >= 0) continue
+        if (explicitSkip[i]) {
+            finalGrid[i] = CostumeZone.SKIP.id
+            continue
+        }
+        val z = rawZone[i].toInt()
+        if (z in 1..7) {
+            val bd = boundaryDist[i]
+            if (bd == -1 || bd >= boundaryBandCells) {
+                // Interior locked seed!
+                finalGrid[i] = z.toByte()
+                distCost[i] = 0f
+                heap.push(i, 0f)
+                seedCountPerIslandZone[iid][z]++
+            } else if (bd > bestFallbackSeedDist[iid][z]) {
+                bestFallbackSeedDist[iid][z] = bd
+                bestFallbackSeedIdx[iid][z] = i
+            }
+        }
+    }
+
+    // Guarantee thin zones inside a multi-zone island still keep at least their deepest interior seed
+    for (iid in 0 until islandCount) {
+        if (unifiedZoneForIsland[iid] >= 0) continue
+        for (z in 1..7) {
+            if (seedCountPerIslandZone[iid][z] == 0) {
+                val fallbackIdx = bestFallbackSeedIdx[iid][z]
+                if (fallbackIdx >= 0) {
+                    finalGrid[fallbackIdx] = z.toByte()
+                    distCost[fallbackIdx] = 0f
+                    heap.push(fallbackIdx, 0f)
+                }
+            }
+        }
+    }
+
+    // Run Edge-Aware Dijkstra across uncertain boundary band + uncovered fringes within each island
+    while (heap.size > 0) {
+        val curCost = heap.peekPriority()
+        val cur = heap.popKey()
+        if (curCost > distCost[cur] + 1e-4f) continue
+        val curZone = finalGrid[cur]
+        val iid = islandId[cur]
+        val cr = cellR[cur]
+        val cg = cellG[cur]
+        val cb = cellB[cur]
+        val x = cur % zoneWidth
+        val y = cur / zoneWidth
+
+        fun tryStep(nIdx: Int) {
+            if (islandId[nIdx] != iid || explicitSkip[nIdx]) return
+            val dr = kotlin.math.abs(cr - cellR[nIdx])
+            val dg = kotlin.math.abs(cg - cellG[nIdx])
+            val db = kotlin.math.abs(cb - cellB[nIdx])
+            val colorDiff = (dr + dg + db) * (1f / 3f)
+            val edgeCost = 1f + colorDiff * 0.14f + darkBarrier[nIdx] * 18f
+            val nextCost = curCost + edgeCost
+            if (nextCost < distCost[nIdx]) {
+                distCost[nIdx] = nextCost
+                finalGrid[nIdx] = curZone
+                heap.push(nIdx, nextCost)
+            }
+        }
+
+        if (x > 0) tryStep(cur - 1)
+        if (x + 1 < zoneWidth) tryStep(cur + 1)
+        if (y > 0) tryStep(cur - zoneWidth)
+        if (y + 1 < zoneHeight) tryStep(cur + zoneWidth)
+    }
+
+    // Step 5: Expand finalized opaque zones into transparent background cells via multi-source BFS
+    val bgVisited = BooleanArray(total)
+    var qHead = 0
+    var qTail = 0
+    for (i in 0 until total) {
+        if (opaque[i]) {
+            bgVisited[i] = true
+            bfsQueue[qTail++] = i
+        } else if (explicitSkip[i]) {
+            finalGrid[i] = CostumeZone.SKIP.id
+            bgVisited[i] = true
+        }
+    }
+
+    if (qTail == 0) {
+        // Fallback if preview had no opaque pixels at all
+        for (i in 0 until total) {
+            finalGrid[i] = if (rawZone[i] > 0) rawZone[i] else fallbackZoneGrid.getOrElse(i) { 0 }
+        }
+        return finalGrid
+    }
+
+    while (qHead < qTail) {
+        val cur = bfsQueue[qHead++]
+        val curZone = finalGrid[cur]
+        val x = cur % zoneWidth
+        val y = cur / zoneWidth
+
+        fun visitBg(nIdx: Int) {
+            if (!bgVisited[nIdx]) {
+                bgVisited[nIdx] = true
+                finalGrid[nIdx] = curZone
+                bfsQueue[qTail++] = nIdx
+            }
+        }
+
+        if (x > 0) visitBg(cur - 1)
+        if (x + 1 < zoneWidth) visitBg(cur + 1)
+        if (y > 0) visitBg(cur - zoneWidth)
+        if (y + 1 < zoneHeight) visitBg(cur + zoneWidth)
+    }
+
+    return finalGrid
+}
+

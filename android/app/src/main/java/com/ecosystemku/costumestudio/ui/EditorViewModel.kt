@@ -6,6 +6,11 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ecosystemku.costumestudio.ai.AiCostumeVisionClient
+import com.ecosystemku.costumestudio.ai.AiProviderConfig
+import com.ecosystemku.costumestudio.ai.AiProviderSettings
+import com.ecosystemku.costumestudio.ai.AiProviderStore
+import com.ecosystemku.costumestudio.ai.buildAiDiagnosticJpegBase64
 import com.ecosystemku.costumestudio.core.CostumeCoreBridge
 import com.ecosystemku.costumestudio.core.FramePacket
 import com.ecosystemku.costumestudio.data.MotionClip
@@ -70,13 +75,20 @@ data class EditorUiState(
     val validatorModelDir: String? = null,
     val isPreviewPlaying: Boolean = false,
     val availableMotions: List<MotionClip> = emptyList(),
-    val activeMotionId: String? = null
+    val activeMotionId: String? = null,
+    val aiProviderSettings: AiProviderSettings = AiProviderSettings()
 )
 
 class EditorViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repo = ProjectRepository(File(application.filesDir, "projects"))
-    private val _uiState = MutableStateFlow(EditorUiState(projects = repo.listProjects()))
+    private val aiProviderStore = AiProviderStore(application)
+    private val _uiState = MutableStateFlow(
+        EditorUiState(
+            projects = repo.listProjects(),
+            aiProviderSettings = aiProviderStore.load()
+        )
+    )
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
 
     private val undoStack = ArrayDeque<CostumeProject>()
@@ -1530,6 +1542,65 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     }
                 }
             )
+        }
+    }
+
+    fun saveAiProviderSettings(settings: AiProviderSettings) {
+        aiProviderStore.save(settings)
+        _uiState.update { it.copy(aiProviderSettings = settings) }
+    }
+
+    suspend fun testAiProviderConnection(config: AiProviderConfig): Result<String> =
+        withContext(Dispatchers.IO) {
+            AiCostumeVisionClient.testConnection(config)
+        }
+
+    suspend fun runAiZoneDetection(
+        pending: PendingFullCostumeSplit,
+        alignment: FullCostumeAlignment,
+        overrideConfig: AiProviderConfig? = null
+    ): Result<Pair<ByteArray, Int>> {
+        val config = overrideConfig ?: _uiState.value.aiProviderSettings.activeConfig
+        if (!config.isConfigured) {
+            return Result.failure(
+                IllegalStateException("Pengaturan Provider AI belum lengkap (isi Base URL, API Key, dan Nama Model).")
+            )
+        }
+
+        val overlay = computeOverlayNormRect(
+            imageWidth = pending.sourceWidth,
+            imageHeight = pending.sourceHeight,
+            templateWidth = pending.templateMeta.imageWidth,
+            templateHeight = pending.templateMeta.imageHeight,
+            alignment = alignment
+        )
+
+        val jpegBase64 = withContext(Dispatchers.Default) {
+            buildAiDiagnosticJpegBase64(
+                guideBitmap = pending.guidePreviewBitmap,
+                costumeBitmap = pending.costumePreviewBitmap,
+                overlay = overlay
+            )
+        }
+
+        val aiRes = withContext(Dispatchers.IO) {
+            AiCostumeVisionClient.detectCostumeZones(config, jpegBase64)
+        }
+
+        return aiRes.mapCatching { detected ->
+            val refined = withContext(Dispatchers.Default) {
+                refineAiPolygonsWithCostumeEdges(
+                    polygons = detected.polygons,
+                    costumePreviewPixels = pending.costumePreviewPixels,
+                    previewWidth = pending.costumePreviewBitmap.width,
+                    previewHeight = pending.costumePreviewBitmap.height,
+                    overlay = overlay,
+                    zoneWidth = pending.templateMeta.zoneWidth,
+                    zoneHeight = pending.templateMeta.zoneHeight,
+                    fallbackZoneGrid = pending.initialZoneGrid
+                )
+            }
+            refined to detected.detectedZonesCount
         }
     }
 

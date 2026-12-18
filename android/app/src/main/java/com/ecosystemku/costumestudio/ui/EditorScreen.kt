@@ -378,6 +378,10 @@ fun EditorScreen(
     if (state.pendingFullCostumeSplit != null) {
         FullCostumeSplitterDialog(
             pending = state.pendingFullCostumeSplit,
+            aiSettings = state.aiProviderSettings,
+            onSaveAiSettings = viewModel::saveAiProviderSettings,
+            onTestAiConnection = viewModel::testAiProviderConnection,
+            onRunAiDetection = viewModel::runAiZoneDetection,
             onConfirm = viewModel::confirmFullCostumeSplit,
             onDismiss = viewModel::cancelFullCostumeSplit
         )

@@ -659,6 +659,112 @@ class ProjectRepositoryTest {
         assertEquals(1000f / 80f, fullTx.scaleX, 0.01f)
         assertEquals(1500f / 120f, fullTx.scaleY, 0.01f)
     }
+
+    @Test
+    fun aiProviderUrlNormalizationJsonParsingAndEdgeAwareSnappingWorkCorrectly() {
+        // 1. Custom Gemini & OpenAI-Compatible URL resolution
+        assertEquals(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+            com.ecosystemku.costumestudio.ai.buildGeminiEndpointUrl(
+                "https://generativelanguage.googleapis.com",
+                "gemini-2.5-flash"
+            )
+        )
+        assertEquals(
+            "https://relay.example.com/v1beta/models/gemini-2.5-pro:generateContent",
+            com.ecosystemku.costumestudio.ai.buildGeminiEndpointUrl(
+                "https://relay.example.com/v1beta/",
+                "models/gemini-2.5-pro"
+            )
+        )
+        assertEquals(
+            "https://proxy.example.com/v1/chat/completions",
+            com.ecosystemku.costumestudio.ai.buildOpenAiChatUrl("https://proxy.example.com")
+        )
+        assertEquals(
+            "https://openrouter.ai/api/v1/chat/completions",
+            com.ecosystemku.costumestudio.ai.buildOpenAiChatUrl("https://openrouter.ai/api/v1/")
+        )
+        assertTrue(com.ecosystemku.costumestudio.ai.validateAndNormalizeBaseUrl("https://api.relay.dev/v1").isSuccess)
+        assertTrue(com.ecosystemku.costumestudio.ai.validateAndNormalizeBaseUrl("http://192.168.1.10:8080/v1").isSuccess)
+        assertTrue(com.ecosystemku.costumestudio.ai.validateAndNormalizeBaseUrl("http://public-insecure.example.com").isFailure)
+
+        // 2. Resilient JSON parsing with <think> block, markdown fences, and auto screen-side disambiguation
+        val rawAiOutput = """
+            <think>Analyzing gothic dress layout...</think>
+            ```json
+            {
+              "zones": [
+                { "zone": "HEAD", "polygons": [[[350, 50], [650, 50], [650, 180], [350, 180]]] },
+                { "zone": "ARM_L", "polygons": [[[100, 300], [340, 300], [340, 620], [100, 620]]] },
+                { "zone": "ARM_R", "polygons": [[[660, 300], [900, 300], [900, 620], [660, 620]]] },
+                { "zone": "SKIRT", "polygons": [[[260, 550], [740, 550], [820, 820], [180, 820]]] }
+              ]
+            }
+            ```
+        """.trimIndent()
+        val parsed = com.ecosystemku.costumestudio.ai.parseAiZoneDetectionJson(rawAiOutput).getOrThrow()
+        assertEquals(4, parsed.detectedZonesCount)
+        val leftSidePoly = parsed.polygons.first { it.points.first().first < 0.2f }
+        val rightSidePoly = parsed.polygons.first { it.points.first().first > 0.6f }
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R, leftSidePoly.zone)
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.ARM_L, rightSidePoly.zone)
+
+        // 3. Hybrid Edge-Aware Refinement:
+        //    - Detached headband island stays 100% HEAD even if AI polygon only covered part of it
+        //    - Connected sleeve + skirt island with dark outline seam at x=20:
+        //      rough AI boundary off by 2 cells (at x=22) snaps right onto x=20!
+        val zw = 40
+        val zh = 60
+        val pixels = IntArray(zw * zh)
+        for (y in 4..10) {
+            for (x in 10..30) {
+                pixels[y * zw + x] = 0xFFD8C4E0.toInt()
+            }
+        }
+        for (y in 20..50) {
+            for (x in 6..34) {
+                pixels[y * zw + x] = when {
+                    x < 20 -> 0xFF70788A.toInt()
+                    x == 20 -> 0xFF121014.toInt()
+                    else -> 0xFFE87CA8.toInt()
+                }
+            }
+        }
+
+        val fallback = ByteArray(zw * zh) { com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id }
+        val overlay = com.ecosystemku.costumestudio.ui.OverlayNormRect(0f, 0f, 1f, 1f)
+        val roughPolys = listOf(
+            com.ecosystemku.costumestudio.ui.AiZonePolygon(
+                zone = com.ecosystemku.costumestudio.ui.CostumeZone.HEAD,
+                points = listOf(0.30f to 0.06f, 0.65f to 0.06f, 0.65f to 0.18f, 0.30f to 0.18f)
+            ),
+            com.ecosystemku.costumestudio.ui.AiZonePolygon(
+                zone = com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R,
+                points = listOf(0.15f to 0.33f, 0.55f to 0.33f, 0.55f to 0.85f, 0.15f to 0.85f)
+            ),
+            com.ecosystemku.costumestudio.ui.AiZonePolygon(
+                zone = com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT,
+                points = listOf(0.55f to 0.33f, 0.88f to 0.33f, 0.88f to 0.85f, 0.55f to 0.85f)
+            )
+        )
+
+        val refined = com.ecosystemku.costumestudio.ui.refineAiPolygonsWithCostumeEdges(
+            polygons = roughPolys,
+            costumePreviewPixels = pixels,
+            previewWidth = zw,
+            previewHeight = zh,
+            overlay = overlay,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            fallbackZoneGrid = fallback,
+            boundaryBandCells = 4
+        )
+
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.HEAD.id, refined[6 * zw + 10])
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT.id, refined[35 * zw + 21])
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id, refined[35 * zw + 19])
+    }
 }
 
 

@@ -23,12 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -46,6 +50,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -61,12 +66,16 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ecosystemku.costumestudio.ai.AiProviderConfig
+import com.ecosystemku.costumestudio.ai.AiProviderSettings
 import com.ecosystemku.costumestudio.model.TemplateRenderMeta
+import kotlinx.coroutines.launch
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -92,6 +101,14 @@ private enum class BrushSizePreset(val label: String, val radiusNormX: Float) {
 @Composable
 fun FullCostumeSplitterDialog(
     pending: PendingFullCostumeSplit,
+    aiSettings: AiProviderSettings,
+    onSaveAiSettings: (AiProviderSettings) -> Unit,
+    onTestAiConnection: suspend (AiProviderConfig) -> Result<String>,
+    onRunAiDetection: suspend (
+        pending: PendingFullCostumeSplit,
+        alignment: FullCostumeAlignment,
+        overrideConfig: AiProviderConfig?
+    ) -> Result<Pair<ByteArray, Int>>,
     onConfirm: (
         alignment: FullCostumeAlignment,
         editedZoneGrid: ByteArray,
@@ -99,6 +116,7 @@ fun FullCostumeSplitterDialog(
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     val guideImage = remember(pending.guidePreviewBitmap) { pending.guidePreviewBitmap.asImageBitmap() }
     val costumeImage = remember(pending.costumePreviewBitmap) { pending.costumePreviewBitmap.asImageBitmap() }
 
@@ -106,7 +124,7 @@ fun FullCostumeSplitterDialog(
     var alignment by remember(pending.sourceFilePath) { mutableStateOf(FullCostumeAlignment()) }
     var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
 
-    // Step 2: Editable zone grid + brush state + view zoom
+    // Step 2: Editable zone grid + brush state + view zoom + AI detection state
     val workingZoneGrid = remember(pending.sourceFilePath) { pending.initialZoneGrid.copyOf() }
     val zoneUndoStack = remember(pending.sourceFilePath) { ArrayDeque<ByteArray>() }
     var zoneRevision by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
@@ -117,6 +135,43 @@ fun FullCostumeSplitterDialog(
     var step2Zoom by remember(pending.sourceFilePath) { mutableFloatStateOf(1f) }
     var step2PanX by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
     var step2PanY by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
+
+    var showAiSettingsDialog by remember { mutableStateOf(false) }
+    var autoRunAiAfterSave by remember { mutableStateOf(false) }
+    var isAiDetecting by remember(pending.sourceFilePath) { mutableStateOf(false) }
+    var aiStatusText by remember(pending.sourceFilePath) { mutableStateOf<String?>(null) }
+    var aiStatusIsError by remember(pending.sourceFilePath) { mutableStateOf(false) }
+
+    fun triggerAiDetection(overrideConfig: AiProviderConfig? = null) {
+        val cfg = overrideConfig ?: aiSettings.activeConfig
+        if (!cfg.isConfigured) {
+            autoRunAiAfterSave = true
+            showAiSettingsDialog = true
+            return
+        }
+        if (isAiDetecting) return
+        isAiDetecting = true
+        aiStatusIsError = false
+        aiStatusText = "AI (${cfg.model}) sedang menganalisis bagian kostum..."
+        scope.launch {
+            val res = onRunAiDetection(pending, alignment, cfg)
+            isAiDetecting = false
+            res.fold(
+                onSuccess = { (refinedGrid, count) ->
+                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
+                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                    refinedGrid.copyInto(workingZoneGrid)
+                    zoneRevision++
+                    aiStatusIsError = false
+                    aiStatusText = "AI + Kode mendeteksi $count bagian. Cek warna atau poles pakai kuas bila perlu."
+                },
+                onFailure = { err ->
+                    aiStatusIsError = true
+                    aiStatusText = err.message ?: "Deteksi AI gagal."
+                }
+            )
+        }
+    }
 
     var canvasSize by remember { mutableStateOf(IntSize(1, 1)) }
 
@@ -499,6 +554,73 @@ fun FullCostumeSplitterDialog(
                         }
                     }
                 } else {
+                    // Hybrid AI + Code smart zone detection bar
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilledTonalButton(
+                            enabled = !isAiDetecting,
+                            onClick = { triggerAiDetection() }
+                        ) {
+                            if (isAiDetecting) {
+                                CircularProgressIndicator(
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Mendeteksi...", style = MaterialTheme.typography.labelMedium)
+                            } else {
+                                Icon(
+                                    Icons.Default.AutoAwesome,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Deteksi AI", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            val activeCfg = aiSettings.activeConfig
+                            Text(
+                                text = if (activeCfg.isConfigured) {
+                                    "${activeCfg.providerType.label} • ${activeCfg.model}"
+                                } else {
+                                    "Provider AI belum diatur"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (aiStatusText != null) {
+                                Text(
+                                    text = aiStatusText.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (aiStatusIsError) {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        FilledTonalIconButton(
+                            enabled = !isAiDetecting,
+                            onClick = {
+                                autoRunAiAfterSave = false
+                                showAiSettingsDialog = true
+                            }
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = "Pengaturan Provider AI")
+                        }
+                    }
+
                     // Zone brush palette
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -580,7 +702,7 @@ fun FullCostumeSplitterDialog(
                             Text("Kembali")
                         }
                         Button(
-                            enabled = activeZoneCount > 0,
+                            enabled = activeZoneCount > 0 && !isAiDetecting,
                             onClick = {
                                 onConfirm(alignment, workingZoneGrid.copyOf(), overlapPreset)
                             }
@@ -591,5 +713,24 @@ fun FullCostumeSplitterDialog(
                 }
             }
         }
+    }
+
+    if (showAiSettingsDialog) {
+        AiProviderSettingsDialog(
+            initialSettings = aiSettings,
+            onTestConnection = onTestAiConnection,
+            onSave = { updated ->
+                onSaveAiSettings(updated)
+                showAiSettingsDialog = false
+                if (autoRunAiAfterSave) {
+                    autoRunAiAfterSave = false
+                    triggerAiDetection(updated.activeConfig)
+                }
+            },
+            onDismiss = {
+                autoRunAiAfterSave = false
+                showAiSettingsDialog = false
+            }
+        )
     }
 }
