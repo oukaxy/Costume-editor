@@ -16,10 +16,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.ArrowDownward
@@ -44,7 +46,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -53,6 +54,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -63,6 +65,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -223,59 +227,14 @@ fun ItemTab(
     val presets = remember(partIds) { buildLayerPresets(partIds) }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 4.dp)
-        ) {
-            Button(
-                onClick = { pngPicker.launch(arrayOf("image/png", "image/*")) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("+ Tambah Gambar", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            OutlinedButton(
-                onClick = { psdPicker.launch(arrayOf("image/vnd.adobe.photoshop", "application/octet-stream", "*/*")) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.Layers, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("+ Dari File PSD", maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 12.dp, bottom = 6.dp)
-        ) {
-            FilledTonalButton(
-                onClick = onOpenReferenceGuide,
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.PersonOutline, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Panduan Full", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-            }
-            FilledTonalButton(
-                onClick = { fullCostumePicker.launch(arrayOf("image/png", "image/*")) },
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.ContentCut, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Pecah Full Kostum", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-
         if (project.customItems.isEmpty()) {
+            ItemImportActionRow(
+                onImportPng = { pngPicker.launch(arrayOf("image/png", "image/*")) },
+                onImportPsd = { psdPicker.launch(arrayOf("image/vnd.adobe.photoshop", "application/octet-stream", "*/*")) },
+                onOpenReferenceGuide = onOpenReferenceGuide,
+                onImportFullCostume = { fullCostumePicker.launch(arrayOf("image/png", "image/*")) },
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -296,10 +255,18 @@ fun ItemTab(
             }
         } else {
             LazyColumn(
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
+                item(key = "import_actions_row") {
+                    ItemImportActionRow(
+                        onImportPng = { pngPicker.launch(arrayOf("image/png", "image/*")) },
+                        onImportPsd = { psdPicker.launch(arrayOf("image/vnd.adobe.photoshop", "application/octet-stream", "*/*")) },
+                        onOpenReferenceGuide = onOpenReferenceGuide,
+                        onImportFullCostume = { fullCostumePicker.launch(arrayOf("image/png", "image/*")) }
+                    )
+                }
                 items(project.customItems, key = { it.id }) { item ->
                     val isSelected = item.id == selectedItemId
                     ItemRowCard(
@@ -1309,3 +1276,97 @@ private fun ItemRowCard(
         }
     }
 }
+
+@Composable
+private fun ItemImportActionRow(
+    onImportPng: () -> Unit,
+    onImportPsd: () -> Unit,
+    onOpenReferenceGuide: () -> Unit,
+    onImportFullCostume: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        ItemActionTile(
+            icon = Icons.Default.AddPhotoAlternate,
+            label = "Gambar",
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            border = null,
+            onClick = onImportPng,
+            modifier = Modifier.weight(1f)
+        )
+        ItemActionTile(
+            icon = Icons.Default.Layers,
+            label = "File PSD",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            onClick = onImportPsd,
+            modifier = Modifier.weight(1f)
+        )
+        ItemActionTile(
+            icon = Icons.Default.PersonOutline,
+            label = "Panduan",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            onClick = onOpenReferenceGuide,
+            modifier = Modifier.weight(1f)
+        )
+        ItemActionTile(
+            icon = Icons.Default.ContentCut,
+            label = "Pecah",
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            onClick = onImportFullCostume,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ItemActionTile(
+    icon: ImageVector,
+    label: String,
+    containerColor: Color,
+    contentColor: Color,
+    border: BorderStroke?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = border,
+        modifier = modifier
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 7.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
