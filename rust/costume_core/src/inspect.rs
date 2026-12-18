@@ -95,10 +95,20 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         mx - mn > eps
     };
 
+    let deformer_opacities = |def: &ayatsuri_format::model::Deformer| -> &[f32] {
+        match &def.kind {
+            DeformerKind::Warp(w) => &w.opacities,
+            DeformerKind::Rotation(r) => &r.opacities,
+            DeformerKind::Bone(b) => &b.rotation.opacities,
+        }
+    };
+
     let mut part_direct_op_params: Vec<Vec<String>> = Vec::with_capacity(model.parts.len());
     for p in &model.parts {
         let mut params = Vec::new();
-        if slice_varies(&p.opacities, 0.05) {
+        if let Some(off) = &p.offscreen
+            && slice_varies(&off.opacities, 0.05)
+        {
             for ax in &p.binding.axes {
                 if let Some(param) = model.parameters.get(ax.parameter as usize)
                     && !params.contains(&param.id)
@@ -147,6 +157,27 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
                     mesh_op_params.push(param.id.clone());
                 }
             }
+        }
+        let mut def_cur = m.parent_deformer.map(|v| v as usize);
+        let mut def_hops = 0usize;
+        while let Some(di) = def_cur
+            && def_hops < model.deformers.len()
+        {
+            if let Some(def) = model.deformers.get(di) {
+                if slice_varies(deformer_opacities(def), 0.05) {
+                    for ax in &def.binding.axes {
+                        if let Some(param) = model.parameters.get(ax.parameter as usize)
+                            && !mesh_op_params.contains(&param.id)
+                        {
+                            mesh_op_params.push(param.id.clone());
+                        }
+                    }
+                }
+                def_cur = def.parent_deformer.map(|v| v as usize);
+            } else {
+                break;
+            }
+            def_hops += 1;
         }
         if let Some(pi) = m.parent_part.map(|v| v as usize)
             && let Some(plist) = part_effective_op_params.get(pi)

@@ -1247,15 +1247,15 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
 #[test]
 fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
     use ayatsuri_format::model::{
-        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, DrawGroup, Model,
-        Parameter, Part, RotationDeformer,
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, Model, Parameter,
+        Part, RotationData,
     };
     use costume_core::project::{
         CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
         MeshPreset,
     };
 
-    let mut model = Model::default();
+    let mut model = Model::new();
     model.canvas = Canvas {
         width: 1000.0,
         height: 1000.0,
@@ -1276,6 +1276,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             max: 30.0,
             default: 0.0,
             repeat: false,
+            decimals: 1,
             blend_shape: false,
         },
         Parameter {
@@ -1284,6 +1285,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             max: 30.0,
             default: 0.0,
             repeat: false,
+            decimals: 1,
             blend_shape: false,
         },
         Parameter {
@@ -1292,6 +1294,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             max: 1.0,
             default: 0.0,
             repeat: false,
+            decimals: 1,
             blend_shape: false,
         },
         Parameter {
@@ -1300,6 +1303,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             max: 1.0,
             default: 0.0,
             repeat: false,
+            decimals: 1,
             blend_shape: false,
         },
     ];
@@ -1313,23 +1317,19 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             visible: true,
             enabled: true,
             binding: Binding::default(),
-            opacities: vec![1.0],
             draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
         },
         Part {
             id: "PartArmSwap".into(),
             parent_part: None,
             visible: true,
             enabled: true,
-            binding: Binding {
-                axes: vec![BindingAxis {
-                    parameter: p_part_swap,
-                    keys: vec![0.0, 1.0],
-                }],
-                curves: Vec::new(),
-            },
-            opacities: vec![0.0, 1.0],
-            draw_orders: vec![500.0, 500.0],
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
         },
     ];
 
@@ -1347,14 +1347,19 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
                 }],
                 curves: Vec::new(),
             },
-            opacities: vec![1.0, 1.0, 1.0],
-            kind: DeformerKind::Rotation(RotationDeformer {
-                origins: vec![-100.0, 0.0, -100.0, 0.0, -100.0, 0.0],
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0; 3],
                 angles: vec![-30.0, 0.0, 30.0],
-                scales: vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                reflect_x: false,
-                reflect_y: false,
+                origins_x: vec![-100.0; 3],
+                origins_y: vec![0.0; 3],
+                scales: vec![1.0; 3],
+                reflect_x: vec![false; 3],
+                reflect_y: vec![false; 3],
             }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
         },
         Deformer {
             id: "B_ARM_R_71".into(),
@@ -1369,14 +1374,47 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
                 }],
                 curves: Vec::new(),
             },
-            opacities: vec![1.0, 1.0, 1.0],
-            kind: DeformerKind::Rotation(RotationDeformer {
-                origins: vec![0.0, -120.0, 0.0, -120.0, 0.0, -120.0],
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0; 3],
                 angles: vec![-30.0, 0.0, 30.0],
-                scales: vec![1.0, 1.0, 1.0, 1.0, 1.0, 1.0],
-                reflect_x: false,
-                reflect_y: false,
+                origins_x: vec![0.0; 3],
+                origins_y: vec![-120.0; 3],
+                scales: vec![1.0; 3],
+                reflect_x: vec![false; 3],
+                reflect_y: vec![false; 3],
             }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        },
+        // Rotation deformer that toggles opacity 0 -> 1 on PARAM_ARM_SWAP
+        Deformer {
+            id: "B_ARM_SWAP".into(),
+            parent_part: Some(part_arm_swap),
+            parent_deformer: Some(0),
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: p_part_swap,
+                    keys: vec![0.0, 1.0],
+                }],
+                curves: Vec::new(),
+            },
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![0.0, 1.0],
+                angles: vec![0.0, 0.0],
+                origins_x: vec![0.0; 2],
+                origins_y: vec![-120.0; 2],
+                scales: vec![1.0; 2],
+                reflect_x: vec![false; 2],
+                reflect_y: vec![false; 2],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
         },
     ];
 
@@ -1447,11 +1485,11 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
         skin: None,
     });
 
-    // Mesh inside PartArmSwap (mesh opacity constant 1.0, part opacity toggles 0 -> 1)
+    // Mesh inside PartArmSwap whose opacity comes from ancestor deformer B_ARM_SWAP (0 -> 1)
     model.art_meshes.push(ArtMesh {
         id: "ArtMeshArmSwapChild".into(),
         parent_part: Some(part_arm_swap),
-        parent_deformer: Some(0),
+        parent_deformer: Some(2),
         visible: true,
         enabled: true,
         texture: 0,
@@ -1471,13 +1509,6 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
         multiply: Vec::new(),
         screen: Vec::new(),
         skin: None,
-    });
-
-    model.draw_groups.push(DrawGroup {
-        id: "RootGroup".into(),
-        min_order: 0,
-        max_order: 1000,
-        meshes: vec![0, 1, 2],
     });
 
     let summary = summarize_model(&model);

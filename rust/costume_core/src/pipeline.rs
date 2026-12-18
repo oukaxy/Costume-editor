@@ -640,6 +640,47 @@ fn eval_binding_scalar(
     cur.first().copied().unwrap_or(1.0)
 }
 
+fn deformer_opacities_slice(def: &ayatsuri_format::model::Deformer) -> &[f32] {
+    match &def.kind {
+        DeformerKind::Warp(w) => &w.opacities,
+        DeformerKind::Rotation(r) => &r.opacities,
+        DeformerKind::Bone(b) => &b.rotation.opacities,
+    }
+}
+
+fn eval_deformer_chain_opacity(
+    model: &Model,
+    start_deformer: Option<u32>,
+    override_param: usize,
+    override_val: f32,
+) -> f32 {
+    let mut acc = 1.0f32;
+    let mut cur = start_deformer.map(|v| v as usize);
+    let mut hops = 0usize;
+    while let Some(di) = cur
+        && hops < model.deformers.len()
+    {
+        let Some(def) = model.deformers.get(di) else {
+            break;
+        };
+        let ops = deformer_opacities_slice(def);
+        if !ops.is_empty() {
+            let op = eval_binding_scalar(
+                &def.binding.axes,
+                ops,
+                model,
+                override_param,
+                override_val,
+            )
+            .clamp(0.0, 1.0);
+            acc *= op;
+        }
+        cur = def.parent_deformer.map(|v| v as usize);
+        hops += 1;
+    }
+    acc.clamp(0.0, 1.0)
+}
+
 fn eval_part_chain_opacity(
     model: &Model,
     start_part: Option<u32>,
@@ -655,15 +696,19 @@ fn eval_part_chain_opacity(
         let Some(part) = model.parts.get(pi) else {
             break;
         };
-        let op = eval_binding_scalar(
-            &part.binding.axes,
-            &part.opacities,
-            model,
-            override_param,
-            override_val,
-        )
-        .clamp(0.0, 1.0);
-        acc *= op;
+        if let Some(off) = &part.offscreen
+            && !off.opacities.is_empty()
+        {
+            let op = eval_binding_scalar(
+                &part.binding.axes,
+                &off.opacities,
+                model,
+                override_param,
+                override_val,
+            )
+            .clamp(0.0, 1.0);
+            acc *= op;
+        }
         cur = part.parent_part.map(|v| v as usize);
         hops += 1;
     }
@@ -882,6 +927,26 @@ fn apply_follow_visibility(
                     .extend_from_slice(&ax.keys);
             }
         }
+        let mut def_cur = m.parent_deformer.map(|v| v as usize);
+        let mut def_hops = 0usize;
+        while let Some(di) = def_cur
+            && def_hops < orig_model.deformers.len()
+        {
+            if let Some(def) = orig_model.deformers.get(di) {
+                if slice_varies(deformer_opacities_slice(def), 0.05) {
+                    for ax in &def.binding.axes {
+                        cand_params
+                            .entry(ax.parameter as usize)
+                            .or_default()
+                            .extend_from_slice(&ax.keys);
+                    }
+                }
+                def_cur = def.parent_deformer.map(|v| v as usize);
+            } else {
+                break;
+            }
+            def_hops += 1;
+        }
     }
 
     if include_part_opacities {
@@ -891,7 +956,9 @@ fn apply_follow_visibility(
             && hops < orig_model.parts.len()
         {
             if let Some(part) = orig_model.parts.get(pi) {
-                if slice_varies(&part.opacities, 0.05) {
+                if let Some(off) = &part.offscreen
+                    && slice_varies(&off.opacities, 0.05)
+                {
                     for ax in &part.binding.axes {
                         cand_params
                             .entry(ax.parameter as usize)
@@ -933,12 +1000,14 @@ fn apply_follow_visibility(
                     let mesh_op =
                         eval_binding_scalar(&m.binding.axes, &m.opacities, orig_model, pi, k)
                             .clamp(0.0, 1.0);
+                    let def_op =
+                        eval_deformer_chain_opacity(orig_model, m.parent_deformer, pi, k);
                     let part_op = if include_part_opacities {
                         eval_part_chain_opacity(orig_model, m.parent_part, pi, k)
                     } else {
                         1.0
                     };
-                    ops.push((mesh_op * part_op).clamp(0.0, 1.0));
+                    ops.push((mesh_op * def_op * part_op).clamp(0.0, 1.0));
                 }
                 if !slice_varies(&ops, 0.05)
                     && let Some(ax_idx) = m
@@ -955,12 +1024,18 @@ fn apply_follow_visibility(
                             .map(|&k| {
                                 let mop = sample_piecewise_linear(&ax.keys, &max_profile, k)
                                     .clamp(0.0, 1.0);
+                                let dop = eval_deformer_chain_opacity(
+                                    orig_model,
+                                    m.parent_deformer,
+                                    pi,
+                                    k,
+                                );
                                 let pop = if include_part_opacities {
                                     eval_part_chain_opacity(orig_model, m.parent_part, pi, k)
                                 } else {
                                     1.0
                                 };
-                                (mop * pop).clamp(0.0, 1.0)
+                                (mop * dop * pop).clamp(0.0, 1.0)
                             })
                             .collect();
                     }
@@ -972,8 +1047,29 @@ fn apply_follow_visibility(
                     .copied()
                     .filter(|&mi| {
                         orig_model.art_meshes.get(mi).is_some_and(|m| {
-                            slice_varies(&m.opacities, 0.05)
-                                && m.binding.axes.iter().any(|ax| ax.parameter as usize == pi)
+                            let mesh_hits = slice_varies(&m.opacities, 0.05)
+                                && m.binding.axes.iter().any(|ax| ax.parameter as usize == pi);
+                            if mesh_hits {
+                                return true;
+                            }
+                            let mut cur = m.parent_deformer.map(|v| v as usize);
+                            let mut hops = 0usize;
+                            while let Some(di) = cur
+                                && hops < orig_model.deformers.len()
+                            {
+                                if let Some(def) = orig_model.deformers.get(di) {
+                                    if slice_varies(deformer_opacities_slice(def), 0.05)
+                                        && def.binding.axes.iter().any(|ax| ax.parameter as usize == pi)
+                                    {
+                                        return true;
+                                    }
+                                    cur = def.parent_deformer.map(|v| v as usize);
+                                } else {
+                                    break;
+                                }
+                                hops += 1;
+                            }
+                            false
                         })
                     })
                     .collect();
@@ -990,14 +1086,21 @@ fn apply_follow_visibility(
                             .iter()
                             .filter_map(|&mi| orig_model.art_meshes.get(mi))
                             .map(|m| {
-                                eval_binding_scalar(
+                                let mop = eval_binding_scalar(
                                     &m.binding.axes,
                                     &m.opacities,
                                     orig_model,
                                     pi,
                                     k,
                                 )
-                                .clamp(0.0, 1.0)
+                                .clamp(0.0, 1.0);
+                                let dop = eval_deformer_chain_opacity(
+                                    orig_model,
+                                    m.parent_deformer,
+                                    pi,
+                                    k,
+                                );
+                                (mop * dop).clamp(0.0, 1.0)
                             })
                             .collect();
                         median_f32(&mut vals).clamp(0.0, 1.0)
