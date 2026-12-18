@@ -112,38 +112,21 @@ fun previewResolvedEndpointUrl(config: AiProviderConfig): String {
 }
 
 fun buildCostumeZonePrompt(): String = """
-You are a precision 2D Live2D anime costume segmentation expert.
-Look at the image: it shows a full-body costume overlaid on a faint character silhouette inside a normalized 0..1000 coordinate frame (coordinate grid ticks 100..900 are drawn along the top and left edges; x=0 is left edge, x=1000 is right edge, y=0 is top edge, y=1000 is bottom edge).
+Segment the anime costume in this image into Live2D body zones using normalized 0..1000 coordinates (x=0 left to 1000 right, y=0 top to 1000 bottom; grid ticks 100..900 are drawn on the borders).
 
-Task:
-Trace tight, accurate polygon outlines around EVERY visible garment/accessory part of the costume and assign each polygon to the exact Live2D body zone below.
+IMPORTANT: Be fast and concise. Do NOT overthink pixel precision — local edge-snapping refines borders automatically. Use simple coarse polygons with ONLY 4 to 8 vertices per part.
 
-Zones (use VIEWER / SCREEN left-right strictly!):
-- "HEAD": headbands, hats, ribbons, hairpins, bows, veils, glasses on the head.
-- "UPPER_BODY": collar, neck bow, blouse, vest, bodice, corset, jacket torso down to the natural waist seam. Do NOT include sleeves or the flared skirt below the waist.
-- "ARM_R": VIEWER'S LEFT side of the image (x < 500) — left-side sleeve, shoulder puff, wrist cuff, lace cuff, glove, armlet. Trace tightly along the shoulder seam, outer sleeve edge, cuff ruffle, and inner sleeve/armpit so it does NOT swallow the flared skirt beside it.
-- "ARM_L": VIEWER'S RIGHT side of the image (x > 500) — right-side sleeve, shoulder puff, wrist cuff, lace cuff, glove, armlet. Trace tightly along the shoulder seam, outer sleeve edge, cuff ruffle, and inner sleeve/armpit so it does NOT swallow the flared skirt beside it.
-- "SKIRT": skirt, flared dress lower half, peplum, waist bows, shorts, or pants below the waist seam. Include the FULL wide flared left and right edges of the skirt!
-- "LEG_R": VIEWER'S LEFT side of the image (x < 500) — left-side sock, stocking, thigh-high, garter, shoe, or boot.
-- "LEG_L": VIEWER'S RIGHT side of the image (x > 500) — right-side sock, stocking, thigh-high, garter, shoe, or boot.
-- "SKIP": optional, ONLY if there is an unwanted floating text/watermark that should not be attached.
+Zones (VIEWER / SCREEN left-right):
+- "HEAD": headband, hat, hair ribbon/bow/accessories.
+- "UPPER_BODY": collar, neck bow, shirt/blouse/bodice/corset down to waist seam (exclude sleeves & skirt).
+- "ARM_R": VIEWER'S LEFT side (x < 500) sleeve & cuff only (do not include the flared skirt).
+- "ARM_L": VIEWER'S RIGHT side (x > 500) sleeve & cuff only (do not include the flared skirt).
+- "SKIRT": entire flared skirt/lower dress/shorts/pants below waist seam (include full left & right flared width).
+- "LEG_R": VIEWER'S LEFT side (x < 500) sock, stocking, shoe/boot.
+- "LEG_L": VIEWER'S RIGHT side (x > 500) sock, stocking, shoe/boot.
 
-Rules:
-1. Use 8 to 24 vertices per polygon along actual garment seams (shoulder seam, armpit, cuff edge, corset waist, wide skirt hem).
-2. All coordinates must be integers in [0, 1000] formatted as [x, y].
-3. Omit zones that have no garment in the image.
-4. Reply with ONLY raw valid JSON matching this exact structure (no markdown, no explanation):
-{
-  "zones": [
-    { "zone": "HEAD", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "UPPER_BODY", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "ARM_R", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "ARM_L", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "SKIRT", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "LEG_R", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] },
-    { "zone": "LEG_L", "polygons": [[[x1,y1],[x2,y2],[x3,y3]]] }
-  ]
-}
+Omit zones not present. Reply ONLY with compact raw JSON:
+{"zones":[{"zone":"HEAD","polygons":[[[x1,y1],[x2,y2],[x3,y3],[x4,y4]]]}]}
 """.trimIndent()
 
 fun stripReasoningAndFences(rawText: String): String {
@@ -347,8 +330,8 @@ fun buildAiDiagnosticJpegBase64(
     guideBitmap: Bitmap,
     costumeBitmap: Bitmap,
     overlay: OverlayNormRect,
-    outWidth: Int = 640,
-    outHeight: Int = 960
+    outWidth: Int = 512,
+    outHeight: Int = 768
 ): String {
     val bmp = Bitmap.createBitmap(outWidth, outHeight, Bitmap.Config.ARGB_8888)
     val silhouetteBmp = Bitmap.createBitmap(guideBitmap.width, guideBitmap.height, Bitmap.Config.ARGB_8888)
@@ -396,7 +379,7 @@ fun buildAiDiagnosticJpegBase64(
         }
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(175, 45, 65, 105)
-            textSize = 12f
+            textSize = 11f
         }
         for (tick in 100..900 step 100) {
             val frac = tick / 1000f
@@ -404,12 +387,12 @@ fun buildAiDiagnosticJpegBase64(
             val gy = frac * outHeight
             canvas.drawLine(gx, 0f, gx, outHeight.toFloat(), gridPaint)
             canvas.drawLine(0f, gy, outWidth.toFloat(), gy, gridPaint)
-            canvas.drawText(tick.toString(), gx + 2f, 13f, textPaint)
+            canvas.drawText(tick.toString(), gx + 2f, 12f, textPaint)
             canvas.drawText(tick.toString(), 3f, gy - 2f, textPaint)
         }
 
         val baos = ByteArrayOutputStream()
-        bmp.compress(Bitmap.CompressFormat.JPEG, 92, baos)
+        bmp.compress(Bitmap.CompressFormat.JPEG, 88, baos)
         return Base64.getEncoder().encodeToString(baos.toByteArray())
     } finally {
         silhouetteBmp.recycle()
@@ -598,12 +581,11 @@ object AiCostumeVisionClient {
                         add(buildJsonObject {
                             put("role", "user")
                             put("parts", buildJsonArray {
-                                add(buildJsonObject { put("text", "Reply with OK.") })
+                                add(buildJsonObject { put("text", "Reply with only: OK") })
                             })
                         })
                     })
                     put("generationConfig", buildJsonObject {
-                        put("maxOutputTokens", 256)
                         put("temperature", 0.0)
                     })
                 }.toString()
@@ -622,12 +604,11 @@ object AiCostumeVisionClient {
                 val body = buildJsonObject {
                     put("model", model)
                     put("stream", false)
-                    put("max_tokens", 256)
                     put("temperature", 0.0)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "user")
-                            put("content", "Reply with OK.")
+                            put("content", "Reply with only: OK")
                         })
                     })
                 }.toString()
@@ -675,7 +656,6 @@ object AiCostumeVisionClient {
                     })
                     put("generationConfig", buildJsonObject {
                         put("temperature", 0.1)
-                        put("maxOutputTokens", 8192)
                         put("responseMimeType", "application/json")
                     })
                 }.toString()
@@ -692,7 +672,6 @@ object AiCostumeVisionClient {
                     put("model", model)
                     put("stream", false)
                     put("temperature", 0.1)
-                    put("max_tokens", 8192)
                     put("messages", buildJsonArray {
                         add(buildJsonObject {
                             put("role", "user")
@@ -705,7 +684,6 @@ object AiCostumeVisionClient {
                                     put("type", "image_url")
                                     put("image_url", buildJsonObject {
                                         put("url", "data:image/jpeg;base64,$diagnosticJpegBase64")
-                                        put("detail", "high")
                                     })
                                 })
                             })
