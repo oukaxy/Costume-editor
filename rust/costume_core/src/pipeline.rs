@@ -2019,48 +2019,64 @@ fn try_bake_arm_binding(
     })
 }
 
-fn is_motion_leg_mesh_param(param_id: &str, side_is_left: Option<bool>) -> bool {
+fn is_excluded_leg_param(param_id: &str, side_is_left: Option<bool>) -> bool {
     let norm = normalize_id(param_id);
-    if is_non_motion_arm_param(&norm) {
-        return false;
+    if ["order", "opacity", "visible", "hide", "show"]
+        .iter()
+        .any(|tok| norm.contains(tok))
+    {
+        return true;
     }
     let opp_tokens: &[&str] = match side_is_left {
         Some(true) => &[
             "legr", "footr", "thighr", "kneer", "calfr", "ankler", "rightleg", "rightfoot",
+            "armr", "handr", "shoulderr",
         ],
         Some(false) => &[
             "legl", "footl", "thighl", "kneel", "calfl", "anklel", "leftleg", "leftfoot",
+            "arml", "handl", "shoulderl",
         ],
         None => &[],
     };
-    if opp_tokens.iter().any(|tok| norm.contains(tok)) {
-        return false;
+    opp_tokens.iter().any(|tok| norm.contains(tok))
+}
+
+fn deformer_ancestors_root_to_self(model: &Model, start: usize) -> Vec<usize> {
+    let mut chain = Vec::new();
+    let mut cur = Some(start);
+    let mut hops = 0usize;
+    while let Some(di) = cur
+        && hops < model.deformers.len()
+    {
+        chain.push(di);
+        cur = model
+            .deformers
+            .get(di)
+            .and_then(|d| d.parent_deformer.map(|p| p as usize));
+        hops += 1;
     }
-    let non_leg_tokens = [
-        "eye", "mouth", "brow", "hair", "cheek", "tear", "sweat", "face", "head", "arm", "hand",
-        "shoulder", "sholder", "elbow", "wrist", "bust", "bast", "ribbon", "frill", "fluffy",
-        "necklace",
-    ];
-    if non_leg_tokens.iter().any(|tok| norm.contains(tok)) {
-        return false;
+    chain.reverse();
+    chain
+}
+
+fn deformer_lca(model: &Model, deformers: &[Option<usize>]) -> Option<usize> {
+    let first = (*deformers.first()?)?;
+    if deformers.iter().any(Option::is_none) {
+        return None;
     }
-    [
-        "leg",
-        "foot",
-        "thigh",
-        "knee",
-        "calf",
-        "ankle",
-        "hip",
-        "waist",
-        "lowerbody",
-        "bodyangle",
-        "stretch",
-        "pos",
-        "breath",
-    ]
-    .iter()
-    .any(|tok| norm.contains(tok))
+    let first_path = deformer_ancestors_root_to_self(model, first);
+    let mut lca = None;
+    for &anc in &first_path {
+        let all_contain = deformers.iter().all(|opt| {
+            opt.is_some_and(|di| deformer_ancestors_root_to_self(model, di).contains(&anc))
+        });
+        if all_contain {
+            lca = Some(anc);
+        } else {
+            break;
+        }
+    }
+    lca
 }
 
 fn try_bake_leg_binding(
@@ -2074,18 +2090,35 @@ fn try_bake_leg_binding(
         return None;
     }
     let chain = resolve_leg_chain(base_model, target);
-    if chain.top_deformer.is_none() && chain.joints.is_empty() && chain.leg_parts.is_empty() {
+    let rest_puppet = create_rest_puppet(base_model);
+
+    let mut item_min_x = f32::MAX;
+    let mut item_max_x = f32::MIN;
+    let mut item_min_y = f32::MAX;
+    let mut item_max_y = f32::MIN;
+    for &(wx, wy) in world_points {
+        if wx.is_finite() && wy.is_finite() {
+            item_min_x = item_min_x.min(wx);
+            item_max_x = item_max_x.max(wx);
+            item_min_y = item_min_y.min(wy);
+            item_max_y = item_max_y.max(wy);
+        }
+    }
+    if !(item_min_x <= item_max_x && item_min_y <= item_max_y) {
         return None;
     }
-
-    let rest_puppet = create_rest_puppet(base_model);
+    let item_cx = (item_min_x + item_max_x) * 0.5;
+    let item_cy = (item_min_y + item_max_y) * 0.5;
 
     let mut min_x = f32::MAX;
     let mut max_x = f32::MIN;
+    let mut rest_visible_meshes: std::collections::HashSet<usize> =
+        std::collections::HashSet::new();
     for d in rest_puppet.drawables() {
-        if d.opacity <= 0.01 {
+        if d.opacity <= 0.05 {
             continue;
         }
+        rest_visible_meshes.insert(d.mesh);
         if let Some(geom) = rest_puppet.mesh_geometry(d.mesh) {
             for pair in geom.positions.chunks_exact(2) {
                 if let Some(&x) = pair.first()
@@ -2103,7 +2136,18 @@ fn try_bake_leg_binding(
         0.0
     };
 
-    let opp_tokens: &[&str] = match chain.side_is_left {
+    // Infer spatial side even when legacy `AttachTarget::Leg` is used on a single-leg boot/sock.
+    let inferred_side_is_left = chain.side_is_left.or_else(|| {
+        if item_max_x < model_center_x + 25.0 {
+            Some(false)
+        } else if item_min_x > model_center_x - 25.0 {
+            Some(true)
+        } else {
+            None
+        }
+    });
+
+    let opp_tokens: &[&str] = match inferred_side_is_left {
         Some(true) => &[
             "legr", "footr", "thighr", "kneer", "calfr", "ankler", "shoer", "sockr", "rightleg",
             "rightfoot",
@@ -2114,7 +2158,7 @@ fn try_bake_leg_binding(
         ],
         None => &[],
     };
-    let side_tokens: &[&str] = match chain.side_is_left {
+    let side_tokens: &[&str] = match inferred_side_is_left {
         Some(true) => &[
             "legl", "footl", "thighl", "kneel", "calfl", "anklel", "shoel", "sockl", "leftleg",
             "leftfoot",
@@ -2127,6 +2171,11 @@ fn try_bake_leg_binding(
     };
     const SHARED_LEG_TOKENS: &[&str] = &[
         "foot", "leg", "thigh", "calf", "knee", "ankle", "shoe", "sock", "boot", "stocking",
+        "ashi",
+    ];
+    const NON_LEG_PART_TOKENS: &[&str] = &[
+        "head", "face", "eye", "brow", "mouth", "cheek", "hair", "neck", "arm", "hand",
+        "shoulder", "bg", "background", "expression", "upperbody",
     ];
 
     let is_under_any_joint = |start_def: Option<u32>| -> bool {
@@ -2147,12 +2196,16 @@ fn try_bake_leg_binding(
         false
     };
 
-    let leg_meshes: Vec<usize> = base_model
+    let candidate_leg_meshes: Vec<usize> = base_model
         .art_meshes
         .iter()
         .enumerate()
-        .filter(|(_, m)| {
-            if !m.visible || !m.enabled || m.indices.is_empty() {
+        .filter(|(mi, m)| {
+            if !m.visible
+                || !m.enabled
+                || m.indices.is_empty()
+                || !rest_visible_meshes.contains(mi)
+            {
                 return false;
             }
             let mid = normalize_id(&m.id);
@@ -2171,12 +2224,169 @@ fn try_bake_leg_binding(
                 .parent_part
                 .is_some_and(|pi| chain.leg_parts.contains(&(pi as usize)));
             let in_leg_joint = !chain.joints.is_empty() && is_under_any_joint(m.parent_deformer);
-            let name_is_leg = SHARED_LEG_TOKENS.iter().any(|t| mid.contains(t));
+            let name_is_leg = SHARED_LEG_TOKENS
+                .iter()
+                .any(|t| mid.contains(t) || pid_str.contains(t));
             in_leg_part || in_leg_joint || name_is_leg
         })
         .map(|(mi, _)| mi)
         .collect();
 
+    let score_mesh_overlap = |mi: usize, pad: f32| -> (usize, f32) {
+        let Some(geom) = rest_puppet.mesh_geometry(mi) else {
+            return (0, f32::MAX);
+        };
+        let mut overlap = 0usize;
+        let mut min_d2 = f32::MAX;
+        for pair in geom.positions.chunks_exact(2) {
+            if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                let side_ok = match inferred_side_is_left {
+                    None => true,
+                    Some(false) => x <= model_center_x + 20.0,
+                    Some(true) => x >= model_center_x - 20.0,
+                };
+                if side_ok
+                    && x >= item_min_x - pad
+                    && x <= item_max_x + pad
+                    && y >= item_min_y - pad
+                    && y <= item_max_y + pad
+                {
+                    overlap += 1;
+                }
+                let d2 = (x - item_cx).powi(2) + (y - item_cy).powi(2);
+                min_d2 = min_d2.min(d2);
+            }
+        }
+        (overlap, min_d2)
+    };
+
+    // Spatially match the actual original leg mesh(es) directly behind this item.
+    let mut spatial_meshes: Vec<usize> = candidate_leg_meshes
+        .iter()
+        .copied()
+        .filter(|&mi| score_mesh_overlap(mi, 45.0).0 > 0)
+        .collect();
+
+    if spatial_meshes.is_empty() && !candidate_leg_meshes.is_empty() {
+        let mut scored: Vec<(usize, f32)> = candidate_leg_meshes
+            .iter()
+            .copied()
+            .map(|mi| (mi, score_mesh_overlap(mi, 45.0).1))
+            .filter(|&(_, d2)| d2 <= 160.0 * 160.0)
+            .collect();
+        scored.sort_by(|a, b| a.1.total_cmp(&b.1));
+        scored.truncate(3);
+        spatial_meshes = scored.into_iter().map(|(mi, _)| mi).collect();
+    }
+
+    // Fallback for non-English / cryptic part IDs: find any visible lower-body/leg mesh overlapping the item.
+    if spatial_meshes.is_empty() {
+        for (mi, m) in base_model.art_meshes.iter().enumerate() {
+            if !m.visible
+                || !m.enabled
+                || m.indices.is_empty()
+                || !rest_visible_meshes.contains(&mi)
+            {
+                continue;
+            }
+            let mid = normalize_id(&m.id);
+            let pid_str = m
+                .parent_part
+                .and_then(|pi| base_model.parts.get(pi as usize))
+                .map(|p| normalize_id(&p.id))
+                .unwrap_or_default();
+            if opp_tokens
+                .iter()
+                .any(|t| mid.contains(t) || pid_str.contains(t))
+                || NON_LEG_PART_TOKENS
+                    .iter()
+                    .any(|t| mid.contains(t) || pid_str.contains(t))
+            {
+                continue;
+            }
+            if score_mesh_overlap(mi, 30.0).0 > 0 {
+                spatial_meshes.push(mi);
+            }
+        }
+    }
+
+    let leg_meshes = if !spatial_meshes.is_empty() {
+        spatial_meshes.clone()
+    } else {
+        candidate_leg_meshes
+    };
+    if leg_meshes.is_empty() && chain.top_deformer.is_none() && chain.joints.is_empty() {
+        return None;
+    }
+
+    let spatial_parent_defs: Vec<Option<usize>> = spatial_meshes
+        .iter()
+        .filter_map(|&mi| base_model.art_meshes.get(mi))
+        .map(|m| m.parent_deformer.map(|d| d as usize))
+        .collect();
+    let spatial_lca = deformer_lca(base_model, &spatial_parent_defs);
+
+    let chain_top_covers_spatial = chain.joints.len() >= 2
+        && chain.top_deformer.is_some_and(|ct| {
+            !spatial_parent_defs.is_empty()
+                && spatial_parent_defs.iter().all(|opt| {
+                    opt.is_some_and(|sd| {
+                        deformer_ancestors_root_to_self(base_model, sd).contains(&ct)
+                    })
+                })
+        });
+
+    let (top_deformer, effective_joints): (Option<usize>, Vec<usize>) = if chain_top_covers_spatial
+    {
+        (chain.top_deformer, chain.joints.clone())
+    } else if !spatial_meshes.is_empty() {
+        let mut joints: Vec<usize> = Vec::new();
+        for &opt_def in &spatial_parent_defs {
+            let mut cur = opt_def;
+            let mut hops = 0usize;
+            while let Some(di) = cur
+                && hops < base_model.deformers.len()
+            {
+                if !joints.contains(&di) {
+                    joints.push(di);
+                }
+                if Some(di) == spatial_lca {
+                    break;
+                }
+                cur = base_model
+                    .deformers
+                    .get(di)
+                    .and_then(|d| d.parent_deformer.map(|p| p as usize));
+                hops += 1;
+            }
+        }
+        for &j in &chain.joints {
+            let under_lca = match spatial_lca {
+                Some(lca) => deformer_ancestors_root_to_self(base_model, j).contains(&lca),
+                None => true,
+            };
+            if under_lca && !joints.contains(&j) {
+                joints.push(j);
+            }
+        }
+        joints.sort_by_key(|&di| {
+            (
+                deformer_ancestors_root_to_self(base_model, di)
+                    .len()
+                    .saturating_sub(1),
+                di,
+            )
+        });
+        (spatial_lca, joints)
+    } else {
+        (chain.top_deformer, chain.joints.clone())
+    };
+
+    // Sample vertices from the matched leg meshes (tightly prioritizing the area behind this item).
+    let mut near_side_samples: Vec<(usize, usize)> = Vec::new();
     let mut side_raw_samples: Vec<(usize, usize)> = Vec::new();
     let mut all_raw_samples: Vec<(usize, usize)> = Vec::new();
     for &mi in &leg_meshes {
@@ -2203,18 +2413,27 @@ fn try_bake_leg_binding(
                 && y.is_finite()
             {
                 all_raw_samples.push((mi, vi));
-                let matches_side = match chain.side_is_left {
+                let matches_side = match inferred_side_is_left {
                     None => true,
                     Some(false) => mesh_matches_side_explicit || x <= model_center_x + 15.0,
                     Some(true) => mesh_matches_side_explicit || x >= model_center_x - 15.0,
                 };
                 if matches_side {
                     side_raw_samples.push((mi, vi));
+                    if x >= item_min_x - 85.0
+                        && x <= item_max_x + 85.0
+                        && y >= item_min_y - 85.0
+                        && y <= item_max_y + 85.0
+                    {
+                        near_side_samples.push((mi, vi));
+                    }
                 }
             }
         }
     }
-    let chosen_raw = if !side_raw_samples.is_empty() {
+    let chosen_raw = if near_side_samples.len() >= 8 {
+        near_side_samples
+    } else if !side_raw_samples.is_empty() {
         side_raw_samples
     } else {
         all_raw_samples
@@ -2226,10 +2445,11 @@ fn try_bake_leg_binding(
         .take(220)
         .collect();
 
+    // Collect explicit key values from joints, matched leg meshes, intermediate deformers, and bones.
     let mut param_extra_keys: HashMap<usize, Vec<f32>> = HashMap::new();
     let mut deformer_params: Vec<usize> = Vec::new();
-    for &di in &chain.joints {
-        if Some(di) == chain.top_deformer {
+    for &di in &effective_joints {
+        if Some(di) == top_deformer {
             continue;
         }
         if let Some(def) = base_model.deformers.get(di) {
@@ -2238,7 +2458,7 @@ fn try_bake_leg_binding(
                 let valid = base_model.parameters.get(pi).is_some_and(|p| {
                     !p.blend_shape
                         && (p.max - p.min).abs() > 1e-4
-                        && !is_non_motion_arm_param(&normalize_id(&p.id))
+                        && !is_excluded_leg_param(&p.id, inferred_side_is_left)
                 });
                 if !valid {
                     continue;
@@ -2254,62 +2474,28 @@ fn try_bake_leg_binding(
         }
     }
 
-    let mut mesh_params: Vec<usize> = Vec::new();
     for &mi in &leg_meshes {
         let Some(mesh) = base_model.art_meshes.get(mi) else {
             continue;
         };
-        let has_zero_opacity = mesh.opacities.iter().any(|&o| o <= 0.05);
-        let has_visible_opacity = mesh.opacities.iter().any(|&o| o > 0.1);
-        if has_zero_opacity && has_visible_opacity {
-            continue;
-        }
         for ax in &mesh.binding.axes {
             let pi = ax.parameter as usize;
-            let Some(param) = base_model.parameters.get(pi) else {
-                continue;
-            };
-            if param.blend_shape
-                || (param.max - param.min).abs() <= 1e-4
-                || deformer_params.contains(&pi)
-                || !is_motion_leg_mesh_param(&param.id, chain.side_is_left)
-            {
-                continue;
-            }
-            if !mesh_params.contains(&pi) {
-                mesh_params.push(pi);
-            }
             param_extra_keys
                 .entry(pi)
                 .or_default()
                 .extend_from_slice(&ax.keys);
         }
-
-        // Also capture any intermediate child deformers between this leg mesh and `top_deformer`.
         let mut cur = mesh.parent_deformer.map(|v| v as usize);
         let mut hops = 0usize;
         while let Some(di) = cur
             && hops < base_model.deformers.len()
         {
-            if Some(di) == chain.top_deformer {
+            if Some(di) == top_deformer {
                 break;
             }
             if let Some(def) = base_model.deformers.get(di) {
                 for ax in &def.binding.axes {
                     let pi = ax.parameter as usize;
-                    let Some(param) = base_model.parameters.get(pi) else {
-                        continue;
-                    };
-                    if param.blend_shape
-                        || (param.max - param.min).abs() <= 1e-4
-                        || deformer_params.contains(&pi)
-                        || !is_motion_leg_mesh_param(&param.id, chain.side_is_left)
-                    {
-                        continue;
-                    }
-                    if !mesh_params.contains(&pi) {
-                        mesh_params.push(pi);
-                    }
                     param_extra_keys
                         .entry(pi)
                         .or_default()
@@ -2322,14 +2508,33 @@ fn try_bake_leg_binding(
             hops += 1;
         }
     }
-
-    if deformer_params.is_empty() && mesh_params.is_empty() {
-        return None;
+    for def in &base_model.deformers {
+        if matches!(def.kind, DeformerKind::Bone(_)) {
+            for ax in &def.binding.axes {
+                let pi = ax.parameter as usize;
+                param_extra_keys
+                    .entry(pi)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
     }
 
-    let top_deformer = chain.top_deformer;
-    let joint_pivots: Vec<(usize, (f32, f32))> = chain
-        .joints
+    // Universally probe all remaining non-blendshape parameters (zero fragile English name whitelist!).
+    // Any parameter that does not actually move these leg vertices relative to `top_deformer` scores 0.0.
+    let mut other_params: Vec<usize> = Vec::new();
+    for (pi, param) in base_model.parameters.iter().enumerate() {
+        if param.blend_shape
+            || (param.max - param.min).abs() <= 1e-4
+            || deformer_params.contains(&pi)
+            || is_excluded_leg_param(&param.id, inferred_side_is_left)
+        {
+            continue;
+        }
+        other_params.push(pi);
+    }
+
+    let joint_pivots: Vec<(usize, (f32, f32))> = effective_joints
         .iter()
         .filter_map(|&di| {
             let p = joint_rest_world(&rest_puppet, base_model, di);
@@ -2337,8 +2542,6 @@ fn try_bake_leg_binding(
         })
         .collect();
 
-    // Precompute sample rest positions in `top_deformer` local space so we can measure
-    // true world-space residual displacement beyond what `top_deformer` alone provides.
     let sample_rest_top_probe: Vec<(usize, usize, (f32, f32))> = leg_samples
         .iter()
         .filter_map(|&(mi, vi)| {
@@ -2355,19 +2558,48 @@ fn try_bake_leg_binding(
 
     let mut probe_puppet = create_rest_puppet(base_model);
     let mut scored_params: Vec<(usize, bool, f32)> = Vec::new();
+    let mut visible_probe: std::collections::HashSet<usize> = std::collections::HashSet::new();
+
     for (&pi, is_def) in deformer_params
         .iter()
         .map(|p| (p, true))
-        .chain(mesh_params.iter().map(|p| (p, false)))
+        .chain(other_params.iter().map(|p| (p, false)))
     {
         let Some(param) = base_model.parameters.get(pi) else {
             continue;
         };
+        let lo = param.min.min(param.max);
+        let hi = param.min.max(param.max);
+        let def_val = param.default.clamp(lo, hi);
+
+        let mut test_vals: Vec<f32> = vec![lo, hi];
+        if let Some(extras) = param_extra_keys.get(&pi) {
+            for &ek in extras {
+                if ek.is_finite() {
+                    let c = ek.clamp(lo, hi);
+                    if (c - def_val).abs() > 1e-4
+                        && !test_vals.iter().any(|&v| (v - c).abs() < 1e-4)
+                    {
+                        test_vals.push(c);
+                    }
+                }
+            }
+        }
+        test_vals.retain(|&v| (v - def_val).abs() > 1e-4);
+        test_vals.truncate(7);
+
         let mut max_residual = 0.0f32;
-        for test_val in [param.min, param.max] {
+        for test_val in test_vals {
             reset_puppet_to_defaults(&mut probe_puppet, base_model);
             probe_puppet.set_value(pi, test_val);
             probe_puppet.update();
+
+            visible_probe.clear();
+            for d in probe_puppet.drawables() {
+                if d.opacity > 0.05 {
+                    visible_probe.insert(d.mesh);
+                }
+            }
 
             if is_def {
                 for &(di, rest_p) in &joint_pivots {
@@ -2395,6 +2627,9 @@ fn try_bake_leg_binding(
                 }
             }
             for &(mi, vi, rest_top) in &sample_rest_top_probe {
+                if !visible_probe.contains(&mi) {
+                    continue;
+                }
                 if let Some(g1) = probe_puppet.mesh_geometry(mi)
                     && let (Some(&x1), Some(&y1)) =
                         (g1.positions.get(vi * 2), g1.positions.get(vi * 2 + 1))
@@ -2415,24 +2650,49 @@ fn try_bake_leg_binding(
         }
     }
 
+    let rest_in_top: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, top_deformer, wp))
+        .collect();
+
     if scored_params.is_empty() {
+        // Even with zero residual motion below `top_deformer`, directly attach to the
+        // spatially-discovered leg deformer instead of falling back to a generic lower-body deformer.
+        if top_deformer.is_some() && !spatial_meshes.is_empty() {
+            let mut flat = Vec::with_capacity(rest_in_top.len() * 2);
+            for &(lx, ly) in &rest_in_top {
+                flat.push(lx);
+                flat.push(ly);
+            }
+            return Some(BakedArmMesh {
+                parent_deformer: top_deformer,
+                binding: Binding::default(),
+                positions: flat,
+                opacities: vec![opacity.clamp(0.0, 1.0)],
+                draw_orders: vec![draw_order],
+            });
+        }
         return None;
     }
 
-    scored_params.sort_by(|a, b| {
-        b.1.cmp(&a.1)
-            .then_with(|| b.2.total_cmp(&a.2))
-            .then_with(|| a.0.cmp(&b.0))
-    });
+    scored_params.sort_by(|a, b| b.2.total_cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
     if scored_params.len() > 2 {
-        let keep_third = scored_params.get(2).is_some_and(|x| x.2 > 5.0);
-        scored_params.truncate(if keep_third { 3 } else { 2 });
+        let keep_fourth = scored_params.get(3).is_some_and(|x| x.2 > 4.0);
+        let keep_third = scored_params.get(2).is_some_and(|x| x.2 > 4.0);
+        scored_params.truncate(if keep_fourth {
+            4
+        } else if keep_third {
+            3
+        } else {
+            2
+        });
     }
 
     let axis_caps: &[usize] = match scored_params.len() {
         1 => &[9],
         2 => &[7, 5],
-        _ => &[4, 4, 4],
+        3 => &[4, 4, 4],
+        _ => &[3, 3, 3, 3],
     };
 
     let mut axes = Vec::with_capacity(scored_params.len());
@@ -2440,7 +2700,7 @@ fn try_bake_leg_binding(
         let Some(param) = base_model.parameters.get(pi) else {
             continue;
         };
-        let cap = axis_caps.get(idx).copied().unwrap_or(4);
+        let cap = axis_caps.get(idx).copied().unwrap_or(3);
         let extra = param_extra_keys.get(&pi).map(Vec::as_slice).unwrap_or(&[]);
         let keys = build_axis_keys(param.min, param.default, param.max, extra, cap);
         axes.push(BindingAxis {
@@ -2487,11 +2747,6 @@ fn try_bake_leg_binding(
     if !use_lbs && leg_samples.is_empty() {
         return None;
     }
-
-    let rest_in_top: Vec<(f32, f32)> = world_points
-        .iter()
-        .map(|&wp| to_local_deformer(&rest_puppet, top_deformer, wp))
-        .collect();
 
     let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
     let mut pose_puppet = create_rest_puppet(base_model);
@@ -2586,7 +2841,7 @@ fn try_bake_leg_binding(
             }
         }
     } else {
-        // IDW deformation transfer from original leg meshes in `top_deformer` local space.
+        // IDW deformation transfer from spatially-matched original leg meshes in `top_deformer` local space.
         let mut sample_rest_world: Vec<(f32, f32)> = Vec::with_capacity(leg_samples.len());
         let mut valid_samples: Vec<(usize, usize)> = Vec::with_capacity(leg_samples.len());
         for &(mi, vi) in &leg_samples {
@@ -2608,7 +2863,7 @@ fn try_bake_leg_binding(
             .collect();
 
         const K_NEIGHBORS: usize = 8;
-        const SIGMA_SQ: f32 = 40.0 * 40.0;
+        const SIGMA_SQ: f32 = 25.0 * 25.0;
         let mut vertex_neighbors: Vec<Vec<(usize, f32)>> = Vec::with_capacity(world_points.len());
         for &wp in world_points {
             let mut dists: Vec<(usize, f32)> = sample_rest_world
@@ -2635,6 +2890,7 @@ fn try_bake_leg_binding(
             vertex_neighbors.push(weights);
         }
 
+        let mut visible_at_kf: std::collections::HashSet<usize> = std::collections::HashSet::new();
         for kf in 0..keyform_count {
             reset_puppet_to_defaults(&mut pose_puppet, base_model);
             let mut rem = kf;
@@ -2648,17 +2904,33 @@ fn try_bake_leg_binding(
             }
             pose_puppet.update();
 
-            let mut sample_deltas: Vec<(f32, f32)> = Vec::with_capacity(valid_samples.len());
+            visible_at_kf.clear();
+            for d in pose_puppet.drawables() {
+                if d.opacity > 0.05 {
+                    visible_at_kf.insert(d.mesh);
+                }
+            }
+
+            let mut sample_deltas: Vec<Option<(f32, f32)>> =
+                Vec::with_capacity(valid_samples.len());
             for (si, &(mi, vi)) in valid_samples.iter().enumerate() {
+                if !visible_at_kf.contains(&mi) {
+                    sample_deltas.push(None);
+                    continue;
+                }
                 let rest_top = sample_rest_top.get(si).copied().unwrap_or((0.0, 0.0));
                 let delta = if let Some(g) = pose_puppet.mesh_geometry(mi)
                     && let (Some(&x), Some(&y)) =
                         (g.positions.get(vi * 2), g.positions.get(vi * 2 + 1))
                 {
                     let pose_top = to_local_deformer(&pose_puppet, top_deformer, (x, y));
-                    (pose_top.0 - rest_top.0, pose_top.1 - rest_top.1)
+                    if pose_top.0.is_finite() && pose_top.1.is_finite() {
+                        Some((pose_top.0 - rest_top.0, pose_top.1 - rest_top.1))
+                    } else {
+                        None
+                    }
                 } else {
-                    (0.0, 0.0)
+                    None
                 };
                 sample_deltas.push(delta);
             }
@@ -2667,14 +2939,21 @@ fn try_bake_leg_binding(
                 let base_top = rest_in_top.get(vi).copied().unwrap_or((0.0, 0.0));
                 let mut dx = 0.0f32;
                 let mut dy = 0.0f32;
+                let mut vis_w = 0.0f32;
                 for &(si, w) in neighbors {
-                    if let Some(&(sdx, sdy)) = sample_deltas.get(si) {
+                    if let Some(Some((sdx, sdy))) = sample_deltas.get(si) {
                         dx += w * sdx;
                         dy += w * sdy;
+                        vis_w += w;
                     }
                 }
-                positions_flat.push(base_top.0 + dx);
-                positions_flat.push(base_top.1 + dy);
+                if vis_w > 1e-5 {
+                    positions_flat.push(base_top.0 + dx / vis_w);
+                    positions_flat.push(base_top.1 + dy / vis_w);
+                } else {
+                    positions_flat.push(base_top.0);
+                    positions_flat.push(base_top.1);
+                }
             }
         }
     }

@@ -2590,6 +2590,244 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
     assert!(dx_l > 30.0, "LegL sock on shared PartFoot should follow right-side +45px shift, got {dx_l}");
 }
 
+#[test]
+fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_legacy_leg_target() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, Model, Parameter,
+        Part, RotationData, WarpData,
+    };
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    // Konofan-style model where:
+    // - PartLowerBody has WarpLowerBody (bound to PARAM_BODY_ANGLE_Z)
+    // - PartFoot is a SIBLING under Core (NOT under WarpLowerBody!)
+    // - Screen-left leg mesh lives under a cryptic deformer `B_PSD_47` rotated ONLY at intermediate key `1.0`
+    //   of `PARAM_POSE_SPECIAL` (keys = [0.0, 1.0, 2.0], default = 0.0, min = 0.0, max = 2.0 -> rest at both 0 & 2!)
+    // - Screen-right leg mesh lives under `B_PSD_48` (unmoved at key 1.0)
+    // - Custom boot uses legacy `AttachTarget::Leg` (like a project saved before v0.3.1!)
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        width: 1000.0,
+        height: 2000.0,
+        origin_x: 500.0,
+        origin_y: 1000.0,
+        pixels_per_unit: 1.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_BODY_ANGLE_Z".into(),
+        min: -10.0,
+        max: 10.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_POSE_SPECIAL".into(),
+        min: 0.0,
+        max: 2.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+
+    for pid in ["PartLowerBody", "PartFoot"] {
+        model.parts.push(Part {
+            id: pid.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![300.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+    }
+
+    // Deformer 0: WarpLowerBody (unrelated sibling of PartFoot!)
+    model.deformers.push(Deformer {
+        id: "WarpLowerBody".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![-10.0, 0.0, 10.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Warp(WarpData {
+            rows: 1,
+            cols: 1,
+            quad: true,
+            opacities: vec![1.0, 1.0, 1.0],
+            positions: vec![
+                -200.0, 0.0, 200.0, 0.0, -200.0, -300.0, 200.0, -300.0,
+                -200.0, 0.0, 200.0, 0.0, -200.0, -300.0, 200.0, -300.0,
+                -200.0, 0.0, 200.0, 0.0, -200.0, -300.0, 200.0, -300.0,
+            ],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    // Deformer 1: Cryptic `B_PSD_47` rotating screen-left leg inward by +35 deg at intermediate key `1.0`!
+    model.deformers.push(Deformer {
+        id: "B_PSD_47".into(),
+        parent_part: Some(1),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 1,
+                keys: vec![0.0, 1.0, 2.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0, 1.0, 1.0],
+            angles: vec![0.0, 35.0, 0.0],
+            origins_x: vec![-80.0, -80.0, -80.0],
+            origins_y: vec![-100.0, -100.0, -100.0],
+            scales: vec![1.0, 1.0, 1.0],
+            reflect_x: vec![false, false, false],
+            reflect_y: vec![false, false, false],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    // Deformer 2: Cryptic `B_PSD_48` on screen-right leg (static at key 1.0)
+    model.deformers.push(Deformer {
+        id: "B_PSD_48".into(),
+        parent_part: Some(1),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0],
+            angles: vec![0.0],
+            origins_x: vec![80.0],
+            origins_y: vec![-100.0],
+            scales: vec![1.0],
+            reflect_x: vec![false],
+            reflect_y: vec![false],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    for (mesh_id, part_idx, def_idx, pos) in [
+        ("ArtMeshSkirt", 0u32, 0u32, vec![0.2, 0.2, 0.8, 0.2, 0.5, 0.8]),
+        ("ArtMesh31", 1u32, 1u32, vec![-25.0, 0.0, 25.0, 0.0, 0.0, -220.0]),
+        ("ArtMesh32", 1u32, 2u32, vec![-25.0, 0.0, 25.0, 0.0, 0.0, -220.0]),
+    ] {
+        model.art_meshes.push(ArtMesh {
+            id: mesh_id.into(),
+            parent_part: Some(part_idx),
+            parent_deformer: Some(def_idx),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![300.0],
+            positions: pos,
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    }
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize cryptic leg base moc3");
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("legacy_boot_r".into(), (60u32, 180u32, vec![255u8; 60 * 180 * 4]));
+
+    let project = CostumeProject {
+        id: "cryptic_leg_test".into(),
+        name: "Cryptic Leg Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "legacy_boot_r".into(),
+            name: "Kostum - Kaki Kiri Layar".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -80.0,
+                center_y: -210.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            // Legacy AttachTarget::Leg (as saved before v0.3.1!)
+            attach_target: AttachTarget::Leg,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Standard,
+            draw_order_anchor: DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build cryptic leg model");
+    let boot_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export cryptic leg moc3");
+    let reparsed = from_moc3(&exported).expect("reparse cryptic leg moc3");
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    puppet.update();
+    let rest_pos = puppet.mesh_geometry(boot_idx).expect("rest boot geom").positions.to_vec();
+    let vcount = rest_pos.len() / 2;
+    let bot_vi = (0..vcount)
+        .min_by(|&a, &b| rest_pos[a * 2 + 1].total_cmp(&rest_pos[b * 2 + 1]))
+        .expect("bottom vertex");
+    let rest_bot = (rest_pos[bot_vi * 2], rest_pos[bot_vi * 2 + 1]);
+
+    // Trigger intermediate pose key PARAM_POSE_SPECIAL = 1.0 (like Bingung!)
+    puppet.set_value(1, 1.0);
+    puppet.update();
+    let pose_pos = puppet.mesh_geometry(boot_idx).expect("pose boot geom").positions.to_vec();
+    let disp = (pose_pos[bot_vi * 2] - rest_bot.0).hypot(pose_pos[bot_vi * 2 + 1] - rest_bot.1);
+    assert!(
+        disp > 80.0,
+        "Boot on cryptic leg deformer must swing cleanly at intermediate pose key 1.0, got disp={disp}"
+    );
+}
+
+
 
 
 
