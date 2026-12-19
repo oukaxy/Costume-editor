@@ -87,6 +87,8 @@ import com.ecosystemku.costumestudio.ui.friendlyDeformerName
 import com.ecosystemku.costumestudio.ui.friendlyMeshName
 import com.ecosystemku.costumestudio.ui.friendlyParamName
 import com.ecosystemku.costumestudio.ui.friendlyPartName
+import com.ecosystemku.costumestudio.ui.resolveBehindBodyAnchor
+import com.ecosystemku.costumestudio.ui.resolveFrontBodyBehindArmsAnchor
 
 internal data class LayerPreset(
     val id: String,
@@ -94,7 +96,11 @@ internal data class LayerPreset(
     val anchor: DrawOrderAnchor
 )
 
-internal fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
+internal fun buildLayerPresets(
+    partIds: List<String>,
+    parts: List<PartInfo> = emptyList(),
+    meshes: List<ArtMeshInfo> = emptyList()
+): List<LayerPreset> {
     val backHair = partIds.firstOrNull { it.equals("PartBackHair", ignoreCase = true) }
     val headPart = partIds.firstOrNull { it.equals("PartHead", ignoreCase = true) }
     val frontHair = partIds.firstOrNull { it.equals("PartFrontHair", ignoreCase = true) }
@@ -135,6 +141,11 @@ internal fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
             }
         ),
         LayerPreset(
+            id = "behind_body",
+            label = "Blkg Badan",
+            anchor = resolveBehindBodyAnchor(partIds, parts)
+        ),
+        LayerPreset(
             id = "front_body",
             label = "Dpn Badan",
             anchor = if (upperBody != null) {
@@ -142,6 +153,11 @@ internal fun buildLayerPresets(partIds: List<String>): List<LayerPreset> {
             } else {
                 DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
             }
+        ),
+        LayerPreset(
+            id = "front_body_behind_arms",
+            label = "Dpn Badan, Blkg Lgn",
+            anchor = resolveFrontBodyBehindArmsAnchor(partIds, parts, meshes)
         ),
         LayerPreset(
             id = "front_leg",
@@ -185,6 +201,7 @@ fun ItemTab(
     onUpdateItem: (String, (CostumeItem) -> CostumeItem) -> Unit,
     onMoveOrder: (String, Int) -> Unit,
     onDuplicateInPlace: (String) -> Unit,
+    onPairBackLayer: (String) -> Unit,
     onDuplicateMirror: (String) -> Unit,
     onCopyPlacement: (String) -> Unit,
     onPastePlacement: (String) -> Unit,
@@ -224,7 +241,7 @@ fun ItemTab(
     val meshes = remember(summary) { summary?.meshes.orEmpty() }
     val partIds = remember(parts) { parts.map { it.id } }
     val deformers = remember(summary) { summary?.deformers.orEmpty() }
-    val presets = remember(partIds) { buildLayerPresets(partIds) }
+    val presets = remember(partIds, parts, meshes) { buildLayerPresets(partIds, parts, meshes) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         if (project.customItems.isEmpty()) {
@@ -317,6 +334,7 @@ fun ItemTab(
                         copiedPlacement = copiedPlacement,
                         onMirror = { onUpdateItem(item.id) { it.copy(mirrorX = !it.mirrorX) } },
                         onDuplicateInPlace = { onDuplicateInPlace(item.id) },
+                        onPairBackLayer = { onPairBackLayer(item.id) },
                         onDuplicateWithNewPng = {
                             pendingImageTargetId = item.id
                             pendingReplaceExisting = false
@@ -955,6 +973,7 @@ private fun ItemRowCard(
     onRotateStep: (Float) -> Unit,
     onMirror: () -> Unit,
     onDuplicateInPlace: () -> Unit,
+    onPairBackLayer: () -> Unit,
     onDuplicateWithNewPng: () -> Unit,
     onReplaceWithNewPng: () -> Unit,
     onDuplicateMirror: () -> Unit,
@@ -1025,6 +1044,13 @@ private fun ItemRowCard(
                             onClick = {
                                 copyMenuExpanded = false
                                 onDuplicateInPlace()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Pasangkan Lapisan Belakang (Tas/Aksesoris)") },
+                            onClick = {
+                                copyMenuExpanded = false
+                                onPairBackLayer()
                             }
                         )
                         DropdownMenuItem(

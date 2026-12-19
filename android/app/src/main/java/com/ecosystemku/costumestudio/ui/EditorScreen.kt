@@ -323,6 +323,7 @@ fun EditorScreen(
                             onUpdateItem = viewModel::updateItem,
                             onMoveOrder = viewModel::moveItemOrder,
                             onDuplicateInPlace = viewModel::duplicateItemInPlace,
+                            onPairBackLayer = viewModel::pairAccessoryBackLayer,
                             onDuplicateMirror = viewModel::duplicateAndMirrorItem,
                             onCopyPlacement = viewModel::copyItemPlacement,
                             onPastePlacement = viewModel::pasteItemPlacement,

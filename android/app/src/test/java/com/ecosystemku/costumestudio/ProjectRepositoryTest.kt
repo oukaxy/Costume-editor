@@ -369,6 +369,86 @@ class ProjectRepositoryTest {
     }
 
     @Test
+    fun accessoryLayerPresetsAndBackLayerPairPlaceMidpointBehindArms() {
+        val partUpper = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 0, id = "PartUpperBody", visible = true, meshCount = 2, minDrawOrder = 400f, maxDrawOrder = 435f
+        )
+        val partLower = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 1, id = "PartLowerBody", visible = true, meshCount = 2, minDrawOrder = 340f, maxDrawOrder = 420f
+        )
+        val partArmR = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 2, id = "PartArmR", visible = true, meshCount = 2, minDrawOrder = 460f, maxDrawOrder = 520f
+        )
+        val partArmL = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 3, id = "PartArmL", visible = true, meshCount = 2, minDrawOrder = 465f, maxDrawOrder = 530f
+        )
+        val parts = listOf(partUpper, partLower, partArmR, partArmL)
+        val presets = com.ecosystemku.costumestudio.ui.tabs.buildLayerPresets(
+            partIds = parts.map { it.id },
+            parts = parts
+        )
+
+        val behindBody = presets.firstOrNull { it.id == "behind_body" }
+        val frontBodyBehindArms = presets.firstOrNull { it.id == "front_body_behind_arms" }
+        assertNotNull(behindBody)
+        assertNotNull(frontBodyBehindArms)
+        assertEquals("Blkg Badan", behindBody!!.label)
+        assertEquals(DrawAnchorSide.BEFORE, behindBody.anchor.side)
+        assertEquals("PartUpperBody", behindBody.anchor.partId)
+
+        assertEquals("Dpn Badan, Blkg Lgn", frontBodyBehindArms!!.label)
+        assertEquals(DrawAnchorSide.EXACT, frontBodyBehindArms.anchor.side)
+        assertNull(frontBodyBehindArms.anchor.partId)
+        assertEquals(448f, frontBodyBehindArms.anchor.value, 0.001f)
+
+        // When an arm part mixes a low back-sleeve mesh (200) and a front arm mesh (500),
+        // mesh-level inspection still picks the front arm mesh above the torso.
+        val mixedArmParts = listOf(
+            partUpper,
+            partLower,
+            partArmR.copy(minDrawOrder = 200f, maxDrawOrder = 520f),
+            partArmL.copy(minDrawOrder = 210f, maxDrawOrder = 530f)
+        )
+        val mixedMeshes = listOf(
+            com.ecosystemku.costumestudio.model.ArtMeshInfo(0, "ArtMesh_BackSleeveR", 2, 200f, true),
+            com.ecosystemku.costumestudio.model.ArtMeshInfo(1, "ArtMesh_FrontArmR", 2, 500f, true),
+            com.ecosystemku.costumestudio.model.ArtMeshInfo(2, "ArtMesh_FrontArmL", 3, 510f, true)
+        )
+        val mixedAnchor = com.ecosystemku.costumestudio.ui.resolveFrontBodyBehindArmsAnchor(
+            partIds = mixedArmParts.map { it.id },
+            parts = mixedArmParts,
+            meshes = mixedMeshes
+        )
+        assertEquals(DrawAnchorSide.EXACT, mixedAnchor.side)
+        assertEquals(468f, mixedAnchor.value, 0.001f)
+
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = parts,
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList()
+        )
+        val bag = CostumeItem(
+            id = "bag_1",
+            name = "Tas Selempang",
+            sourcePngPath = "/tmp/bag.png",
+            transform = ItemTransform(centerX = -20f, centerY = -300f, scaleX = 0.9f, scaleY = 0.9f, rotationDeg = 5f),
+            attachTarget = AttachTarget.BODY
+        )
+        val (front, back) = com.ecosystemku.costumestudio.ui.createAccessoryBackLayerPair(bag, summary, "bag_back")
+        assertEquals("Tas Selempang (Depan)", front.name)
+        assertEquals(DrawAnchorSide.EXACT, front.drawOrderAnchor.side)
+        assertEquals(448f, front.drawOrderAnchor.value, 0.001f)
+        assertEquals("bag_back", back.id)
+        assertEquals("Tas Selempang (Belakang)", back.name)
+        assertEquals(DrawAnchorSide.BEFORE, back.drawOrderAnchor.side)
+        assertEquals("PartUpperBody", back.drawOrderAnchor.partId)
+        assertEquals(bag.transform, back.transform)
+        assertEquals(bag.sourcePngPath, back.sourcePngPath)
+    }
+
+    @Test
     fun mirrorCostumeItemSwapsPositionRotationArmTargetDeformerAndVisibility() {
         val summary = com.ecosystemku.costumestudio.model.ModelSummary(
             canvas = com.ecosystemku.costumestudio.model.CanvasSummary(2000f, 2000f, 1000f, 1000f, 1f),

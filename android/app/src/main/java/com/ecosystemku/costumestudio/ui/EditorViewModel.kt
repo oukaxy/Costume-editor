@@ -18,6 +18,7 @@ import com.ecosystemku.costumestudio.data.MotionClipLoader
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.gl.CameraState
 import com.ecosystemku.costumestudio.gl.Live2DPreviewRenderer
+import com.ecosystemku.costumestudio.model.ArtMeshInfo
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.CostumeProject
@@ -41,6 +42,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 data class CopiedPlacement(
@@ -922,6 +924,27 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             proj.copy(customItems = list)
         }
         _uiState.update { it.copy(selectedItemId = duplicated.id, isCameraMode = false) }
+    }
+
+    fun pairAccessoryBackLayer(itemId: String) {
+        val current = _uiState.value.activeProject ?: return
+        val source = current.customItems.find { it.id == itemId } ?: return
+        val summary = _uiState.value.summary
+        val newBackId = UUID.randomUUID().toString().take(8)
+        val (frontItem, backItem) = createAccessoryBackLayerPair(source, summary, newBackId)
+        mutateProject { proj ->
+            val list = proj.customItems.toMutableList()
+            val idx = list.indexOfFirst { it.id == itemId }
+            if (idx >= 0) {
+                list[idx] = frontItem
+                list.add(idx + 1, backItem)
+            } else {
+                list.add(frontItem)
+                list.add(backItem)
+            }
+            proj.copy(customItems = list)
+        }
+        _uiState.update { it.copy(selectedItemId = backItem.id, isCameraMode = false) }
     }
 
     fun copyItemPlacement(itemId: String) {
@@ -1829,6 +1852,109 @@ internal fun duplicateCostumeItemInPlace(
         id = newId,
         name = "$cleanBase (Salinan)"
     )
+}
+
+internal fun resolveBehindBodyAnchor(
+    partIds: List<String>,
+    parts: List<PartInfo> = emptyList()
+): DrawOrderAnchor {
+    val upperBodyId = parts.firstOrNull { it.id.equals("PartUpperBody", ignoreCase = true) }?.id
+        ?: parts.firstOrNull { it.id.contains("upperbody", ignoreCase = true) }?.id
+        ?: partIds.firstOrNull { it.equals("PartUpperBody", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.contains("upperbody", ignoreCase = true) }
+    return if (upperBodyId != null) {
+        DrawOrderAnchor(DrawAnchorSide.BEFORE, upperBodyId, 320f)
+    } else {
+        DrawOrderAnchor(DrawAnchorSide.EXACT, null, 320f)
+    }
+}
+
+internal fun resolveFrontBodyBehindArmsAnchor(
+    partIds: List<String>,
+    parts: List<PartInfo> = emptyList(),
+    meshes: List<ArtMeshInfo> = emptyList()
+): DrawOrderAnchor {
+    val upperBodyPart = parts.firstOrNull { it.id.equals("PartUpperBody", ignoreCase = true) && it.meshCount > 0 }
+        ?: parts.firstOrNull { it.id.contains("upperbody", ignoreCase = true) && it.meshCount > 0 }
+    val lowerBodyPart = parts.firstOrNull {
+        (it.id.equals("PartLowerBody", ignoreCase = true) || it.id.equals("PartSkirt", ignoreCase = true)) && it.meshCount > 0
+    } ?: parts.firstOrNull {
+        (it.id.contains("lowerbody", ignoreCase = true) || it.id.contains("skirt", ignoreCase = true)) && it.meshCount > 0
+    }
+    val armParts = parts.filter { p ->
+        p.meshCount > 0 && p.id.lowercase().let { n -> n.contains("arm") || n.contains("hand") }
+    }
+    val armPartIndices = armParts.map { it.index }.toSet()
+
+    if (upperBodyPart != null) {
+        val bodyMax = upperBodyPart.maxDrawOrder
+        val combinedBodyMax = maxOf(bodyMax, lowerBodyPart?.maxDrawOrder ?: bodyMax)
+
+        fun findMinArmOrderAbove(threshold: Float): Float? {
+            val fromMeshes = if (meshes.isNotEmpty() && armPartIndices.isNotEmpty()) {
+                meshes.asSequence()
+                    .filter { m -> m.parentPart?.let { it in armPartIndices } == true && m.drawOrder > threshold + 1f }
+                    .minOfOrNull { it.drawOrder }
+            } else {
+                null
+            }
+            val fromParts = armParts.asSequence()
+                .map { it.minDrawOrder }
+                .filter { it > threshold + 1f }
+                .minOrNull()
+            return listOfNotNull(fromMeshes, fromParts).minOrNull()
+        }
+
+        val armMinAboveCombined = findMinArmOrderAbove(combinedBodyMax)
+        if (armMinAboveCombined != null) {
+            val mid = ((combinedBodyMax + armMinAboveCombined) / 2f).roundToInt().toFloat().coerceIn(0f, 1000f)
+            return DrawOrderAnchor(DrawAnchorSide.EXACT, null, mid)
+        }
+
+        val armMinAboveUpper = findMinArmOrderAbove(bodyMax)
+        if (armMinAboveUpper != null) {
+            val mid = ((bodyMax + armMinAboveUpper) / 2f).roundToInt().toFloat().coerceIn(0f, 1000f)
+            return DrawOrderAnchor(DrawAnchorSide.EXACT, null, mid)
+        }
+
+        return DrawOrderAnchor(DrawAnchorSide.AFTER, upperBodyPart.id, (bodyMax + 2f).coerceIn(0f, 1000f))
+    }
+
+    val upperBodyId = partIds.firstOrNull { it.equals("PartUpperBody", ignoreCase = true) }
+        ?: partIds.firstOrNull { it.contains("upperbody", ignoreCase = true) }
+    return if (upperBodyId != null) {
+        DrawOrderAnchor(DrawAnchorSide.AFTER, upperBodyId, 435f)
+    } else {
+        DrawOrderAnchor(DrawAnchorSide.EXACT, null, 445f)
+    }
+}
+
+internal fun createAccessoryBackLayerPair(
+    item: CostumeItem,
+    summary: ModelSummary?,
+    newBackId: String
+): Pair<CostumeItem, CostumeItem> {
+    val parts = summary?.parts.orEmpty()
+    val meshes = summary?.meshes.orEmpty()
+    val partIds = parts.map { it.id }
+
+    val cleanBase = item.name
+        .removeSuffix(" (Depan)")
+        .removeSuffix(" (Belakang)")
+        .removeSuffix(" (Salinan)")
+        .trim()
+        .ifEmpty { item.name }
+
+    val frontItem = item.copy(
+        name = "$cleanBase (Depan)",
+        drawOrderAnchor = resolveFrontBodyBehindArmsAnchor(partIds, parts, meshes)
+    )
+    val backItem = item.copy(
+        id = newBackId,
+        name = "$cleanBase (Belakang)",
+        drawOrderAnchor = resolveBehindBodyAnchor(partIds, parts)
+    )
+    return frontItem to backItem
 }
 
 internal fun resolveTargetPartForItem(
