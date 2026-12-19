@@ -1921,15 +1921,21 @@ fn try_bake_arm_binding(
         return None;
     }
 
-    let mut top_and_ancestor_params: HashSet<usize> = HashSet::new();
+    let mut top_only_params: HashSet<usize> = HashSet::new();
+    let mut ancestor_params: HashSet<usize> = HashSet::new();
     let mut cur = chain.top_deformer;
     let mut hops = 0usize;
     while let Some(di) = cur
         && hops < base_model.deformers.len()
     {
         if let Some(def) = base_model.deformers.get(di) {
+            let target_set = if Some(di) == chain.top_deformer {
+                &mut top_only_params
+            } else {
+                &mut ancestor_params
+            };
             for ax in &def.binding.axes {
-                top_and_ancestor_params.insert(ax.parameter as usize);
+                target_set.insert(ax.parameter as usize);
             }
             cur = def.parent_deformer.map(|p| p as usize);
         } else {
@@ -1938,10 +1944,43 @@ fn try_bake_arm_binding(
         hops += 1;
     }
 
+    let rest_puppet = create_rest_puppet(base_model);
+    let joint_pivots: Vec<(usize, (f32, f32))> = chain
+        .joints
+        .iter()
+        .filter_map(|&di| {
+            let p = joint_rest_world(&rest_puppet, base_model, di);
+            (p.0.is_finite() && p.1.is_finite()).then_some((di, p))
+        })
+        .collect();
+
+    // Detect whether this sleeve actually extends proximal to / above the shoulder pivot.
+    // Only then do we also bake the top shoulder deformer's rotation (counter-rotating the
+    // shoulder cap back into the parent torso/root socket frame so boxy/high caps don't flare
+    // outward like rigid wings on inward arm swings).
+    let has_proximal_shoulder_cap = if chain.top_deformer.is_some()
+        && let (Some(&(_, p_sh)), Some(&(_, p_el))) = (joint_pivots.first(), joint_pivots.get(1))
+    {
+        let ulen = (p_el.0 - p_sh.0).hypot(p_el.1 - p_sh.1);
+        if ulen > 15.0 {
+            let ux = (p_el.0 - p_sh.0) / ulen;
+            let uy = (p_el.1 - p_sh.1) / ulen;
+            let threshold = (ulen * 0.05).clamp(6.0, 14.0);
+            world_points
+                .iter()
+                .any(|&wp| ((wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy) < -threshold)
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     let mut param_extra_keys: HashMap<usize, Vec<f32>> = HashMap::new();
     let mut deformer_params: Vec<usize> = Vec::new();
     for &di in &chain.joints {
-        if Some(di) == chain.top_deformer {
+        let is_top = Some(di) == chain.top_deformer;
+        if is_top && !has_proximal_shoulder_cap {
             continue;
         }
         if let Some(def) = base_model.deformers.get(di) {
@@ -1952,7 +1991,9 @@ fn try_bake_arm_binding(
                         && (p.max - p.min).abs() > 1e-4
                         && !is_non_motion_arm_param(&normalize_id(&p.id))
                 });
-                if !valid || top_and_ancestor_params.contains(&pi) {
+                let blocked_by_parent = ancestor_params.contains(&pi)
+                    || (!has_proximal_shoulder_cap && top_only_params.contains(&pi));
+                if !valid || blocked_by_parent {
                     continue;
                 }
                 if !deformer_params.contains(&pi) {
@@ -2001,7 +2042,8 @@ fn try_bake_arm_binding(
             };
             if param.blend_shape
                 || (param.max - param.min).abs() <= 1e-4
-                || top_and_ancestor_params.contains(&pi)
+                || ancestor_params.contains(&pi)
+                || top_only_params.contains(&pi)
                 || deformer_params.contains(&pi)
             {
                 continue;
@@ -2023,8 +2065,6 @@ fn try_bake_arm_binding(
         return None;
     }
 
-    let rest_puppet = create_rest_puppet(base_model);
-
     // Sample visible rest arm vertices (for mesh-driven fallback & parameter displacement probing).
     let mut raw_samples: Vec<(usize, usize)> = Vec::new();
     for &mi in &arm_meshes {
@@ -2042,15 +2082,6 @@ fn try_bake_arm_binding(
         .into_iter()
         .step_by(sample_stride)
         .take(200)
-        .collect();
-
-    let joint_pivots: Vec<(usize, (f32, f32))> = chain
-        .joints
-        .iter()
-        .filter_map(|&di| {
-            let p = joint_rest_world(&rest_puppet, base_model, di);
-            (p.0.is_finite() && p.1.is_finite()).then_some((di, p))
-        })
         .collect();
 
     // Score candidate parameters by actual spatial displacement.
@@ -2072,7 +2103,7 @@ fn try_bake_arm_binding(
 
             if is_def {
                 for &(di, rest_p) in &joint_pivots {
-                    if Some(di) == chain.top_deformer {
+                    if Some(di) == chain.top_deformer && !has_proximal_shoulder_cap {
                         continue;
                     }
                     let probe_offsets = [(0.0f32, 0.0f32), (0.0, -80.0), (80.0, 0.0)];
@@ -2470,9 +2501,10 @@ fn bake_spherical_joint_skinning(
     }
 
     // Softly anchor sleeve vertices proximal to / above the shoulder pivot toward their
-    // rest position in `top_deformer` (torso) local space. Without this, high/square
-    // sleeve caps rotate *outward* like cardboard wings when the arm swings inward and
-    // open a gap at the shoulder seam. Bicep, elbow, forearm, and cuff stay 100% untouched.
+    // rest position in the parent torso/root socket frame (transformed back into
+    // `top_deformer` local space so it cancels out rigid shoulder rotation even when the
+    // mesh is parented directly to the shoulder deformer). Bicep, elbow, forearm, and
+    // cuff stay 100% untouched.
     let shoulder_hold_w: Vec<f32> = if anchor_proximal_shoulder
         && joint_count >= 2
         && let (Some(&(_, p_sh)), Some(&(_, p_el))) = (active_joints.first(), active_joints.get(1))
@@ -2498,6 +2530,26 @@ fn bake_spherical_joint_skinning(
             .collect()
     } else {
         vec![0.0; world_points.len()]
+    };
+    let socket_deformer: Option<usize> = if anchor_proximal_shoulder
+        && let Some(td) = top_deformer
+        && active_joints.first().is_some_and(|&(ji, _)| ji == td)
+    {
+        base_model
+            .deformers
+            .get(td)
+            .and_then(|d| d.parent_deformer.map(|p| p as usize))
+    } else {
+        top_deformer
+    };
+    let rest_in_socket: Vec<(f32, f32)> = if anchor_proximal_shoulder && socket_deformer != top_deformer
+    {
+        world_points
+            .iter()
+            .map(|&wp| to_local_deformer(rest_puppet, socket_deformer, wp))
+            .collect()
+    } else {
+        Vec::new()
     };
 
     // Precompute rest-pose local basis probes per joint and pivot locations between adjacent joints.
@@ -2715,11 +2767,29 @@ fn bake_spherical_joint_skinning(
 
             let skinned_p = cur_pos.unwrap_or(rest_v);
             let hold_w = shoulder_hold_w.get(vi).copied().unwrap_or(0.0);
-            let final_p = if hold_w > 1e-6 && rest_v.0.is_finite() && rest_v.1.is_finite() {
-                (
-                    (1.0 - hold_w) * skinned_p.0 + hold_w * rest_v.0,
-                    (1.0 - hold_w) * skinned_p.1 + hold_w * rest_v.1,
-                )
+            let final_p = if hold_w > 1e-6 {
+                let anchor_p = if let Some(&rs) = rest_in_socket.get(vi) {
+                    let socket_world = match socket_deformer {
+                        Some(sd) => pose_puppet.deformer_point(sd, rs.0, rs.1),
+                        None => rs,
+                    };
+                    let loc = to_local_deformer(&pose_puppet, top_deformer, socket_world);
+                    if loc.0.is_finite() && loc.1.is_finite() {
+                        loc
+                    } else {
+                        rest_v
+                    }
+                } else {
+                    rest_v
+                };
+                if anchor_p.0.is_finite() && anchor_p.1.is_finite() {
+                    (
+                        (1.0 - hold_w) * skinned_p.0 + hold_w * anchor_p.0,
+                        (1.0 - hold_w) * skinned_p.1 + hold_w * anchor_p.1,
+                    )
+                } else {
+                    skinned_p
+                }
             } else {
                 skinned_p
             };
