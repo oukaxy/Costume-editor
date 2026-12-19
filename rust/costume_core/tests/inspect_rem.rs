@@ -4138,3 +4138,187 @@ fn custom_arm_sleeve_ignores_fading_parent_deformer_opacity() {
     );
 }
 
+#[test]
+fn arm_sleeve_snaps_dynamic_draw_order_cleanly_without_mid_torso_sweep() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Part};
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor,
+        ItemBlendMode, ItemTransform, MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        width: 1000.0,
+        height: 1000.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        pixels_per_unit: 1.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ORDER".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    // Part 0: Body (intermediate torso/skirt/shadow layers between 340 and 420)
+    model.parts.push(Part {
+        id: "PartBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    // Part 1: Ancestor arm group carrying a linear draw-order ramp 520 -> 160
+    model.parts.push(Part {
+        id: "PartArmRGroup".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 0.25, 0.5, 0.75, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        draw_orders: vec![520.0, 430.0, 340.0, 250.0, 160.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    // Part 2: Child PartArmR with constant draw_order (inherits dynamic switch from ancestor!)
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: Some(1),
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![520.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    let add_quad = |m: &mut Model, id: &str, part: u32, order: f32| {
+        m.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(part),
+            parent_deformer: None,
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 4,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![order],
+            positions: vec![-50.0, -50.0, 50.0, -50.0, 50.0, 50.0, -50.0, 50.0],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    };
+    add_quad(&mut model, "MeshSkirt", 0, 340.0);
+    add_quad(&mut model, "MeshHoodieShadow", 0, 420.0);
+    add_quad(&mut model, "MeshArmR", 2, 520.0);
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export base moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    let rgba = vec![255u8; 32 * 64 * 4];
+    rgba_map.insert("sleeve_r".to_string(), (32u32, 64u32, rgba));
+
+    let project = CostumeProject {
+        id: "snap_order_test".into(),
+        name: "Snap Order Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "sleeve_r".into(),
+            name: "Kostum - Lengan Kiri Layar".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: 0.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::ArmR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Light,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartArmR".into()),
+                value: 522.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build snap order model");
+    let sleeve_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export snap order moc3");
+    let reparsed = from_moc3(&exported).expect("reparse snap order moc3");
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let draw_rank = |p: &ayatsuri_core::Puppet, mi: usize| -> usize {
+        p.drawables()
+            .position(|d| d.mesh == mi)
+            .expect("drawable present")
+    };
+
+    // Before the midpoint crossing: sleeve must stay cleanly IN FRONT of both Skirt (340) and Shadow (420)
+    // instead of sliding behind intermediate shading layers at x = 0.25..0.45.
+    for x in [0.0f32, 0.25, 0.45] {
+        puppet.set_value(0, x);
+        puppet.update();
+        let r_skirt = draw_rank(&puppet, 0);
+        let r_shadow = draw_rank(&puppet, 1);
+        let r_sleeve = draw_rank(&puppet, sleeve_idx);
+        assert!(
+            r_sleeve > r_skirt && r_sleeve > r_shadow,
+            "at x={x}, sleeve ({r_sleeve}) must stay in front of skirt ({r_skirt}) and shadow ({r_shadow})"
+        );
+    }
+
+    // After the midpoint crossing: sleeve snaps cleanly BEHIND both Skirt (340) and Shadow (420).
+    for x in [0.55f32, 0.75, 1.0] {
+        puppet.set_value(0, x);
+        puppet.update();
+        let r_skirt = draw_rank(&puppet, 0);
+        let r_shadow = draw_rank(&puppet, 1);
+        let r_sleeve = draw_rank(&puppet, sleeve_idx);
+        assert!(
+            r_sleeve < r_skirt && r_sleeve < r_shadow,
+            "at x={x}, sleeve ({r_sleeve}) must snap cleanly behind skirt ({r_skirt}) and shadow ({r_shadow})"
+        );
+    }
+}
+
+

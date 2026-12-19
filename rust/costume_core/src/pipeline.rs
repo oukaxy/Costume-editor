@@ -602,13 +602,19 @@ fn effective_mesh_order(puppet: &Puppet, model: &Model, mi: usize) -> f32 {
         if slice_varies(&m.draw_orders, 5.0) {
             return puppet.mesh_draw_order_value(mi);
         }
-        if let Some(pi) = m.parent_part.map(|p| p as usize)
-            && model
-                .parts
-                .get(pi)
-                .is_some_and(|p| slice_varies(&p.draw_orders, 5.0))
+        let mut cur_part = m.parent_part.map(|p| p as usize);
+        let mut hops = 0usize;
+        while let Some(pi) = cur_part
+            && hops < model.parts.len()
         {
-            return puppet.part_draw_order_value(pi);
+            let Some(part) = model.parts.get(pi) else {
+                break;
+            };
+            if slice_varies(&part.draw_orders, 5.0) {
+                return puppet.part_draw_order_value(pi);
+            }
+            cur_part = part.parent_part.map(|p| p as usize);
+            hops += 1;
         }
     }
     puppet.mesh_draw_order_value(mi)
@@ -768,16 +774,24 @@ fn detect_dynamic_draw_order(
                     .extend_from_slice(&ax.keys);
             }
         }
-        if let Some(pi) = m.parent_part.map(|p| p as usize)
-            && let Some(part) = orig_model.parts.get(pi)
-            && slice_varies(&part.draw_orders, 5.0)
+        let mut cur_part = m.parent_part.map(|p| p as usize);
+        let mut hops = 0usize;
+        while let Some(pi) = cur_part
+            && hops < orig_model.parts.len()
         {
-            for ax in &part.binding.axes {
-                cand_params
-                    .entry(ax.parameter as usize)
-                    .or_default()
-                    .extend_from_slice(&ax.keys);
+            let Some(part) = orig_model.parts.get(pi) else {
+                break;
+            };
+            if slice_varies(&part.draw_orders, 5.0) {
+                for ax in &part.binding.axes {
+                    cand_params
+                        .entry(ax.parameter as usize)
+                        .or_default()
+                        .extend_from_slice(&ax.keys);
+                }
             }
+            cur_part = part.parent_part.map(|p| p as usize);
+            hops += 1;
         }
     }
     if cand_params.is_empty() {
@@ -797,7 +811,7 @@ fn detect_dynamic_draw_order(
         if param.blend_shape || (param.max - param.min).abs() <= 1e-4 {
             continue;
         }
-        let keys = build_axis_keys(param.min, param.default, param.max, &raw_keys, 5);
+        let keys = build_axis_keys(param.min, param.default, param.max, &raw_keys, 11);
         if keys.len() < 2 {
             continue;
         }
@@ -902,7 +916,108 @@ fn detect_dynamic_draw_order(
         return None;
     }
 
-    Some((best_pi, best_keys, target_orders))
+    let (sharp_keys, sharp_orders) = sharpen_dynamic_draw_order_curve(best_keys, target_orders);
+    Some((best_pi, sharp_keys, sharp_orders))
+}
+
+/// Converts a wide front<->back draw-order ramp (e.g. 520 -> 160 across torso/skirt/shadow layers)
+/// into a crisp single-step transition at the exact midpoint crossing so a single long sleeve
+/// never sweeps slowly behind intermediate clothing, strap, or shading layers and flickers.
+fn sharpen_dynamic_draw_order_curve(keys: Vec<f32>, orders: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+    let n = keys.len().min(orders.len());
+    if n < 2 {
+        return (keys, orders);
+    }
+    let mut min_ord = f32::INFINITY;
+    let mut max_ord = f32::NEG_INFINITY;
+    for &o in orders.iter().take(n) {
+        if o.is_finite() {
+            min_ord = min_ord.min(o);
+            max_ord = max_ord.max(o);
+        }
+    }
+    if !min_ord.is_finite() || !max_ord.is_finite() || (max_ord - min_ord) <= 60.0 {
+        return (keys, orders);
+    }
+
+    let Some(&k_lo) = keys.first() else {
+        return (keys, orders);
+    };
+    let Some(&k_hi) = keys.get(n - 1) else {
+        return (keys, orders);
+    };
+    let domain = k_hi - k_lo;
+    if !domain.is_finite() || domain <= 1e-4 {
+        return (keys, orders);
+    }
+
+    let mid_ord = 0.5 * (min_ord + max_ord);
+    let mut crossings: Vec<(f32, bool)> = Vec::new();
+    let mut cur_high = orders.first().copied().unwrap_or(max_ord) >= mid_ord;
+    for i in 0..(n - 1) {
+        let (Some(&k0), Some(&k1), Some(&v0), Some(&v1)) = (
+            keys.get(i),
+            keys.get(i + 1),
+            orders.get(i),
+            orders.get(i + 1),
+        ) else {
+            continue;
+        };
+        let next_high = v1 >= mid_ord;
+        if next_high != cur_high {
+            let dv = v1 - v0;
+            let t = if dv.abs() > 1e-6 {
+                ((mid_ord - v0) / dv).clamp(0.0, 1.0)
+            } else {
+                0.5
+            };
+            let kc = (k0 + (k1 - k0) * t).clamp(k_lo, k_hi);
+            crossings.push((kc, next_high));
+            cur_high = next_high;
+        }
+    }
+
+    if crossings.is_empty() || crossings.len() > 3 {
+        return (keys, orders);
+    }
+
+    let base_eps = (domain * 0.008).max(1e-4);
+    let val_of = |is_high: bool| if is_high { max_ord } else { min_ord };
+    let mut start_high = orders.first().copied().unwrap_or(max_ord) >= mid_ord;
+    let mut out_keys: Vec<f32> = Vec::with_capacity(crossings.len() * 2 + 2);
+    let mut out_orders: Vec<f32> = Vec::with_capacity(crossings.len() * 2 + 2);
+    out_keys.push(k_lo);
+    out_orders.push(val_of(start_high));
+
+    for (ci, &(kc, next_high)) in crossings.iter().enumerate() {
+        let prev_limit = out_keys.last().copied().unwrap_or(k_lo);
+        let next_limit = crossings
+            .get(ci + 1)
+            .map(|&(nk, _)| nk)
+            .unwrap_or(k_hi);
+        let left_room = (kc - prev_limit).max(0.0);
+        let right_room = (next_limit - kc).max(0.0);
+        let eps = base_eps.min(left_room * 0.4).min(right_room * 0.4);
+        if eps > 1e-5 {
+            let kl = kc - eps;
+            let kr = kc + eps;
+            if kl > prev_limit + 1e-5 && kr < next_limit - 1e-5 {
+                out_keys.push(kl);
+                out_orders.push(val_of(start_high));
+                out_keys.push(kr);
+                out_orders.push(val_of(next_high));
+            }
+        }
+        start_high = next_high;
+    }
+
+    out_keys.push(k_hi);
+    out_orders.push(val_of(start_high));
+
+    if out_keys.len() < 2 {
+        return (keys, orders);
+    }
+    (out_keys, out_orders)
 }
 
 fn sample_piecewise_linear(keys: &[f32], values: &[f32], x: f32) -> f32 {
@@ -970,7 +1085,7 @@ fn apply_dynamic_draw_order_axis(
     }
 
     let old_kf = mesh.binding.keyform_count().max(1);
-    if old_kf.saturating_mul(k_len) > 512 {
+    if old_kf.saturating_mul(k_len) > 1024 {
         return;
     }
 
