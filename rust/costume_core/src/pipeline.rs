@@ -1954,10 +1954,11 @@ fn try_bake_arm_binding(
         })
         .collect();
 
-    // Detect whether this sleeve actually extends proximal to / above the shoulder pivot.
-    // Only then do we also bake the top shoulder deformer's rotation (counter-rotating the
-    // shoulder cap back into the parent torso/root socket frame so boxy/high caps don't flare
-    // outward like rigid wings on inward arm swings).
+    // Detect whether this sleeve reaches the shoulder socket / upper deltoid region
+    // (including wide sleeves cut right across `along == 0`, not only caps extending far
+    // above the pivot). When true, we also bake the top shoulder deformer's rotation so
+    // the upper shoulder seam stays stitched to the torso/root socket frame instead of
+    // tilting ±40° off the torso and opening a triangular gap on inward arm swings.
     let has_proximal_shoulder_cap = if chain.top_deformer.is_some()
         && let (Some(&(_, p_sh)), Some(&(_, p_el))) = (joint_pivots.first(), joint_pivots.get(1))
     {
@@ -1965,10 +1966,10 @@ fn try_bake_arm_binding(
         if ulen > 15.0 {
             let ux = (p_el.0 - p_sh.0) / ulen;
             let uy = (p_el.1 - p_sh.1) / ulen;
-            let threshold = (ulen * 0.05).clamp(6.0, 14.0);
+            let threshold = (ulen * 0.25).clamp(24.0, 80.0);
             world_points
                 .iter()
-                .any(|&wp| ((wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy) < -threshold)
+                .any(|&wp| ((wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy) < threshold)
         } else {
             false
         }
@@ -2153,7 +2154,21 @@ fn try_bake_arm_binding(
     });
     if scored_params.len() > 2 {
         let keep_third = scored_params.get(2).is_some_and(|x| x.2 > 5.0);
-        scored_params.truncate(if keep_third { 3 } else { 2 });
+        let cap = if keep_third { 3 } else { 2 };
+        if has_proximal_shoulder_cap
+            && !scored_params
+                .iter()
+                .take(cap)
+                .any(|x| x.1 && top_only_params.contains(&x.0))
+            && let Some(sh_pos) = scored_params
+                .iter()
+                .position(|x| x.1 && top_only_params.contains(&x.0))
+        {
+            let sh_entry = scored_params.remove(sh_pos);
+            let insert_at = cap.min(scored_params.len()).saturating_sub(1);
+            scored_params.insert(insert_at, sh_entry);
+        }
+        scored_params.truncate(cap);
     }
 
     let axis_caps: &[usize] = match scored_params.len() {
@@ -2311,6 +2326,31 @@ fn try_bake_arm_binding(
             vertex_neighbors.push(weights);
         }
 
+        let idw_shoulder_weights: Vec<f32> = if active_joints.len() >= 2 {
+            compute_shoulder_anchor_weights(&active_joints, world_points)
+        } else {
+            vec![0.0; world_points.len()]
+        };
+        let idw_socket_deformer: Option<usize> = if let Some(td) = top_deformer
+            && active_joints.first().is_some_and(|&(ji, _)| ji == td)
+        {
+            base_model
+                .deformers
+                .get(td)
+                .and_then(|d| d.parent_deformer.map(|p| p as usize))
+        } else {
+            top_deformer
+        };
+        let idw_rest_in_socket: Vec<(f32, f32)> =
+            if idw_socket_deformer != top_deformer && !idw_shoulder_weights.is_empty() {
+                world_points
+                    .iter()
+                    .map(|&wp| to_local_deformer(&rest_puppet, idw_socket_deformer, wp))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+
         for kf in 0..keyform_count {
             reset_puppet_to_defaults(&mut pose_puppet, base_model);
             let mut rem = kf;
@@ -2349,8 +2389,36 @@ fn try_bake_arm_binding(
                         dy += w * sdy;
                     }
                 }
-                positions_flat.push(base_top.0 + dx);
-                positions_flat.push(base_top.1 + dy);
+                let skinned_p = (base_top.0 + dx, base_top.1 + dy);
+                let hold_w = idw_shoulder_weights.get(vi).copied().unwrap_or(0.0);
+                let final_p = if hold_w > 1e-6 {
+                    let anchor_p = if let Some(&rs) = idw_rest_in_socket.get(vi) {
+                        let socket_world = match idw_socket_deformer {
+                            Some(sd) => pose_puppet.deformer_point(sd, rs.0, rs.1),
+                            None => rs,
+                        };
+                        let loc = to_local_deformer(&pose_puppet, top_deformer, socket_world);
+                        if loc.0.is_finite() && loc.1.is_finite() {
+                            loc
+                        } else {
+                            base_top
+                        }
+                    } else {
+                        base_top
+                    };
+                    if anchor_p.0.is_finite() && anchor_p.1.is_finite() {
+                        (
+                            (1.0 - hold_w) * skinned_p.0 + hold_w * anchor_p.0,
+                            (1.0 - hold_w) * skinned_p.1 + hold_w * anchor_p.1,
+                        )
+                    } else {
+                        skinned_p
+                    }
+                } else {
+                    skinned_p
+                };
+                positions_flat.push(final_p.0);
+                positions_flat.push(final_p.1);
             }
         }
         positions_flat
@@ -2418,6 +2486,38 @@ fn extract_2d_rotation_angle(
         return None;
     }
     Some(s.atan2(c))
+}
+
+/// Computes smooth C^2 anchor weights along the upper-arm bone so the entire top shoulder
+/// seam (including wide sleeve edges sitting right at `along == 0`) stays stitched to the
+/// torso socket while the bicep, elbow, forearm, and cuff swing 100% freely.
+fn compute_shoulder_anchor_weights(
+    active_joints: &[(usize, (f32, f32))],
+    world_points: &[(f32, f32)],
+) -> Vec<f32> {
+    if let (Some(&(_, p_sh)), Some(&(_, p_el))) = (active_joints.first(), active_joints.get(1)) {
+        let ulen = (p_el.0 - p_sh.0).hypot(p_el.1 - p_sh.1).max(1.0);
+        let ux = (p_el.0 - p_sh.0) / ulen;
+        let uy = (p_el.1 - p_sh.1) / ulen;
+        let pin_at = (ulen * 0.04).clamp(0.0, 14.0);
+        let fade_below = (ulen * 0.38).clamp(36.0, 130.0);
+        let band = (fade_below - pin_at).max(1.0);
+        world_points
+            .iter()
+            .map(|&wp| {
+                let along = (wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy;
+                if along >= fade_below {
+                    0.0
+                } else {
+                    let s = ((fade_below - along) / band).clamp(0.0, 1.0);
+                    let smooth = s * s * s * (s * (s * 6.0 - 15.0) + 10.0);
+                    smooth * 0.90
+                }
+            })
+            .collect()
+    } else {
+        vec![0.0; world_points.len()]
+    }
 }
 
 /// Volume-preserving 2D spherical pivot skinning along an ordered limb joint chain.
@@ -2500,34 +2600,13 @@ fn bake_spherical_joint_skinning(
         vertex_rest_locals.push(locals);
     }
 
-    // Softly anchor sleeve vertices proximal to / above the shoulder pivot toward their
+    // Softly anchor sleeve vertices across the shoulder seam and upper deltoid toward their
     // rest position in the parent torso/root socket frame (transformed back into
     // `top_deformer` local space so it cancels out rigid shoulder rotation even when the
     // mesh is parented directly to the shoulder deformer). Bicep, elbow, forearm, and
     // cuff stay 100% untouched.
-    let shoulder_hold_w: Vec<f32> = if anchor_proximal_shoulder
-        && joint_count >= 2
-        && let (Some(&(_, p_sh)), Some(&(_, p_el))) = (active_joints.first(), active_joints.get(1))
-    {
-        let ulen = seg_lens.first().copied().unwrap_or(1.0).max(1.0);
-        let ux = (p_el.0 - p_sh.0) / ulen;
-        let uy = (p_el.1 - p_sh.1) / ulen;
-        let fade_below = (ulen * 0.12).clamp(10.0, 30.0);
-        let pin_above = (ulen * 0.22).clamp(22.0, 60.0);
-        let band = (fade_below + pin_above).max(1.0);
-        world_points
-            .iter()
-            .map(|&wp| {
-                let along = (wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy;
-                if along >= fade_below {
-                    0.0
-                } else {
-                    let s = ((fade_below - along) / band).clamp(0.0, 1.0);
-                    let smooth = s * s * s * (s * (s * 6.0 - 15.0) + 10.0);
-                    smooth * 0.85
-                }
-            })
-            .collect()
+    let shoulder_hold_w: Vec<f32> = if anchor_proximal_shoulder && joint_count >= 2 {
+        compute_shoulder_anchor_weights(active_joints, world_points)
     } else {
         vec![0.0; world_points.len()]
     };

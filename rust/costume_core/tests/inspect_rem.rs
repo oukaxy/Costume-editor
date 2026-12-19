@@ -3824,6 +3824,22 @@ fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
         "Proximal shoulder cap must stay anchored instead of flaring outward rigidly (disp={cap_disp:.2}, rigid={cap_rigid_disp:.2})"
     );
 
+    // Wide outer edge right at shoulder height (y ~ 0, along ~ 0) must also stay stitched to torso.
+    let (edge_vi, edge_rest_r) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .filter(|(_, p)| p[1].abs() < 8.0 && (p[0] - shoulder.0).abs() > 40.0)
+        .max_by(|(_, a), (_, b)| (a[0] - shoulder.0).abs().total_cmp(&(b[0] - shoulder.0).abs()))
+        .map(|(i, p)| (i, (p[0] - shoulder.0).hypot(p[1] - shoulder.1)))
+        .expect("outer shoulder-line vertex near y = 0");
+    let edge_disp = (posed_pos[edge_vi * 2] - rest_pos[edge_vi * 2])
+        .hypot(posed_pos[edge_vi * 2 + 1] - rest_pos[edge_vi * 2 + 1]);
+    let edge_rigid_disp = edge_rest_r * chord_factor;
+    assert!(
+        edge_disp < edge_rigid_disp * 0.25,
+        "Wide sleeve top edge at shoulder line must stay anchored instead of tilting off torso (disp={edge_disp:.2}, rigid={edge_rigid_disp:.2})"
+    );
+
     // Pick a lower forearm vertex well below the shoulder pivot (y < -220).
     let (arm_vi, arm_rest_r) = rest_pos
         .chunks_exact(2)
