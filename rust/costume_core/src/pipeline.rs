@@ -1559,18 +1559,80 @@ fn apply_follow_visibility(
             && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
         {
             let inv_ops: Vec<f32> = ops.into_iter().map(|v| (1.0 - v).clamp(0.0, 1.0)).collect();
-            apply_dynamic_opacity_axis(mesh_mut, pi, keys, inv_ops);
+            let (sharp_keys, sharp_ops) = sharpen_binary_opacity_curve(keys, inv_ops);
+            apply_dynamic_opacity_axis(mesh_mut, pi, sharp_keys, sharp_ops);
         }
     } else {
         for (_, pi, keys, ops) in detected.into_iter().take(2) {
             if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
-                apply_dynamic_opacity_axis(mesh_mut, pi, keys, ops);
+                let (sharp_keys, sharp_ops) = sharpen_binary_opacity_curve(keys, ops);
+                apply_dynamic_opacity_axis(mesh_mut, pi, sharp_keys, sharp_ops);
             }
         }
     }
 }
 
-const MAX_HIDE_MOTION_KEYFORMS: usize = 128;
+/// Converts wide linear ramps between 0 and 1 (e.g. `[0, 1] -> [1, 0]`) into a crisp step
+/// around the midpoint so binary arm/pose visibility switches never linger semi-transparent
+/// or flicker ghosting mid-motion. Partial-opacity effects (e.g. `0 -> 0.5`) stay untouched.
+fn sharpen_binary_opacity_curve(keys: Vec<f32>, ops: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
+    let n = keys.len();
+    if n < 2 || ops.len() != n {
+        return (keys, ops);
+    }
+    let mut mn = f32::MAX;
+    let mut mx = f32::MIN;
+    for &v in &ops {
+        mn = mn.min(v);
+        mx = mx.max(v);
+    }
+    if mn > 0.05 || mx < 0.95 {
+        return (keys, ops);
+    }
+
+    let mut out_keys: Vec<f32> = Vec::with_capacity(n * 2);
+    let mut out_ops: Vec<f32> = Vec::with_capacity(n * 2);
+    let snap_val = |v: f32| -> f32 {
+        if v <= 0.05 {
+            0.0
+        } else if v >= 0.95 {
+            1.0
+        } else {
+            v.clamp(0.0, 1.0)
+        }
+    };
+
+    for i in 0..n {
+        let (Some(&k0), Some(&v0_raw)) = (keys.get(i), ops.get(i)) else {
+            continue;
+        };
+        let v0 = snap_val(v0_raw);
+        out_keys.push(k0);
+        out_ops.push(v0);
+
+        if let (Some(&k1), Some(&v1_raw)) = (keys.get(i + 1), ops.get(i + 1)) {
+            let v1 = snap_val(v1_raw);
+            let gap = k1 - k0;
+            let is_binary_flip = (v0 >= 0.99 && v1 <= 0.01) || (v0 <= 0.01 && v1 >= 0.99);
+            if is_binary_flip && gap > 1e-3 && out_keys.len() + 2 <= 12 {
+                let mid = 0.5 * (k0 + k1);
+                let snap = (gap * 0.02).max(gap * 0.005).min(gap * 0.15);
+                let k_lo = mid - snap;
+                let k_hi = mid + snap;
+                if k_lo > k0 + 1e-4 && k_hi < k1 - 1e-4 && k_hi > k_lo + 1e-4 {
+                    out_keys.push(k_lo);
+                    out_ops.push(v0);
+                    out_keys.push(k_hi);
+                    out_ops.push(v1);
+                }
+            }
+        }
+    }
+
+    (out_keys, out_ops)
+}
+
+const MAX_HIDE_MOTION_KEYFORMS: usize = 256;
 
 fn build_hide_on_motion_curve(
     min_val: f32,
@@ -1588,9 +1650,11 @@ fn build_hide_on_motion_curve(
     }
 
     let d = default_val.clamp(min_val, max_val);
-    let fade = (span * threshold_frac.clamp(0.05, 0.85)).max(span * 0.04);
-    let dz = (fade * 0.35).max(span * 0.015);
+    let threshold = (span * threshold_frac.clamp(0.05, 0.85)).max(span * 0.02);
     let eps = span * 1e-3;
+    // Narrow snap margin right around the threshold so limbs/accessories snap cleanly
+    // between 100% solid and 0% hidden instead of fading semi-transparent mid-motion.
+    let snap = (span * 0.008).max(eps * 2.0).min(threshold * 0.25);
 
     let has_left = d - min_val > eps;
     let has_right = max_val - d > eps;
@@ -1599,24 +1663,24 @@ fn build_hide_on_motion_curve(
     raw.push((min_val, if has_left { 0.0 } else { 1.0 }));
 
     if max_keys >= 6 && has_left && has_right {
-        let l_out = (d - fade).clamp(min_val, d);
-        let l_in = (d - dz).clamp(l_out, d);
-        let r_in = (d + dz).clamp(d, max_val);
-        let r_out = (d + fade).clamp(r_in, max_val);
+        let l_out = (d - threshold - snap).clamp(min_val, d);
+        let l_in = (d - threshold + snap).clamp(l_out, d);
+        let r_in = (d + threshold - snap).clamp(d, max_val);
+        let r_out = (d + threshold + snap).clamp(r_in, max_val);
         raw.push((l_out, 0.0));
         raw.push((l_in, 1.0));
         raw.push((r_in, 1.0));
         raw.push((r_out, 0.0));
     } else if max_keys >= 4 && has_left && has_right {
-        let l_in = (d - dz).clamp(min_val, d);
-        let r_in = (d + dz).clamp(d, max_val);
+        let l_in = (d - threshold * 0.5).clamp(min_val, d);
+        let r_in = (d + threshold * 0.5).clamp(d, max_val);
         raw.push((l_in, 1.0));
         raw.push((r_in, 1.0));
     } else if max_keys >= 3 && has_left && has_right {
         raw.push((d, 1.0));
     } else if !has_left && has_right {
-        let r_in = (d + dz).clamp(d, max_val);
-        let r_out = (d + fade).clamp(r_in, max_val);
+        let r_in = (d + threshold - snap).clamp(d, max_val);
+        let r_out = (d + threshold + snap).clamp(r_in, max_val);
         if max_keys >= 4 {
             raw.push((r_in, 1.0));
             raw.push((r_out, 0.0));
@@ -1624,8 +1688,8 @@ fn build_hide_on_motion_curve(
             raw.push((r_out, 0.0));
         }
     } else if has_left && !has_right {
-        let l_out = (d - fade).clamp(min_val, d);
-        let l_in = (d - dz).clamp(l_out, d);
+        let l_out = (d - threshold - snap).clamp(min_val, d);
+        let l_in = (d - threshold + snap).clamp(l_out, d);
         if max_keys >= 4 {
             raw.push((l_out, 0.0));
             raw.push((l_in, 1.0));

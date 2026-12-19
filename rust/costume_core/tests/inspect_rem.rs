@@ -1617,6 +1617,19 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
     assert!(opacity_of(&puppet, idx_inner) > 0.95, "inner sleeve appears during waving");
     assert!(opacity_of(&puppet, idx_inv) > 0.95, "inverted outer sleeve appears during waving");
     assert!(opacity_of(&puppet, idx_part) > 0.95, "hidden-part follower appears during swap");
+
+    // Mid-transition values must snap cleanly instead of lingering semi-transparent:
+    puppet.set_value(p_hand_wave as usize, 0.35);
+    puppet.set_value(p_part_swap as usize, 0.35);
+    puppet.update();
+    assert!(opacity_of(&puppet, idx_outer) > 0.95, "outer sleeve stays solid before midpoint");
+    assert!(opacity_of(&puppet, idx_part) < 0.05, "part follower stays hidden before midpoint");
+
+    puppet.set_value(p_hand_wave as usize, 0.65);
+    puppet.set_value(p_part_swap as usize, 0.65);
+    puppet.update();
+    assert!(opacity_of(&puppet, idx_outer) < 0.05, "outer sleeve snaps hidden after midpoint");
+    assert!(opacity_of(&puppet, idx_part) > 0.95, "part follower snaps visible after midpoint");
 }
 
 #[test]
@@ -3266,6 +3279,18 @@ fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_mo
     puppet.set_value(1, -2.0);
     puppet.update();
     assert!(draw_opacity(&mut puppet, bag_idx) > 0.99);
+
+    // Right shoulder just below threshold (threshold = 0.18 * 60 = 10.8 deg) -> still fully solid
+    puppet.set_value(0, 9.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) > 0.99);
+
+    // Right shoulder just past threshold -> snaps completely hidden without ghosting
+    puppet.set_value(0, 12.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) < 0.01);
 
     // Right shoulder moves (+15 deg) -> hidden
     puppet.set_value(0, 15.0);
