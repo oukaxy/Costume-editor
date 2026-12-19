@@ -1871,6 +1871,124 @@ fn sanitize_mesh_id(model: &Model, item_id: &str) -> String {
     edit::free_mesh_id(model)
 }
 
+fn deformer_has_hidden_or_varying_opacity(def: &ayatsuri_format::model::Deformer) -> bool {
+    if !def.enabled || !def.visible {
+        return true;
+    }
+    let ops = deformer_opacities_slice(def);
+    if ops.iter().any(|&o| o <= 0.05) || slice_varies(ops, 0.05) {
+        return true;
+    }
+    if def
+        .blend_shapes
+        .iter()
+        .any(|bs| bs.opacities.iter().any(|&o| o < 0.95))
+    {
+        return true;
+    }
+    false
+}
+
+fn sanitize_deformer_id(model: &Model, base_id: &str) -> String {
+    let clean: String = base_id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' })
+        .collect();
+    let trimmed = clean.trim_matches('_');
+    let stem = if trimmed.is_empty() { "def" } else { trimmed };
+    let mut candidate = format!("CustomNoFade_{stem}");
+    if candidate.len() > 56 {
+        candidate.truncate(56);
+    }
+    let mut n = 1usize;
+    while model.deformers.iter().any(|d| d.id == candidate) {
+        let suffix = format!("_{n}");
+        let max_base = 56usize.saturating_sub(suffix.len());
+        let mut c = format!("CustomNoFade_{stem}");
+        if c.len() > max_base {
+            c.truncate(max_base);
+        }
+        candidate = format!("{c}{suffix}");
+        n += 1;
+    }
+    candidate
+}
+
+/// Ensures `start_def` and all of its ancestors have constant full opacity (1.0)
+/// for custom costume meshes by cloning only the fading/hidden suffix of the chain
+/// into motion-only shadow deformers appended in root-to-leaf order.
+/// Original deformers and original model meshes are left completely untouched.
+fn ensure_no_fade_deformer_chain(
+    model: &mut Model,
+    start_def: usize,
+    custom_part_idx: u32,
+    cache: &mut HashMap<usize, usize>,
+) -> usize {
+    if start_def >= model.deformers.len() {
+        return start_def;
+    }
+    let mut chain: Vec<usize> = Vec::new();
+    let mut cur = Some(start_def);
+    let mut hops = 0usize;
+    while let Some(di) = cur
+        && hops <= model.deformers.len()
+    {
+        chain.push(di);
+        cur = model
+            .deformers
+            .get(di)
+            .and_then(|d| d.parent_deformer.map(|p| p as usize));
+        hops += 1;
+    }
+    chain.reverse();
+
+    let first_fading_pos = chain.iter().position(|&di| {
+        model
+            .deformers
+            .get(di)
+            .is_some_and(deformer_has_hidden_or_varying_opacity)
+    });
+    let Some(start_clone_pos) = first_fading_pos else {
+        return start_def;
+    };
+
+    let mut parent_for_next: Option<u32> = if start_clone_pos > 0 {
+        chain.get(start_clone_pos - 1).map(|&p| p as u32)
+    } else {
+        None
+    };
+
+    for &orig_di in chain.iter().skip(start_clone_pos) {
+        if let Some(&cached_di) = cache.get(&orig_di) {
+            parent_for_next = Some(cached_di as u32);
+            continue;
+        }
+        let Some(orig_def) = model.deformers.get(orig_di).cloned() else {
+            break;
+        };
+        let mut cloned = orig_def;
+        cloned.id = sanitize_deformer_id(model, &cloned.id);
+        cloned.parent_part = Some(custom_part_idx);
+        cloned.parent_deformer = parent_for_next;
+        cloned.visible = true;
+        cloned.enabled = true;
+        match &mut cloned.kind {
+            DeformerKind::Warp(w) => w.opacities.fill(1.0),
+            DeformerKind::Rotation(r) => r.opacities.fill(1.0),
+            DeformerKind::Bone(b) => b.rotation.opacities.fill(1.0),
+        }
+        for bs in &mut cloned.blend_shapes {
+            bs.opacities.clear();
+        }
+        let new_di = model.deformers.len();
+        model.deformers.push(cloned);
+        cache.insert(orig_di, new_di);
+        parent_for_next = Some(new_di as u32);
+    }
+
+    parent_for_next.map_or(start_def, |p| p as usize)
+}
+
 struct BakedArmMesh {
     parent_deformer: Option<usize>,
     binding: Binding,
@@ -3937,6 +4055,7 @@ pub fn build_modified_model(
         .unwrap_or_else(|| create_rest_puppet(&model));
 
     let mut custom_rest_orders: HashMap<usize, i32> = HashMap::new();
+    let mut no_fade_def_cache: HashMap<usize, usize> = HashMap::new();
 
     for (order_idx, (item, placement)) in
         active_items.iter().zip(packed.placements.iter()).enumerate()
@@ -4209,6 +4328,24 @@ pub fn build_modified_model(
                 &project.hidden_part_ids,
             );
             apply_hide_on_motion(orig, &mut model, new_mesh_idx, item);
+        }
+
+        if let Some(orig_pd) = model
+            .art_meshes
+            .get(new_mesh_idx)
+            .and_then(|m| m.parent_deformer)
+        {
+            let safe_pd = ensure_no_fade_deformer_chain(
+                &mut model,
+                orig_pd as usize,
+                custom_part_idx,
+                &mut no_fade_def_cache,
+            );
+            if safe_pd != orig_pd as usize
+                && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
+            {
+                mesh_mut.parent_deformer = Some(safe_pd as u32);
+            }
         }
 
         custom_rest_orders.insert(new_mesh_idx, effective_rest_order.round() as i32);

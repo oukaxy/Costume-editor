@@ -3881,3 +3881,260 @@ fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
         "Distal forearm must keep full arm rotation (disp={arm_disp:.2}, rigid={arm_rigid_disp:.2})"
     );
 }
+
+#[test]
+fn custom_arm_sleeve_ignores_fading_parent_deformer_opacity() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Deformer, DeformerKind, Part, RotationData};
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        width: 1000.0,
+        height: 1000.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        pixels_per_unit: 1.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_L_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_L_ROTATE".into(),
+        min: -20.0,
+        max: 90.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_L_POSE".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartArmL".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    // Ancestor shoulder deformer fades 1.0 -> 0.5 -> 0.0 on PARAM_ARM_L_POSE
+    // while still rotating on PARAM_SHOULDER_L_ROTATE.
+    model.deformers.push(Deformer {
+        id: "DeformerShoulderL".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![
+                BindingAxis {
+                    parameter: 0,
+                    keys: vec![-30.0, 0.0, 30.0],
+                },
+                BindingAxis {
+                    parameter: 2,
+                    keys: vec![0.0, 0.5, 1.0],
+                },
+            ],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![
+                1.0, 1.0, 1.0, // pose = 0.0
+                0.5, 0.5, 0.5, // pose = 0.5
+                0.0, 0.0, 0.0, // pose = 1.0
+            ],
+            angles: vec![
+                -30.0, 0.0, 30.0,
+                -30.0, 0.0, 30.0,
+                -30.0, 0.0, 30.0,
+            ],
+            origins_x: vec![100.0; 9],
+            origins_y: vec![0.0; 9],
+            scales: vec![1.0; 9],
+            reflect_x: vec![false; 9],
+            reflect_y: vec![false; 9],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "DeformerElbowL".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 1,
+                keys: vec![-20.0, 0.0, 90.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-20.0, 0.0, 90.0],
+            origins_x: vec![0.0; 3],
+            origins_y: vec![-160.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "BaseArmL".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![400.0],
+        positions: vec![-10.0, 0.0, 10.0, 0.0, 0.0, -160.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize base moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert(
+        "sleeve_l_mirror".into(),
+        (100u32, 300u32, vec![255u8; 100 * 300 * 4]),
+    );
+
+    let project = CostumeProject {
+        id: "no_fade_def_test".into(),
+        name: "No Fade Deformer Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "sleeve_l_mirror".into(),
+            name: "Kostum - Lengan Kiri Layar (Cermin)".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 100.0,
+                center_y: -150.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::ArmL,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Standard,
+            draw_order_anchor: DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: true,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build no-fade deformer model");
+    let sleeve_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export no-fade moc3");
+    let reparsed = from_moc3(&exported).expect("reparse no-fade moc3");
+
+    let opacity_of = |p: &ayatsuri_core::Puppet, mi: usize| -> f32 {
+        p.drawables()
+            .find(|d| d.mesh == mi)
+            .map(|d| d.opacity)
+            .unwrap_or(0.0)
+    };
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 0.0);
+    puppet.set_value(2, 0.0);
+    puppet.update();
+    let rest_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+    assert!(opacity_of(&puppet, 0) > 0.99, "base arm visible at rest");
+    assert!(opacity_of(&puppet, sleeve_idx) > 0.99, "custom sleeve visible at rest");
+
+    // Mid-transition: original deformer fades to 0.5, custom sleeve must stay solid 1.0.
+    puppet.set_value(2, 0.5);
+    puppet.update();
+    assert!(
+        (opacity_of(&puppet, 0) - 0.5).abs() < 0.05,
+        "original arm keeps its own fade"
+    );
+    assert!(
+        opacity_of(&puppet, sleeve_idx) > 0.99,
+        "custom sleeve must NOT inherit mid-motion semi-transparency, got {}",
+        opacity_of(&puppet, sleeve_idx)
+    );
+
+    // End of motion: original deformer hits 0.0, custom sleeve must still stay solid 1.0 and follow rotation.
+    puppet.set_value(0, 25.0);
+    puppet.set_value(2, 1.0);
+    puppet.update();
+    assert!(
+        opacity_of(&puppet, 0) < 0.05,
+        "original arm remains hidden at pose=1.0"
+    );
+    assert!(
+        opacity_of(&puppet, sleeve_idx) > 0.99,
+        "custom sleeve must NOT disappear when Follow Visibility and Hide On Motion are off, got {}",
+        opacity_of(&puppet, sleeve_idx)
+    );
+    let posed_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+    let (low_vi, _) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a[1].total_cmp(&b[1]))
+        .unwrap();
+    let disp = (posed_pos[low_vi * 2] - rest_pos[low_vi * 2])
+        .hypot(posed_pos[low_vi * 2 + 1] - rest_pos[low_vi * 2 + 1]);
+    assert!(
+        disp > 30.0,
+        "custom sleeve must still follow arm rotation via shadow deformer, got disp={disp:.2}"
+    );
+}
+
