@@ -1572,9 +1572,10 @@ fn apply_follow_visibility(
     }
 }
 
-/// Converts wide linear ramps between 0 and 1 (e.g. `[0, 1] -> [1, 0]`) into a crisp step
-/// around the midpoint so binary arm/pose visibility switches never linger semi-transparent
-/// or flicker ghosting mid-motion. Partial-opacity effects (e.g. `0 -> 0.5`) stay untouched.
+/// Converts wide linear ramps between 0 and 1 (including multi-point samples such as
+/// `[0, 0.5, 1] -> [1, 0.5, 0]`) into crisp steps around every `0.5` crossing so binary
+/// arm/pose visibility switches never linger semi-transparent or flicker ghosting mid-motion.
+/// Partial-opacity effects (e.g. `0 -> 0.5`) stay untouched.
 fn sharpen_binary_opacity_curve(keys: Vec<f32>, ops: Vec<f32>) -> (Vec<f32>, Vec<f32>) {
     let n = keys.len();
     if n < 2 || ops.len() != n {
@@ -1589,46 +1590,89 @@ fn sharpen_binary_opacity_curve(keys: Vec<f32>, ops: Vec<f32>) -> (Vec<f32>, Vec
     if mn > 0.05 || mx < 0.95 {
         return (keys, ops);
     }
+    let (Some(&min_k), Some(&max_k)) = (keys.first(), keys.last()) else {
+        return (keys, ops);
+    };
+    let span = max_k - min_k;
+    if !span.is_finite() || span <= 1e-3 {
+        return (keys, ops);
+    }
+    let snap = (span * 0.02).max(1e-3);
+    let eps = span * 1e-4;
 
-    let mut out_keys: Vec<f32> = Vec::with_capacity(n * 2);
-    let mut out_ops: Vec<f32> = Vec::with_capacity(n * 2);
-    let snap_val = |v: f32| -> f32 {
-        if v <= 0.05 {
-            0.0
-        } else if v >= 0.95 {
-            1.0
-        } else {
-            v.clamp(0.0, 1.0)
-        }
+    let first_state = if ops.first().copied().unwrap_or(0.0) >= 0.5 {
+        1.0f32
+    } else {
+        0.0f32
+    };
+    let last_state = if ops.last().copied().unwrap_or(0.0) >= 0.5 {
+        1.0f32
+    } else {
+        0.0f32
     };
 
-    for i in 0..n {
-        let (Some(&k0), Some(&v0_raw)) = (keys.get(i), ops.get(i)) else {
+    let mut raw: Vec<(f32, f32)> = Vec::with_capacity(8);
+    raw.push((min_k, first_state));
+
+    for i in 0..(n - 1) {
+        let (Some(&k0), Some(&v0), Some(&k1), Some(&v1)) =
+            (keys.get(i), ops.get(i), keys.get(i + 1), ops.get(i + 1))
+        else {
             continue;
         };
-        let v0 = snap_val(v0_raw);
-        out_keys.push(k0);
-        out_ops.push(v0);
-
-        if let (Some(&k1), Some(&v1_raw)) = (keys.get(i + 1), ops.get(i + 1)) {
-            let v1 = snap_val(v1_raw);
-            let gap = k1 - k0;
-            let is_binary_flip = (v0 >= 0.99 && v1 <= 0.01) || (v0 <= 0.01 && v1 >= 0.99);
-            if is_binary_flip && gap > 1e-3 && out_keys.len() + 2 <= 12 {
-                let mid = 0.5 * (k0 + k1);
-                let snap = (gap * 0.02).max(gap * 0.005).min(gap * 0.15);
-                let k_lo = mid - snap;
-                let k_hi = mid + snap;
-                if k_lo > k0 + 1e-4 && k_hi < k1 - 1e-4 && k_hi > k_lo + 1e-4 {
-                    out_keys.push(k_lo);
-                    out_ops.push(v0);
-                    out_keys.push(k_hi);
-                    out_ops.push(v1);
-                }
+        let d0 = v0 - 0.5;
+        let d1 = v1 - 0.5;
+        if (d0 < -1e-4 && d1 > 1e-4) || (d0 > 1e-4 && d1 < -1e-4) {
+            let denom = v1 - v0;
+            if denom.abs() > 1e-5 {
+                let t = ((0.5 - v0) / denom).clamp(0.0, 1.0);
+                let k_cross = k0 + t * (k1 - k0);
+                let s0 = if v0 >= 0.5 { 1.0 } else { 0.0 };
+                let s1 = if v1 >= 0.5 { 1.0 } else { 0.0 };
+                let k_lo = (k_cross - snap).clamp(min_k, max_k);
+                let k_hi = (k_cross + snap).clamp(min_k, max_k);
+                raw.push((k_lo, s0));
+                raw.push((k_hi, s1));
             }
+        } else if d1.abs() <= 1e-4
+            && let (Some(&prev_v), Some(&next_v)) = (ops.get(i), ops.get(i + 2))
+            && (prev_v - 0.5).abs() > 1e-4
+            && (next_v - 0.5).abs() > 1e-4
+            && (prev_v >= 0.5) != (next_v >= 0.5)
+        {
+            let s0 = if prev_v >= 0.5 { 1.0 } else { 0.0 };
+            let s1 = if next_v >= 0.5 { 1.0 } else { 0.0 };
+            let k_lo = (k1 - snap).clamp(min_k, max_k);
+            let k_hi = (k1 + snap).clamp(min_k, max_k);
+            raw.push((k_lo, s0));
+            raw.push((k_hi, s1));
         }
     }
 
+    raw.push((max_k, last_state));
+    raw.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut out_keys: Vec<f32> = Vec::with_capacity(raw.len());
+    let mut out_ops: Vec<f32> = Vec::with_capacity(raw.len());
+    for (k, op) in raw {
+        if let (Some(&lk), Some(lop)) = (out_keys.last(), out_ops.last_mut())
+            && (k - lk).abs() <= eps
+        {
+            *lop = op;
+            continue;
+        }
+        out_keys.push(k);
+        out_ops.push(op);
+    }
+
+    if out_keys.len() < 2 || out_keys.len() > 12 {
+        return (keys, ops);
+    }
+    let has_vis = out_ops.iter().any(|&v| v > 0.5);
+    let has_hid = out_ops.iter().any(|&v| v < 0.5);
+    if !has_vis || !has_hid {
+        return (keys, ops);
+    }
     (out_keys, out_ops)
 }
 
