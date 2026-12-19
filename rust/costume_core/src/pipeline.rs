@@ -175,6 +175,212 @@ fn move_mesh_before_beside_in_draw_groups(model: &mut Model, new_mesh_idx: usize
     }
 }
 
+fn build_draw_group_parents(model: &Model) -> Vec<Option<usize>> {
+    let mut parent_group: Vec<Option<usize>> = vec![None; model.draw_groups.len()];
+    for (gi, g) in model.draw_groups.iter().enumerate() {
+        for it in &g.items {
+            if let Some(cg) = it.child_group
+                && let Some(slot) = parent_group.get_mut(cg as usize)
+            {
+                *slot = Some(gi);
+            }
+        }
+    }
+    parent_group
+}
+
+fn ensure_mesh_in_root_draw_group(model: &mut Model, new_mesh_idx: usize) {
+    if model.draw_groups.is_empty() {
+        return;
+    }
+    let parents = build_draw_group_parents(model);
+    let Some(root_gi) = parents.iter().position(Option::is_none) else {
+        return;
+    };
+    let Some((src_gi, src_pos)) = find_mesh_draw_group_pos(model, new_mesh_idx) else {
+        return;
+    };
+    if src_gi == root_gi {
+        return;
+    }
+    let Some(moved) = model
+        .draw_groups
+        .get_mut(src_gi)
+        .and_then(|g| (src_pos < g.items.len()).then(|| g.items.remove(src_pos)))
+    else {
+        return;
+    };
+
+    let mut hit_root = false;
+    let mut cur = Some(src_gi);
+    let mut hops = 0usize;
+    while let Some(gi) = cur
+        && hops <= parents.len()
+    {
+        if gi == root_gi {
+            hit_root = true;
+            break;
+        }
+        if let Some(g) = model.draw_groups.get_mut(gi) {
+            g.total = g.total.saturating_sub(1);
+        }
+        cur = parents.get(gi).copied().flatten();
+        hops += 1;
+    }
+
+    if let Some(root) = model.draw_groups.get_mut(root_gi) {
+        root.items.push(moved);
+        if !hit_root {
+            root.total = root.total.saturating_add(1);
+        }
+    }
+}
+
+fn move_mesh_after_custom_siblings_in_draw_groups(
+    model: &mut Model,
+    new_mesh_idx: usize,
+    beside_id: &str,
+    custom_part_idx: u32,
+    new_rest_order: i32,
+    custom_rest_orders: &HashMap<usize, i32>,
+) {
+    let Some(beside_idx) = model.art_meshes.iter().position(|m| m.id == beside_id) else {
+        return;
+    };
+    let new_obj = new_mesh_idx as u32;
+    let beside_obj = beside_idx as u32;
+    for g in &mut model.draw_groups {
+        let new_pos = g
+            .items
+            .iter()
+            .position(|it| !it.part && it.object == new_obj);
+        let beside_pos = g
+            .items
+            .iter()
+            .position(|it| !it.part && it.object == beside_obj);
+        if let (Some(np), Some(bp)) = (new_pos, beside_pos)
+            && np == bp + 1
+        {
+            let mut dest = np + 1;
+            while let Some(it) = g.items.get(dest) {
+                if it.part {
+                    break;
+                }
+                let mi = it.object as usize;
+                let is_custom = model
+                    .art_meshes
+                    .get(mi)
+                    .is_some_and(|m| m.parent_part == Some(custom_part_idx));
+                let same_order = custom_rest_orders
+                    .get(&mi)
+                    .copied()
+                    .is_some_and(|o| o == new_rest_order);
+                if is_custom && same_order {
+                    dest += 1;
+                } else {
+                    break;
+                }
+            }
+            if dest > np + 1 && np < g.items.len() {
+                let item = g.items.remove(np);
+                let target = (dest - 1).min(g.items.len());
+                g.items.insert(target, item);
+            }
+            break;
+        }
+    }
+}
+
+fn is_non_arm_before_arm_part(orig_model: &Model, item: &CostumeItem) -> bool {
+    let is_custom_def = item
+        .target_deformer_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty());
+    if is_custom_def || matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
+        return false;
+    }
+    if item.draw_order_anchor.side != DrawAnchorSide::Before {
+        return false;
+    }
+    let Some(part_id) = item.draw_order_anchor.part_id.as_deref() else {
+        return false;
+    };
+    if !orig_model.parts.iter().any(|p| p.id == part_id) {
+        return false;
+    }
+    let norm = normalize_id(part_id);
+    matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true)
+}
+
+fn hoist_mesh_before_arm_part_if_grouped(
+    model: &mut Model,
+    rest_puppet: &Puppet,
+    new_mesh_idx: usize,
+    arm_part_id: &str,
+) -> Option<f32> {
+    if model.draw_groups.is_empty() {
+        return None;
+    }
+    let arm_part_idx = model.parts.iter().position(|p| p.id == arm_part_id)?;
+    let arm_obj = arm_part_idx as u32;
+    let parents = build_draw_group_parents(model);
+    let (src_gi, src_pos) = find_mesh_draw_group_pos(model, new_mesh_idx)?;
+
+    let mut cur_child = src_gi;
+    let mut target_parent: Option<(usize, usize)> = None;
+    let mut decrement_groups: Vec<usize> = Vec::new();
+    let mut hops = 0usize;
+    while hops <= parents.len() {
+        let Some(pgi) = parents.get(cur_child).copied().flatten() else {
+            break;
+        };
+        decrement_groups.push(cur_child);
+        if let Some(part_pos) = model.draw_groups.get(pgi).and_then(|g| {
+            g.items
+                .iter()
+                .position(|it| it.part && it.object == arm_obj && it.child_group == Some(cur_child as u32))
+        }) {
+            target_parent = Some((pgi, part_pos));
+            break;
+        }
+        cur_child = pgi;
+        hops += 1;
+    }
+
+    let (pgi, part_pos) = target_parent?;
+    let moved = model
+        .draw_groups
+        .get_mut(src_gi)
+        .and_then(|g| (src_pos < g.items.len()).then(|| g.items.remove(src_pos)))?;
+
+    for dgi in decrement_groups {
+        if let Some(g) = model.draw_groups.get_mut(dgi) {
+            g.total = g.total.saturating_sub(1);
+        }
+    }
+
+    if let Some(pg) = model.draw_groups.get_mut(pgi) {
+        let insert_at = part_pos.min(pg.items.len());
+        pg.items.insert(insert_at, moved);
+    }
+
+    let arm_rest_order = if arm_part_idx < rest_puppet.model().parts.len() {
+        rest_puppet.part_draw_order_value(arm_part_idx)
+    } else {
+        model
+            .parts
+            .get(arm_part_idx)
+            .and_then(|p| p.draw_orders.first().copied())
+            .unwrap_or(500.0)
+    }
+    .clamp(0.0, 1000.0);
+
+    if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
+        mesh_mut.draw_orders = vec![arm_rest_order];
+    }
+    Some(arm_rest_order)
+}
+
 fn resolve_draw_order_and_beside(
     model: &Model,
     rest_puppet: &Puppet,
@@ -516,8 +722,11 @@ fn collect_dynamic_order_ref_meshes(
         }
     }
 
-    // Priority C: Items anchored to a specific part follow dynamic draw-order on that part.
+    // Priority C: Items anchored to a specific part follow dynamic draw-order on that part,
+    // except non-arm items (e.g. Body accessories/bags) anchored BEFORE an arm part so they
+    // stay in front of the torso instead of disappearing behind the shirt when the arm swings back.
     if item.draw_order_anchor.side != DrawAnchorSide::Exact
+        && !is_non_arm_before_arm_part(orig_model, item)
         && let Some(part_id) = item.draw_order_anchor.part_id.as_deref()
         && let Some(part_idx) = orig_model.parts.iter().position(|p| p.id == part_id)
     {
@@ -3427,6 +3636,8 @@ pub fn build_modified_model(
         .map(create_rest_puppet)
         .unwrap_or_else(|| create_rest_puppet(&model));
 
+    let mut custom_rest_orders: HashMap<usize, i32> = HashMap::new();
+
     for (order_idx, (item, placement)) in
         active_items.iter().zip(packed.placements.iter()).enumerate()
     {
@@ -3640,16 +3851,39 @@ pub fn build_modified_model(
         };
 
         let new_mesh_idx = edit::insert_art_mesh(&mut model, art_mesh, None, beside.as_deref());
+        let mut effective_rest_order = draw_order;
         if resolved_order.insert_before_beside
             && let Some(beside_id) = beside.as_deref()
         {
             move_mesh_before_beside_in_draw_groups(&mut model, new_mesh_idx, beside_id);
+        } else if let Some(beside_id) = beside.as_deref() {
+            move_mesh_after_custom_siblings_in_draw_groups(
+                &mut model,
+                new_mesh_idx,
+                beside_id,
+                custom_part_idx,
+                draw_order.round() as i32,
+                &custom_rest_orders,
+            );
+        } else {
+            ensure_mesh_in_root_draw_group(&mut model, new_mesh_idx);
         }
         if let Some(def_idx) = post_parent_deformer {
             edit::set_parent(&mut model, Child::Mesh(new_mesh_idx), Some(def_idx));
         }
 
         if let Some(orig) = orig_model.as_ref() {
+            if is_non_arm_before_arm_part(orig, item)
+                && let Some(arm_part_id) = item.draw_order_anchor.part_id.as_deref()
+                && let Some(hoisted_order) = hoist_mesh_before_arm_part_if_grouped(
+                    &mut model,
+                    &rest_puppet,
+                    new_mesh_idx,
+                    arm_part_id,
+                )
+            {
+                effective_rest_order = hoisted_order;
+            }
             let ref_meshes = collect_dynamic_order_ref_meshes(orig, item, post_parent_deformer);
             let prefer_behind_ref = item.draw_order_anchor.side == DrawAnchorSide::Before
                 && item.draw_order_anchor.part_id.as_deref().is_some_and(|pid| {
@@ -3660,7 +3894,7 @@ pub fn build_modified_model(
                 orig,
                 &rest_puppet,
                 &ref_meshes,
-                draw_order,
+                effective_rest_order,
                 prefer_behind_ref,
                 resolved_order.anchored_to_mesh,
             ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
@@ -3676,6 +3910,8 @@ pub fn build_modified_model(
             );
             apply_hide_on_motion(orig, &mut model, new_mesh_idx, item);
         }
+
+        custom_rest_orders.insert(new_mesh_idx, effective_rest_order.round() as i32);
 
         if let Some(m) = model.art_meshes.get(new_mesh_idx) {
             for &ord in &m.draw_orders {

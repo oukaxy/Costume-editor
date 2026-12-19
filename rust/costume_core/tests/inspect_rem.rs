@@ -3280,6 +3280,340 @@ fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_mo
     assert!(draw_opacity(&mut puppet, bag_idx) < 0.01);
 }
 
+#[test]
+fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynamic_arm() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, DrawGroup, DrawItem,
+        Model, Parameter, Part, RotationData,
+    };
+    use ayatsuri_import::from_moc3;
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode,
+        ItemTransform, MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 300.0,
+        origin_y: 300.0,
+        width: 600.0,
+        height: 600.0,
+    };
+    // Param 0: dynamic arm order (0 = front, 1 = behind back)
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ORDER".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    // Part 0: UpperBody (group 1)
+    model.parts.push(Part {
+        id: "PartUpperBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    // Part 1: ArmR (group 2) - dynamically drops from 500 -> 160 when PARAM_ARM_R_ORDER = 1
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        draw_orders: vec![500.0, 160.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    // Root deformer
+    model.deformers.push(Deformer {
+        id: "BodyRoot".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0],
+            angles: vec![0.0],
+            origins_x: vec![0.0],
+            origins_y: vec![0.0],
+            scales: vec![1.0],
+            reflect_x: vec![false],
+            reflect_y: vec![false],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    // Mesh 0: original torso inside PartUpperBody (order 420)
+    model.art_meshes.push(ArtMesh {
+        id: "BodyMesh".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-100.0, -100.0, 100.0, -100.0, 0.0, 100.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    // Mesh 1: arm inside PartArmR (520 -> 160)
+    model.art_meshes.push(ArtMesh {
+        id: "ArmRMesh".into(),
+        parent_part: Some(1),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        opacities: vec![1.0, 1.0],
+        draw_orders: vec![520.0, 160.0],
+        positions: vec![-80.0, -80.0, 80.0, -80.0, 0.0, 80.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    model.draw_groups = vec![
+        DrawGroup {
+            total: 2,
+            min_order: 160,
+            max_order: 520,
+            items: vec![
+                DrawItem {
+                    part: true,
+                    object: 0,
+                    child_group: Some(1),
+                },
+                DrawItem {
+                    part: true,
+                    object: 1,
+                    child_group: Some(2),
+                },
+            ],
+        },
+        DrawGroup {
+            total: 1,
+            min_order: 420,
+            max_order: 420,
+            items: vec![DrawItem {
+                part: false,
+                object: 0,
+                child_group: None,
+            }],
+        },
+        DrawGroup {
+            total: 1,
+            min_order: 160,
+            max_order: 520,
+            items: vec![DrawItem {
+                part: false,
+                object: 1,
+                child_group: None,
+            }],
+        },
+    ];
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export grouped base moc3");
+
+    let make_item = |id: &str, name: &str, anchor: DrawOrderAnchor| CostumeItem {
+        id: id.into(),
+        name: name.into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: ItemTransform {
+            center_x: 0.0,
+            center_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+        },
+        attach_target: AttachTarget::Body,
+        target_deformer_id: None,
+        mesh_preset: MeshPreset::Light,
+        draw_order_anchor: anchor,
+        opacity: 1.0,
+        blend_mode: ItemBlendMode::Normal,
+        mirror_x: false,
+        follow_visibility_id: None,
+        invert_follow_visibility: false,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
+    };
+
+    let mut rgba_map = HashMap::new();
+    for id in ["blouse", "bag_after_body", "bag_before_arm", "bag_exact_front"] {
+        rgba_map.insert(id.into(), (24u32, 24u32, vec![255u8; 24 * 24 * 4]));
+    }
+
+    let project = CostumeProject {
+        id: "p_grouped_bag".into(),
+        name: "Grouped Bag".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: Vec::new(),
+        hidden_mesh_ids: Vec::new(),
+        custom_items: vec![
+            // Item 0: blouse (AFTER PartUpperBody)
+            make_item(
+                "blouse",
+                "Kostum - Badan Atas",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartUpperBody".into()),
+                    value: 435.0,
+                },
+            ),
+            // Item 1: bag strap sharing AFTER PartUpperBody -> MUST draw IN FRONT of blouse!
+            make_item(
+                "bag_after_body",
+                "Tas Dpn Badan",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartUpperBody".into()),
+                    value: 435.0,
+                },
+            ),
+            // Item 2: bag strap (Body) anchored BEFORE PartArmR -> MUST stay in front of blouse even when arm swings back!
+            make_item(
+                "bag_before_arm",
+                "Tas Blkg Lengan",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::Before,
+                    part_id: Some("PartArmR".into()),
+                    value: 500.0,
+                },
+            ),
+            // Item 3: EXACT 950 -> MUST live in root draw group and draw on top of everything!
+            make_item(
+                "bag_exact_front",
+                "Tas Paling Dpn",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::Exact,
+                    part_id: None,
+                    value: 950.0,
+                },
+            ),
+        ],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build grouped bag model");
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export grouped bag moc3");
+    let reparsed = from_moc3(&exported).expect("reparse grouped bag moc3");
+
+    let mesh_pos = |name: &str| -> usize {
+        reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id == name)
+            .expect("mesh present")
+    };
+    let body_idx = mesh_pos("BodyMesh");
+    let arm_idx = mesh_pos("ArmRMesh");
+    let blouse_idx = mesh_pos("ArtMesh_blouse");
+    let bag_after_idx = mesh_pos("ArtMesh_bag_after_body");
+    let bag_before_arm_idx = mesh_pos("ArtMesh_bag_before_arm");
+    let bag_exact_idx = mesh_pos("ArtMesh_bag_exact_front");
+
+    // Verify bag_exact_front was placed in the root draw group (group 0)
+    assert!(
+        reparsed
+            .draw_groups
+            .first()
+            .is_some_and(|g| g.items.iter().any(|it| !it.part && it.object == bag_exact_idx as u32)),
+        "EXACT item must be placed in root draw group"
+    );
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let draw_pos = |p: &ayatsuri_core::Puppet, idx: usize| -> usize {
+        p.drawables().position(|d| d.mesh == idx).expect("drawable visible")
+    };
+
+    // Pose 1: Rest / Kaget (PARAM_ARM_R_ORDER = 0.0, arm in front)
+    puppet.set_value(0, 0.0);
+    puppet.update();
+    assert!(draw_pos(&puppet, blouse_idx) > draw_pos(&puppet, body_idx));
+    assert!(
+        draw_pos(&puppet, bag_after_idx) > draw_pos(&puppet, blouse_idx),
+        "later AFTER PartUpperBody item must draw in front of blouse"
+    );
+    assert!(
+        draw_pos(&puppet, bag_before_arm_idx) > draw_pos(&puppet, blouse_idx),
+        "BEFORE PartArmR body item must draw in front of blouse at rest"
+    );
+    assert!(
+        draw_pos(&puppet, bag_before_arm_idx) < draw_pos(&puppet, arm_idx),
+        "BEFORE PartArmR body item must draw behind front arm at rest"
+    );
+    assert!(draw_pos(&puppet, bag_exact_idx) > draw_pos(&puppet, arm_idx));
+
+    // Pose 2: Marah (PARAM_ARM_R_ORDER = 1.0, arm behind back)
+    puppet.set_value(0, 1.0);
+    puppet.update();
+    assert!(draw_pos(&puppet, arm_idx) < draw_pos(&puppet, body_idx));
+    assert!(
+        draw_pos(&puppet, bag_after_idx) > draw_pos(&puppet, blouse_idx),
+        "AFTER PartUpperBody bag must remain in front of blouse in back-arm pose"
+    );
+    assert!(
+        draw_pos(&puppet, bag_before_arm_idx) > draw_pos(&puppet, blouse_idx),
+        "BEFORE PartArmR body bag must stay in front of blouse when arm goes behind back"
+    );
+    assert!(
+        draw_pos(&puppet, bag_before_arm_idx) > draw_pos(&puppet, arm_idx),
+        "BEFORE PartArmR body bag must stay in front of back-arm"
+    );
+    assert!(draw_pos(&puppet, bag_exact_idx) > draw_pos(&puppet, bag_before_arm_idx));
+}
+
 
 
 
