@@ -929,7 +929,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun pairAccessoryBackLayer(itemId: String) {
         val current = _uiState.value.activeProject ?: return
         val source = current.customItems.find { it.id == itemId } ?: return
-        val summary = _uiState.value.summary
+        val summary = _uiState.value.modelSummary
         val newBackId = UUID.randomUUID().toString().take(8)
         val (frontItem, backItem) = createAccessoryBackLayerPair(source, summary, newBackId)
         mutateProject { proj ->
