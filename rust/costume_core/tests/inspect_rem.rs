@@ -3411,7 +3411,10 @@ fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynam
         },
         opacities: vec![1.0, 1.0],
         draw_orders: vec![520.0, 160.0],
-        positions: vec![-80.0, -80.0, 80.0, -80.0, 0.0, 80.0],
+        positions: vec![
+            -80.0, -80.0, 80.0, -80.0, 0.0, 80.0,
+            -80.0, -80.0, 80.0, -80.0, 0.0, 80.0,
+        ],
         blend_shapes: Vec::new(),
         multiply: Vec::new(),
         screen: Vec::new(),
