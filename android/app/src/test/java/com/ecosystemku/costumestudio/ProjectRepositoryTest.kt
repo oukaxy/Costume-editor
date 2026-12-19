@@ -729,6 +729,9 @@ class ProjectRepositoryTest {
         )
         assertTrue(armWeights[30 * zw + 21] > 0.5f)
         assertEquals(0f, armWeights[9 * zw + 5], 0.0001f)
+        // Top shoulder-cap overlap into UPPER_BODY rounds off instead of creating a boxy corner
+        assertTrue(armWeights[10 * zw + 20] < armWeights[30 * zw + 21] * 0.2f)
+        assertTrue(armWeights[12 * zw + 20] < armWeights[30 * zw + 20])
 
         // Synthetic 80x120 full costume image with opaque pixels across y in 30..90, x in 10..70
         val srcW = 80

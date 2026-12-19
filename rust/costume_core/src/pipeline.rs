@@ -2226,6 +2226,7 @@ fn try_bake_arm_binding(
             world_points,
             &rest_in_top,
             &binding,
+            true,
         )
     } else {
         let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
@@ -2400,6 +2401,7 @@ fn bake_spherical_joint_skinning(
     world_points: &[(f32, f32)],
     rest_in_top: &[(f32, f32)],
     binding: &Binding,
+    anchor_proximal_shoulder: bool,
 ) -> Vec<f32> {
     let keyform_count = binding.keyform_count();
     let joint_count = active_joints.len();
@@ -2466,6 +2468,37 @@ fn bake_spherical_joint_skinning(
             .collect();
         vertex_rest_locals.push(locals);
     }
+
+    // Softly anchor sleeve vertices proximal to / above the shoulder pivot toward their
+    // rest position in `top_deformer` (torso) local space. Without this, high/square
+    // sleeve caps rotate *outward* like cardboard wings when the arm swings inward and
+    // open a gap at the shoulder seam. Bicep, elbow, forearm, and cuff stay 100% untouched.
+    let shoulder_hold_w: Vec<f32> = if anchor_proximal_shoulder
+        && joint_count >= 2
+        && let (Some(&(_, p_sh)), Some(&(_, p_el))) = (active_joints.first(), active_joints.get(1))
+    {
+        let ulen = seg_lens.first().copied().unwrap_or(1.0).max(1.0);
+        let ux = (p_el.0 - p_sh.0) / ulen;
+        let uy = (p_el.1 - p_sh.1) / ulen;
+        let fade_below = (ulen * 0.12).clamp(10.0, 30.0);
+        let pin_above = (ulen * 0.22).clamp(22.0, 60.0);
+        let band = (fade_below + pin_above).max(1.0);
+        world_points
+            .iter()
+            .map(|&wp| {
+                let along = (wp.0 - p_sh.0) * ux + (wp.1 - p_sh.1) * uy;
+                if along >= fade_below {
+                    0.0
+                } else {
+                    let s = ((fade_below - along) / band).clamp(0.0, 1.0);
+                    let smooth = s * s * s * (s * (s * 6.0 - 15.0) + 10.0);
+                    smooth * 0.85
+                }
+            })
+            .collect()
+    } else {
+        vec![0.0; world_points.len()]
+    };
 
     // Precompute rest-pose local basis probes per joint and pivot locations between adjacent joints.
     const PROBE_EPS: f32 = 16.0;
@@ -2680,7 +2713,16 @@ fn bake_spherical_joint_skinning(
                 }
             }
 
-            let final_p = cur_pos.unwrap_or(rest_v);
+            let skinned_p = cur_pos.unwrap_or(rest_v);
+            let hold_w = shoulder_hold_w.get(vi).copied().unwrap_or(0.0);
+            let final_p = if hold_w > 1e-6 && rest_v.0.is_finite() && rest_v.1.is_finite() {
+                (
+                    (1.0 - hold_w) * skinned_p.0 + hold_w * rest_v.0,
+                    (1.0 - hold_w) * skinned_p.1 + hold_w * rest_v.1,
+                )
+            } else {
+                skinned_p
+            };
             positions_flat.push(final_p.0);
             positions_flat.push(final_p.1);
         }
@@ -3428,6 +3470,7 @@ fn try_bake_leg_binding(
             world_points,
             &rest_in_top,
             &binding,
+            false,
         )
     } else {
         let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);

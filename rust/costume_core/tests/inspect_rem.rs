@@ -3617,11 +3617,226 @@ fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynam
     assert!(draw_pos(&puppet, bag_exact_idx) > draw_pos(&puppet, bag_before_arm_idx));
 }
 
+#[test]
+fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Canvas};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawOrderAnchor, ItemBlendMode, ItemTransform, MeshPreset,
+    };
 
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 300.0,
+        origin_y: 300.0,
+        width: 600.0,
+        height: 600.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_R_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ROTATE".into(),
+        min: -20.0,
+        max: 90.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
 
+    // Shoulder R at (-100, 0), Elbow R child at local (0, -160) -> world (-100, -160).
+    model.deformers.push(Deformer {
+        id: "DeformerShoulderR".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![-100.0; 3],
+            origins_y: vec![0.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "DeformerElbowR".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 1,
+                keys: vec![-20.0, 0.0, 90.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-20.0, 0.0, 90.0],
+            origins_x: vec![0.0; 3],
+            origins_y: vec![-160.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "BaseArmR".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(1),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![400.0],
+        positions: vec![-10.0, 0.0, 10.0, 0.0, 0.0, -160.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
 
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("serialize base moc3");
 
+    // Sleeve extends 60px ABOVE the shoulder pivot (y in -300..+60) like a boxy hoodie shoulder cap.
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert(
+        "cap_sleeve".into(),
+        (120u32, 360u32, vec![255u8; 120 * 360 * 4]),
+    );
 
+    let project = CostumeProject {
+        id: "shoulder_cap_anchor_test".into(),
+        name: "Shoulder Cap Anchor Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "cap_sleeve".into(),
+            name: "Cap Sleeve R".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -100.0,
+                center_y: -120.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::ArmR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Dense,
+            draw_order_anchor: DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
 
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build shoulder cap model");
+    let sleeve_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export shoulder cap moc3");
+    let reparsed = from_moc3(&exported).expect("reparse shoulder cap moc3");
 
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    let rest_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
 
+    // Rotate shoulder 30 deg with elbow straight.
+    puppet.set_value(0, 30.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    let posed_pos = puppet.mesh_geometry(sleeve_idx).unwrap().positions.to_vec();
+
+    let shoulder = (-100.0f32, 0.0f32);
+    let chord_factor = 2.0 * (15.0f32.to_radians()).sin();
+
+    // Pick a top outer shoulder-cap vertex extending well above y = 0.
+    let (cap_vi, cap_rest_r) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .filter(|(_, p)| p[1] > 45.0)
+        .max_by(|(_, a), (_, b)| a[1].total_cmp(&b[1]))
+        .map(|(i, p)| (i, (p[0] - shoulder.0).hypot(p[1] - shoulder.1)))
+        .expect("proximal shoulder cap vertex above pivot");
+    let cap_disp = (posed_pos[cap_vi * 2] - rest_pos[cap_vi * 2])
+        .hypot(posed_pos[cap_vi * 2 + 1] - rest_pos[cap_vi * 2 + 1]);
+    let cap_rigid_disp = cap_rest_r * chord_factor;
+    assert!(
+        cap_disp < cap_rigid_disp * 0.30,
+        "Proximal shoulder cap must stay anchored instead of flaring outward rigidly (disp={cap_disp:.2}, rigid={cap_rigid_disp:.2})"
+    );
+
+    // Pick a lower forearm vertex well below the shoulder pivot (y < -220).
+    let (arm_vi, arm_rest_r) = rest_pos
+        .chunks_exact(2)
+        .enumerate()
+        .filter(|(_, p)| p[1] < -220.0)
+        .min_by(|(_, a), (_, b)| a[1].total_cmp(&b[1]))
+        .map(|(i, p)| (i, (p[0] - shoulder.0).hypot(p[1] - shoulder.1)))
+        .expect("distal forearm vertex below elbow");
+    let arm_disp = (posed_pos[arm_vi * 2] - rest_pos[arm_vi * 2])
+        .hypot(posed_pos[arm_vi * 2 + 1] - rest_pos[arm_vi * 2 + 1]);
+    let arm_rigid_disp = arm_rest_r * chord_factor;
+    assert!(
+        arm_disp > arm_rigid_disp * 0.92,
+        "Distal forearm must keep full arm rotation (disp={arm_disp:.2}, rigid={arm_rigid_disp:.2})"
+    );
+}

@@ -14,6 +14,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class CostumeZone(
     val id: Byte,
@@ -241,6 +242,11 @@ fun buildZoneWeightMap(
         return weights
     }
 
+    val isArmZone = targetZoneId == CostumeZone.ARM_R.id || targetZoneId == CostumeZone.ARM_L.id
+    var seamMinY = zoneHeight
+    var seamMaxY = -1
+    var hasTorsoSeam = false
+
     val dist = IntArray(total) { -1 }
     val queue = IntArray(total)
     var qHead = 0
@@ -251,6 +257,20 @@ fun buildZoneWeightMap(
             dist[i] = 0
             weights[i] = 1f
             queue[qTail++] = i
+            if (isArmZone) {
+                val x = i % zoneWidth
+                val y = i / zoneWidth
+                val touchesUpperBody =
+                    (x > 0 && zoneGrid[i - 1] == CostumeZone.UPPER_BODY.id) ||
+                    (x + 1 < zoneWidth && zoneGrid[i + 1] == CostumeZone.UPPER_BODY.id) ||
+                    (y > 0 && zoneGrid[i - zoneWidth] == CostumeZone.UPPER_BODY.id) ||
+                    (y + 1 < zoneHeight && zoneGrid[i + zoneWidth] == CostumeZone.UPPER_BODY.id)
+                if (touchesUpperBody) {
+                    hasTorsoSeam = true
+                    if (y < seamMinY) seamMinY = y
+                    if (y > seamMaxY) seamMaxY = y
+                }
+            }
         }
     }
 
@@ -279,14 +299,46 @@ fun buildZoneWeightMap(
     }
 
     val fullBand = max(1f, overlapCells * 0.55f)
+    val applyShoulderCapRound = isArmZone && hasTorsoSeam && seamMaxY > seamMinY
+    val capHeight = if (applyShoulderCapRound) {
+        max(3f, (seamMaxY - seamMinY + 1).toFloat() * 0.28f)
+    } else {
+        0f
+    }
+
     for (i in 0 until total) {
         val d = dist[i]
         if (d > 0) {
-            weights[i] = if (d <= fullBand) {
+            val baseWeight = if (d <= fullBand) {
                 1f
             } else {
                 val t = (d - fullBand) / max(1f, (overlapCells + 1f) - fullBand)
                 (1f - t).coerceIn(0f, 1f)
+            }
+            if (applyShoulderCapRound && zoneGrid[i] == CostumeZone.UPPER_BODY.id) {
+                val y = i / zoneWidth
+                if (y < seamMinY + capHeight) {
+                    // Taper the top of the arm->torso overlap into a rounded quarter-ellipse
+                    // instead of expanding straight up into a boxy 90-degree shoulder corner.
+                    val tNorm = ((y - seamMinY).toFloat() / capHeight).coerceIn(0f, 1f)
+                    val oneMinus = 1f - tNorm
+                    val capFactor = sqrt((1f - oneMinus * oneMinus).coerceIn(0f, 1f))
+                    val effectiveFull = max(0f, fullBand * capFactor)
+                    val effectiveOuter = max(0.5f, (overlapCells + 1f) * capFactor)
+                    val rounded = when {
+                        d <= effectiveFull -> 1f
+                        d >= effectiveOuter -> 0f
+                        else -> {
+                            val tt = (d - effectiveFull) / max(0.5f, effectiveOuter - effectiveFull)
+                            (1f - tt).coerceIn(0f, 1f)
+                        }
+                    } * (0.35f + 0.65f * capFactor)
+                    weights[i] = min(baseWeight, rounded).coerceIn(0f, 1f)
+                } else {
+                    weights[i] = baseWeight
+                }
+            } else {
+                weights[i] = baseWeight
             }
         }
     }
