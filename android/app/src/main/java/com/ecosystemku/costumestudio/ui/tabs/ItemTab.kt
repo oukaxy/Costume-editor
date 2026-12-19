@@ -80,6 +80,7 @@ import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
+import com.ecosystemku.costumestudio.model.ParamInfo
 import com.ecosystemku.costumestudio.model.PartInfo
 import com.ecosystemku.costumestudio.ui.CopiedPlacement
 import com.ecosystemku.costumestudio.ui.friendlyDeformerKind
@@ -88,7 +89,6 @@ import com.ecosystemku.costumestudio.ui.friendlyMeshName
 import com.ecosystemku.costumestudio.ui.friendlyParamName
 import com.ecosystemku.costumestudio.ui.friendlyPartName
 import com.ecosystemku.costumestudio.ui.resolveBehindBodyAnchor
-import com.ecosystemku.costumestudio.ui.resolveFrontBodyBehindArmsAnchor
 
 internal data class LayerPreset(
     val id: String,
@@ -153,11 +153,6 @@ internal fun buildLayerPresets(
             } else {
                 DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
             }
-        ),
-        LayerPreset(
-            id = "front_body_behind_arms",
-            label = "Dpn Badan, Blkg Lgn",
-            anchor = resolveFrontBodyBehindArmsAnchor(partIds, parts, meshes)
         ),
         LayerPreset(
             id = "front_leg",
@@ -237,10 +232,12 @@ fun ItemTab(
     var anchorDialogItemId by remember { mutableStateOf<String?>(null) }
     var deformerDialogItemId by remember { mutableStateOf<String?>(null) }
     var visibilityDialogItemId by remember { mutableStateOf<String?>(null) }
+    var hideOnMotionDialogItemId by remember { mutableStateOf<String?>(null) }
     val parts = remember(summary) { summary?.parts.orEmpty() }
     val meshes = remember(summary) { summary?.meshes.orEmpty() }
     val partIds = remember(parts) { parts.map { it.id } }
     val deformers = remember(summary) { summary?.deformers.orEmpty() }
+    val parameters = remember(summary) { summary?.parameters.orEmpty() }
     val presets = remember(partIds, parts, meshes) { buildLayerPresets(partIds, parts, meshes) }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -310,6 +307,8 @@ fun ItemTab(
                         onOpenCustomAnchorPicker = { anchorDialogItemId = item.id },
                         onOpenVisibilityPicker = { visibilityDialogItemId = item.id },
                         hasVisibilityTargets = parts.isNotEmpty() || meshes.isNotEmpty(),
+                        onOpenHideOnMotionPicker = { hideOnMotionDialogItemId = item.id },
+                        hasMotionParams = parameters.isNotEmpty(),
                         onScaleStep = { factor ->
                             onUpdateItem(item.id) { cur ->
                                 val t = cur.transform
@@ -405,6 +404,258 @@ fun ItemTab(
             onDismiss = { visibilityDialogItemId = null }
         )
     }
+
+    val hideMotionTargetItem = project.customItems.find { it.id == hideOnMotionDialogItemId }
+    if (hideMotionTargetItem != null && parameters.isNotEmpty()) {
+        HideOnMotionPickerDialog(
+            currentParamIds = hideMotionTargetItem.hideOnMotionParamIds,
+            currentThreshold = hideMotionTargetItem.hideOnMotionThreshold,
+            parameters = parameters,
+            onSave = { paramIds, threshold ->
+                onUpdateItem(hideMotionTargetItem.id) {
+                    it.copy(
+                        hideOnMotionParamIds = paramIds,
+                        hideOnMotionThreshold = threshold
+                    )
+                }
+                hideOnMotionDialogItemId = null
+            },
+            onDismiss = { hideOnMotionDialogItemId = null }
+        )
+    }
+}
+
+internal fun detectHideOnMotionPresetParams(
+    parameters: List<ParamInfo>,
+    preset: String
+): List<String> {
+    fun hasSide(lower: String, side: Char): Boolean {
+        val compact = lower.replace(Regex("[^a-z0-9]"), "")
+        return when (side) {
+            'r' -> lower.contains("_r_") || lower.endsWith("_r") ||
+                compact.contains("shoulderr") || compact.contains("sholderr") ||
+                compact.contains("armr") || compact.contains("handr")
+            'l' -> lower.contains("_l_") || lower.endsWith("_l") ||
+                compact.contains("shoulderl") || compact.contains("sholderl") ||
+                compact.contains("arml") || compact.contains("handl")
+            else -> false
+        }
+    }
+
+    fun findParam(partToken: String, altToken: String?, side: Char): String? {
+        val candidates = parameters.filter { p ->
+            val lower = p.id.lowercase()
+            val matchesPart = partToken in lower || (altToken != null && altToken in lower)
+            matchesPart && hasSide(lower, side) && !lower.contains("order") && (p.max - p.min) > 1e-4f
+        }
+        return (candidates.firstOrNull { "rot" in it.id.lowercase() } ?: candidates.firstOrNull())?.id
+    }
+
+    val shoulderR = findParam("shoulder", "sholder", 'r')
+    val shoulderL = findParam("shoulder", "sholder", 'l')
+    val armR = findParam("arm", null, 'r')
+    val armL = findParam("arm", null, 'l')
+
+    return when (preset) {
+        "both_arms" -> listOfNotNull(shoulderR, shoulderL, armR, armL).distinct().take(4)
+        "arm_r" -> listOfNotNull(shoulderR, armR).distinct().take(4)
+        "arm_l" -> listOfNotNull(shoulderL, armL).distinct().take(4)
+        else -> emptyList()
+    }
+}
+
+@Composable
+private fun HideOnMotionPickerDialog(
+    currentParamIds: List<String>,
+    currentThreshold: Float,
+    parameters: List<ParamInfo>,
+    onSave: (List<String>, Float) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selected by remember(currentParamIds) { mutableStateOf(currentParamIds.take(4)) }
+    var threshold by remember(currentThreshold) { mutableFloatStateOf(currentThreshold) }
+    var category by remember { mutableStateOf("Lengan") }
+    var query by remember { mutableStateOf("") }
+
+    val bothPreset = remember(parameters) { detectHideOnMotionPresetParams(parameters, "both_arms") }
+    val armRPreset = remember(parameters) { detectHideOnMotionPresetParams(parameters, "arm_r") }
+    val armLPreset = remember(parameters) { detectHideOnMotionPresetParams(parameters, "arm_l") }
+
+    val filtered = remember(parameters, category, query) {
+        val q = query.trim().lowercase()
+        parameters.filter { p ->
+            val label = friendlyParamName(p.id)
+            val hay = "${p.id} $label".lowercase()
+            val matchesCat = when (category) {
+                "Lengan" -> listOf("arm", "shoulder", "sholder", "elbow", "hand", "wrist", "lengan", "bahu", "siku", "tangan").any { it in hay }
+                "Badan" -> listOf("body", "chest", "torso", "waist", "breath", "badan", "dada", "napas", "leher", "neck").any { it in hay }
+                "Kepala" -> listOf("angle", "head", "face", "eye", "mouth", "brow", "kepala", "wajah", "mata", "mulut").any { it in hay }
+                "Kaki" -> listOf("leg", "foot", "knee", "thigh", "kaki", "lutut", "paha").any { it in hay }
+                else -> true
+            }
+            val matchesQuery = q.isEmpty() || hay.contains(q)
+            val validRange = (p.max - p.min) > 1e-4f
+            validRange && matchesCat && matchesQuery
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sembunyi Otomatis Saat Gerak") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Item tampil saat karakter diam (posisi awal) dan otomatis menghilang saat bagian yang dipilih bergerak atau memutar motion. Maks. 4 pemicu & ikut tersimpan ke file .moc3.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    FilterChip(
+                        selected = selected.isEmpty(),
+                        onClick = { selected = emptyList() },
+                        label = { Text("Selalu Tampil", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    if (bothPreset.isNotEmpty()) {
+                        FilterChip(
+                            selected = selected.toSet() == bothPreset.toSet(),
+                            onClick = { selected = bothPreset },
+                            label = { Text("Kedua Bahu/Lgn", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    if (armRPreset.isNotEmpty()) {
+                        FilterChip(
+                            selected = selected.toSet() == armRPreset.toSet(),
+                            onClick = { selected = armRPreset },
+                            label = { Text("Lgn Kiri Layar", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                    if (armLPreset.isNotEmpty()) {
+                        FilterChip(
+                            selected = selected.toSet() == armLPreset.toSet(),
+                            onClick = { selected = armLPreset },
+                            label = { Text("Lgn Kanan Layar", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Text(
+                    "Kepekaan Hilang",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf(
+                        0.10f to "Sensitif",
+                        0.18f to "Normal",
+                        0.35f to "Gerak Jauh"
+                    ).forEach { (value, label) ->
+                        FilterChip(
+                            selected = kotlin.math.abs(threshold - value) < 0.03f,
+                            onClick = { threshold = value },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    listOf("Lengan", "Badan", "Kepala", "Kaki", "Semua").forEach { cat ->
+                        FilterChip(
+                            selected = category == cat,
+                            onClick = { category = cat },
+                            label = { Text(cat, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    placeholder = { Text("Cari bahu, siku, badan...") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 200.dp)
+                ) {
+                    items(filtered, key = { it.id }) { p ->
+                        val isPicked = p.id in selected
+                        val canAdd = isPicked || selected.size < 4
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = canAdd) {
+                                    selected = if (isPicked) {
+                                        selected - p.id
+                                    } else {
+                                        (selected + p.id).take(4)
+                                    }
+                                }
+                                .padding(horizontal = 8.dp, vertical = 8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    friendlyParamName(p.id),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isPicked) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else if (canAdd) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    p.id,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                if (isPicked) "Aktif" else if (canAdd) "Pilih" else "Maks",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isPicked) FontWeight.Bold else FontWeight.Normal,
+                                color = if (isPicked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selected, threshold) }) {
+                Text(if (selected.isEmpty()) "Simpan (Selalu Tampil)" else "Simpan (${selected.size})")
+            }
+        }
+    )
 }
 
 private data class VisOption(
@@ -969,6 +1220,8 @@ private fun ItemRowCard(
     onOpenCustomAnchorPicker: () -> Unit,
     onOpenVisibilityPicker: () -> Unit,
     hasVisibilityTargets: Boolean,
+    onOpenHideOnMotionPicker: () -> Unit,
+    hasMotionParams: Boolean,
     onScaleStep: (Float) -> Unit,
     onRotateStep: (Float) -> Unit,
     onMirror: () -> Unit,
@@ -1277,6 +1530,21 @@ private fun ItemRowCard(
                         label = {
                             Text(
                                 visLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
+                if (hasMotionParams) {
+                    val hideCount = item.hideOnMotionParamIds.size
+                    FilterChip(
+                        selected = hideCount > 0,
+                        onClick = onOpenHideOnMotionPicker,
+                        label = {
+                            Text(
+                                if (hideCount > 0) "Sembunyi Gerak ($hideCount)" else "Sembunyi Saat Gerak...",
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis

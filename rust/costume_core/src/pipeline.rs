@@ -1361,6 +1361,184 @@ fn apply_follow_visibility(
     }
 }
 
+const MAX_HIDE_MOTION_KEYFORMS: usize = 128;
+
+fn build_hide_on_motion_curve(
+    min_val: f32,
+    default_val: f32,
+    max_val: f32,
+    threshold_frac: f32,
+    max_keys: usize,
+) -> Option<(Vec<f32>, Vec<f32>)> {
+    let span = max_val - min_val;
+    if !min_val.is_finite() || !default_val.is_finite() || !max_val.is_finite() || span <= 1e-4 {
+        return None;
+    }
+    if max_keys < 2 {
+        return None;
+    }
+
+    let d = default_val.clamp(min_val, max_val);
+    let fade = (span * threshold_frac.clamp(0.05, 0.85)).max(span * 0.04);
+    let dz = (fade * 0.35).max(span * 0.015);
+    let eps = span * 1e-3;
+
+    let has_left = d - min_val > eps;
+    let has_right = max_val - d > eps;
+
+    let mut raw: Vec<(f32, f32)> = Vec::with_capacity(6);
+    raw.push((min_val, if has_left { 0.0 } else { 1.0 }));
+
+    if max_keys >= 6 && has_left && has_right {
+        let l_out = (d - fade).clamp(min_val, d);
+        let l_in = (d - dz).clamp(l_out, d);
+        let r_in = (d + dz).clamp(d, max_val);
+        let r_out = (d + fade).clamp(r_in, max_val);
+        raw.push((l_out, 0.0));
+        raw.push((l_in, 1.0));
+        raw.push((r_in, 1.0));
+        raw.push((r_out, 0.0));
+    } else if max_keys >= 4 && has_left && has_right {
+        let l_in = (d - dz).clamp(min_val, d);
+        let r_in = (d + dz).clamp(d, max_val);
+        raw.push((l_in, 1.0));
+        raw.push((r_in, 1.0));
+    } else if max_keys >= 3 && has_left && has_right {
+        raw.push((d, 1.0));
+    } else if !has_left && has_right {
+        let r_in = (d + dz).clamp(d, max_val);
+        let r_out = (d + fade).clamp(r_in, max_val);
+        if max_keys >= 4 {
+            raw.push((r_in, 1.0));
+            raw.push((r_out, 0.0));
+        } else if max_keys >= 3 {
+            raw.push((r_out, 0.0));
+        }
+    } else if has_left && !has_right {
+        let l_out = (d - fade).clamp(min_val, d);
+        let l_in = (d - dz).clamp(l_out, d);
+        if max_keys >= 4 {
+            raw.push((l_out, 0.0));
+            raw.push((l_in, 1.0));
+        } else if max_keys >= 3 {
+            raw.push((l_out, 0.0));
+        }
+    } else if has_left && has_right {
+        return None;
+    }
+
+    raw.push((max_val, if has_right { 0.0 } else { 1.0 }));
+
+    let mut keys: Vec<f32> = Vec::with_capacity(raw.len());
+    let mut ops: Vec<f32> = Vec::with_capacity(raw.len());
+    for (k, op) in raw {
+        if let (Some(&last_k), Some(last_op)) = (keys.last(), ops.last_mut())
+            && (k - last_k).abs() <= eps
+        {
+            if op > *last_op {
+                *last_op = op;
+            }
+            continue;
+        }
+        keys.push(k);
+        ops.push(op.clamp(0.0, 1.0));
+    }
+
+    if keys.len() < 2 || keys.len() > max_keys {
+        return None;
+    }
+    let has_visible = ops.iter().any(|&v| v > 0.5);
+    let has_hidden = ops.iter().any(|&v| v < 0.5);
+    if !has_visible || !has_hidden {
+        return None;
+    }
+    Some((keys, ops))
+}
+
+fn apply_hide_on_motion(
+    orig_model: &Model,
+    model: &mut Model,
+    new_mesh_idx: usize,
+    item: &CostumeItem,
+) {
+    if item.hide_on_motion_param_ids.is_empty() {
+        return;
+    }
+
+    let mut target_params: Vec<usize> = Vec::new();
+    for raw_id in &item.hide_on_motion_param_ids {
+        let trimmed = raw_id.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(pi) = orig_model.parameters.iter().position(|p| p.id == trimmed)
+            && orig_model
+                .parameters
+                .get(pi)
+                .is_some_and(|p| !p.blend_shape && (p.max - p.min).abs() > 1e-4)
+            && !target_params.contains(&pi)
+        {
+            target_params.push(pi);
+            if target_params.len() >= 4 {
+                break;
+            }
+        }
+    }
+    if target_params.is_empty() {
+        return;
+    }
+
+    let threshold = item.hide_on_motion_threshold.clamp(0.05, 0.85);
+    for (idx, &pi) in target_params.iter().enumerate() {
+        let Some(param) = orig_model.parameters.get(pi) else {
+            continue;
+        };
+        let (cur_kf, already_bound) = model
+            .art_meshes
+            .get(new_mesh_idx)
+            .map(|m| {
+                (
+                    m.binding.keyform_count().max(1),
+                    m.binding.axes.iter().any(|ax| ax.parameter as usize == pi),
+                )
+            })
+            .unwrap_or((1, false));
+
+        let remaining_after = target_params.len().saturating_sub(idx + 1);
+        let max_keys = if already_bound {
+            6
+        } else {
+            let mut chosen: Option<usize> = None;
+            let mut k = 6usize;
+            while k >= 3 {
+                let mut proj = cur_kf.saturating_mul(k);
+                for _ in 0..remaining_after {
+                    proj = proj.saturating_mul(k.min(3));
+                }
+                if proj <= MAX_HIDE_MOTION_KEYFORMS {
+                    chosen = Some(k);
+                    break;
+                }
+                k -= 1;
+            }
+            let Some(k) = chosen else {
+                continue;
+            };
+            k
+        };
+
+        let Some((keys, ops)) =
+            build_hide_on_motion_curve(param.min, param.default, param.max, threshold, max_keys)
+        else {
+            continue;
+        };
+
+        if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
+            apply_dynamic_opacity_axis(mesh_mut, pi, keys, ops);
+        }
+    }
+}
+
 fn sanitize_mesh_id(model: &Model, item_id: &str) -> String {
     let mut base: String = item_id
         .chars()
@@ -3496,6 +3674,7 @@ pub fn build_modified_model(
                 item,
                 &project.hidden_part_ids,
             );
+            apply_hide_on_motion(orig, &mut model, new_mesh_idx, item);
         }
 
         if let Some(m) = model.art_meshes.get(new_mesh_idx) {

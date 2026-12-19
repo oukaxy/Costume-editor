@@ -389,17 +389,11 @@ class ProjectRepositoryTest {
         )
 
         val behindBody = presets.firstOrNull { it.id == "behind_body" }
-        val frontBodyBehindArms = presets.firstOrNull { it.id == "front_body_behind_arms" }
         assertNotNull(behindBody)
-        assertNotNull(frontBodyBehindArms)
         assertEquals("Blkg Badan", behindBody!!.label)
         assertEquals(DrawAnchorSide.BEFORE, behindBody.anchor.side)
         assertEquals("PartUpperBody", behindBody.anchor.partId)
-
-        assertEquals("Dpn Badan, Blkg Lgn", frontBodyBehindArms!!.label)
-        assertEquals(DrawAnchorSide.EXACT, frontBodyBehindArms.anchor.side)
-        assertNull(frontBodyBehindArms.anchor.partId)
-        assertEquals(448f, frontBodyBehindArms.anchor.value, 0.001f)
+        assertNull(presets.firstOrNull { it.id == "front_body_behind_arms" })
 
         // When an arm part mixes a low back-sleeve mesh (200) and a front arm mesh (500),
         // mesh-level inspection still picks the front arm mesh above the torso.
@@ -446,6 +440,57 @@ class ProjectRepositoryTest {
         assertEquals("PartUpperBody", back.drawOrderAnchor.partId)
         assertEquals(bag.transform, back.transform)
         assertEquals(bag.sourcePngPath, back.sourcePngPath)
+    }
+
+    @Test
+    fun hideOnMotionFieldsSerializeMirrorAndDetectPresets() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val item = CostumeItem(
+            id = "bag_h1",
+            name = "Tas",
+            sourcePngPath = "/tmp/bag.png",
+            hideOnMotionParamIds = listOf("PARAM_SHOULDER_R_ROTATE", "PARAM_ARM_R_ROTATE"),
+            hideOnMotionThreshold = 0.10f
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), item)
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(listOf("PARAM_SHOULDER_R_ROTATE", "PARAM_ARM_R_ROTATE"), decoded.hideOnMotionParamIds)
+        assertEquals(0.10f, decoded.hideOnMotionThreshold, 0.001f)
+
+        // Legacy JSON without hideOnMotion fields still decodes cleanly
+        val legacy = """{"id":"old","name":"Old","sourcePngPath":"/tmp/a.png"}"""
+        val decodedLegacy = json.decodeFromString(CostumeItem.serializer(), legacy)
+        assertTrue(decodedLegacy.hideOnMotionParamIds.isEmpty())
+        assertEquals(0.18f, decodedLegacy.hideOnMotionThreshold, 0.001f)
+
+        val params = listOf(
+            com.ecosystemku.costumestudio.model.ParamInfo(0, "PARAM_SHOULDER_R_ROTATE", -30f, 30f, 0f),
+            com.ecosystemku.costumestudio.model.ParamInfo(1, "PARAM_SHOULDER_L_ROTATE", -30f, 30f, 0f),
+            com.ecosystemku.costumestudio.model.ParamInfo(2, "PARAM_ARM_R_ROTATE", -20f, 150f, 0f),
+            com.ecosystemku.costumestudio.model.ParamInfo(3, "PARAM_ARM_L_ROTATE", -20f, 150f, 0f)
+        )
+        assertEquals(
+            listOf("PARAM_SHOULDER_R_ROTATE", "PARAM_SHOULDER_L_ROTATE", "PARAM_ARM_R_ROTATE", "PARAM_ARM_L_ROTATE"),
+            com.ecosystemku.costumestudio.ui.tabs.detectHideOnMotionPresetParams(params, "both_arms")
+        )
+        assertEquals(
+            listOf("PARAM_SHOULDER_R_ROTATE", "PARAM_ARM_R_ROTATE"),
+            com.ecosystemku.costumestudio.ui.tabs.detectHideOnMotionPresetParams(params, "arm_r")
+        )
+        assertEquals(
+            listOf("PARAM_SHOULDER_L_ROTATE", "PARAM_ARM_L_ROTATE"),
+            com.ecosystemku.costumestudio.ui.tabs.detectHideOnMotionPresetParams(params, "arm_l")
+        )
+
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = emptyList(),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = params
+        )
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(item, summary, "bag_h2")
+        assertEquals(listOf("PARAM_SHOULDER_L_ROTATE", "PARAM_ARM_L_ROTATE"), mirrored.hideOnMotionParamIds)
     }
 
     @Test

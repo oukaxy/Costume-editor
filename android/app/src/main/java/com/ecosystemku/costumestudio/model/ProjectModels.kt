@@ -68,7 +68,9 @@ data class CostumeItem(
     val blendMode: ItemBlendMode = ItemBlendMode.NORMAL,
     val mirrorX: Boolean = false,
     val followVisibilityId: String? = null,
-    val invertFollowVisibility: Boolean = false
+    val invertFollowVisibility: Boolean = false,
+    val hideOnMotionParamIds: List<String> = emptyList(),
+    val hideOnMotionThreshold: Float = 0.18f
 )
 
 @Serializable

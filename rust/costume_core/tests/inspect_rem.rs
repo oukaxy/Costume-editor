@@ -54,6 +54,8 @@ fn inspect_real_rem_swimsuit_if_present() {
             mirror_x: false,
             follow_visibility_id: None,
             invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -458,6 +460,8 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
             mirror_x: false,
             follow_visibility_id: None,
             invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -1163,6 +1167,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 mirror_x: false,
                 follow_visibility_id: None,
                 invert_follow_visibility: false,
+                hide_on_motion_param_ids: Vec::new(),
+                hide_on_motion_threshold: 0.18,
             },
             CostumeItem {
                 id: "cuff_custom".into(),
@@ -1190,6 +1196,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 mirror_x: false,
                 follow_visibility_id: None,
                 invert_follow_visibility: false,
+                hide_on_motion_param_ids: Vec::new(),
+                hide_on_motion_threshold: 0.18,
             },
         ],
         max_atlas_size: 2048,
@@ -1550,6 +1558,8 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
         mirror_x: false,
         follow_visibility_id: Some(follow.into()),
         invert_follow_visibility: invert,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
     };
 
     // Hide PartArmSwap to confirm part_follower STILL tracks PARAM_ARM_SWAP from orig_model!
@@ -1748,6 +1758,8 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
         mirror_x: false,
         follow_visibility_id: None,
         invert_follow_visibility: false,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
     };
 
     let project = CostumeProject {
@@ -2393,6 +2405,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
             mirror_x: false,
             follow_visibility_id: None,
             invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -2539,6 +2553,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                 mirror_x: false,
                 follow_visibility_id: None,
                 invert_follow_visibility: false,
+                hide_on_motion_param_ids: Vec::new(),
+                hide_on_motion_threshold: 0.18,
             },
             CostumeItem {
                 id: "right_sock".into(),
@@ -2561,6 +2577,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                 mirror_x: false,
                 follow_visibility_id: None,
                 invert_follow_visibility: false,
+                hide_on_motion_param_ids: Vec::new(),
+                hide_on_motion_threshold: 0.18,
             },
         ],
         max_atlas_size: 2048,
@@ -2794,6 +2812,8 @@ fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_lega
             mirror_x: false,
             follow_visibility_id: None,
             invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -2988,6 +3008,8 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
             mirror_x: false,
             follow_visibility_id: None,
             invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -3073,6 +3095,189 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
         "Inner elbow crease must tuck cleanly at 150 deg hairpin bend instead of ballooning (ratio={:.3})",
         inner150_r / inner_rest_r.max(1e-3)
     );
+}
+
+#[test]
+fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_moc3() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, Blend, Canvas, Deformer, DeformerKind, Model, Parameter, Part,
+        RotationData,
+    };
+    use ayatsuri_import::from_moc3;
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode,
+        ItemTransform, MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 300.0,
+        origin_y: 300.0,
+        width: 600.0,
+        height: 600.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_R_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_SHOULDER_L_ROTATE".into(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartUpperBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "BodyRoot".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0],
+            angles: vec![0.0],
+            origins_x: vec![0.0],
+            origins_y: vec![0.0],
+            scales: vec![1.0],
+            reflect_x: vec![false],
+            reflect_y: vec![false],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "BodyMesh".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-100.0, -100.0, 100.0, -100.0, 0.0, 100.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let base_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export base moc3");
+
+    let mut rgba_map = HashMap::new();
+    rgba_map.insert("bag_1".into(), (32u32, 32u32, vec![255u8; 32 * 32 * 4]));
+
+    let project = CostumeProject {
+        id: "p_hide_motion".into(),
+        name: "Hide Motion".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: Vec::new(),
+        hidden_mesh_ids: Vec::new(),
+        custom_items: vec![CostumeItem {
+            id: "bag_1".into(),
+            name: "Tas Selempang".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: 0.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::Body,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Light,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartUpperBody".into()),
+                value: 422.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: vec![
+                "PARAM_SHOULDER_R_ROTATE".into(),
+                "PARAM_SHOULDER_L_ROTATE".into(),
+            ],
+            hide_on_motion_threshold: 0.18,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build hide-on-motion model");
+    let bag_idx = modified.model.art_meshes.len() - 1;
+    let exported = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export hide-on-motion moc3");
+    let reparsed = from_moc3(&exported).expect("reparse hide-on-motion moc3");
+
+    let mut puppet = ayatsuri_core::Puppet::new(reparsed);
+    let draw_opacity = |p: &mut ayatsuri_core::Puppet, idx: usize| -> f32 {
+        p.drawables()
+            .find(|d| d.mesh == idx)
+            .map(|d| d.opacity)
+            .unwrap_or(0.0)
+    };
+
+    // Idle (0, 0) -> fully visible
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) > 0.99);
+
+    // Small idle breathing wobble (+2, -2) -> still fully visible
+    puppet.set_value(0, 2.0);
+    puppet.set_value(1, -2.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) > 0.99);
+
+    // Right shoulder moves (+15 deg) -> hidden
+    puppet.set_value(0, 15.0);
+    puppet.set_value(1, 0.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) < 0.01);
+
+    // Left shoulder moves (-15 deg) -> hidden
+    puppet.set_value(0, 0.0);
+    puppet.set_value(1, -15.0);
+    puppet.update();
+    assert!(draw_opacity(&mut puppet, bag_idx) < 0.01);
 }
 
 

@@ -1824,6 +1824,15 @@ internal fun mirrorCostumeItem(
         }
     }
 
+    val swappedHideMotion = item.hideOnMotionParamIds.map { pid ->
+        val cand = swapSideInId(pid)
+        if (cand != null && summary != null) {
+            summary.parameters.firstOrNull { it.id.equals(cand, ignoreCase = true) }?.id ?: pid
+        } else {
+            pid
+        }
+    }
+
     val t = item.transform
     val mirroredRot = if (t.rotationDeg == 0f) 0f else -t.rotationDeg
     val mirroredX = if (t.centerX == 0f) 0f else -t.centerX
@@ -1839,7 +1848,8 @@ internal fun mirrorCostumeItem(
         targetDeformerId = swappedDeformerId,
         drawOrderAnchor = item.drawOrderAnchor.copy(partId = swappedAnchorPart),
         mirrorX = !item.mirrorX,
-        followVisibilityId = swappedFollowVis
+        followVisibilityId = swappedFollowVis,
+        hideOnMotionParamIds = swappedHideMotion
     )
 }
 

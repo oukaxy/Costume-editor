@@ -154,6 +154,14 @@ pub struct CostumeItem {
     pub follow_visibility_id: Option<String>,
     #[serde(default)]
     pub invert_follow_visibility: bool,
+    #[serde(default)]
+    pub hide_on_motion_param_ids: Vec<String>,
+    #[serde(default = "default_hide_motion_threshold")]
+    pub hide_on_motion_threshold: f32,
+}
+
+fn default_hide_motion_threshold() -> f32 {
+    0.18
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
