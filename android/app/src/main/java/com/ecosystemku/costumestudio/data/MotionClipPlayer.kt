@@ -123,14 +123,15 @@ data class MotionClip(
     val loop: Boolean,
     val isIdle: Boolean,
     val isExpressionOnly: Boolean,
-    val curves: Map<String, MotionCurve>
+    val curves: Map<String, MotionCurve>,
+    val staticParams: Map<String, Float> = emptyMap()
 ) {
     fun evaluateInto(
         timeSec: Float,
         baseParams: Map<String, Float>,
         paramBounds: Map<String, ParamInfo>
     ): Map<String, Float> {
-        if (curves.isEmpty()) return baseParams
+        if (curves.isEmpty() && staticParams.isEmpty()) return baseParams
         val t = if (durationSec > 1e-4f) {
             val wrapped = timeSec % durationSec
             if (wrapped < 0f) wrapped + durationSec else wrapped
@@ -142,6 +143,10 @@ data class MotionClip(
             val raw = curve.evaluate(t)
             val bounds = paramBounds[paramId]
             out[paramId] = if (bounds != null) raw.coerceIn(bounds.min, bounds.max) else raw
+        }
+        for ((paramId, raw) in staticParams) {
+            val bounds = paramBounds[paramId] ?: continue
+            out[paramId] = raw.coerceIn(bounds.min, bounds.max)
         }
         return out
     }

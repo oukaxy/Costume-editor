@@ -5,7 +5,7 @@ Jetpack Compose + Material 3 + OpenGL ES 3.0 frontend for Rem Costume Studio.
 ## Key Packages
 
 - `core/CostumeCoreBridge.kt`: JNI bindings & compact binary `FramePacket` decoder.
-- `data/ProjectRepository.kt`: Draft persistence (`project.json`), safe ZIP import (anti Zip-Slip, backslash normalization, texture validation/auto-repair), duplicate/delete.
+- `data/`: `ProjectRepository.kt` (draft persistence `project.json`, safe ZIP import anti Zip-Slip, texture repair), `MotionClipPlayer.kt`, & `RemBuiltInMotions.kt` (29 built-in `.motion3.json` clips + face/hand/arm-order parameter maps from `Rem-assistant` in `assets/rem_motions/`, falling back to ZIP motions for non-Rem rigs).
 - `gl/Live2DPreviewRenderer.kt` & `Live2DPreviewView.kt`: OpenGL ES 3.0 renderer (alpha masks, additive/multiply blends) + touch transform gestures & gizmo overlay.
 - `ui/`: `ProjectListScreen`, `EditorScreen`, `tabs/{ItemTab (layer presets, part anchor picker, scale/rotate controls),PartTab (per-part & per-mesh visibility),MotionTestTab}`, `PsdLayerPickerDialog`, `ExportSheet`, `WebViewValidatorDialog`.
 

@@ -1093,6 +1093,56 @@ class ProjectRepositoryTest {
         assertEquals("Lutut Kiri Layar", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_KNEE_R"))
         assertEquals("Kaki Kanan Layar", com.ecosystemku.costumestudio.ui.friendlyParamName("PARAM_LEG_L"))
     }
+
+    @Test
+    fun remBuiltInMotionsApplyArmOrderHandPoseAndLabels() {
+        assertEquals(29, com.ecosystemku.costumestudio.data.RemBuiltInMotions.SPECS.size)
+
+        val angry0 = com.ecosystemku.costumestudio.data.RemBuiltInMotions.buildStaticParams("angry", 0)
+        assertEquals(0f, angry0["PARAM_ARM_R_ORDER"] ?: -1f, 0.0001f)
+        assertEquals(0f, angry0["PARAM_ARM_L_ORDER"] ?: -1f, 0.0001f)
+        assertEquals(1f, angry0["PARAM_HAND_R_07"] ?: -1f, 0.0001f)
+        assertEquals(1f, angry0["PARAM_HAND_L_07"] ?: -1f, 0.0001f)
+        assertEquals(0f, angry0["PARAM_HAND_R_05"] ?: -1f, 0.0001f)
+        assertEquals(-1f, angry0["PARAM_MOUTH_FORM_01"] ?: 0f, 0.0001f)
+
+        val upset0 = com.ecosystemku.costumestudio.data.RemBuiltInMotions.buildStaticParams("upset", 0)
+        assertEquals(1f, upset0["PARAM_ARM_R_ORDER"] ?: -1f, 0.0001f)
+        assertEquals(0f, upset0["PARAM_ARM_L_ORDER"] ?: -1f, 0.0001f)
+
+        val clip = com.ecosystemku.costumestudio.data.MotionClip(
+            id = "00_Anger_01.motion3.json",
+            label = "Marah",
+            fileName = "00_Anger_01.motion3.json",
+            durationSec = 3f,
+            loop = true,
+            isIdle = false,
+            isExpressionOnly = false,
+            curves = mapOf(
+                "PARAM_ARM_R_ORDER" to com.ecosystemku.costumestudio.data.MotionCurve(
+                    floatArrayOf(0f, 1f, 0f, 3f, 1f),
+                    true
+                )
+            ),
+            staticParams = angry0
+        )
+        val bounds = mapOf(
+            "PARAM_ARM_R_ORDER" to com.ecosystemku.costumestudio.model.ParamInfo(0, "PARAM_ARM_R_ORDER", 0f, 1f, 1f),
+            "PARAM_HAND_R_07" to com.ecosystemku.costumestudio.model.ParamInfo(1, "PARAM_HAND_R_07", 0f, 1f, 0f)
+        )
+        val evaluated = clip.evaluateInto(0.5f, mapOf("PARAM_ARM_R_ORDER" to 1f), bounds)
+        assertEquals(0f, evaluated["PARAM_ARM_R_ORDER"] ?: -1f, 0.0001f)
+        assertEquals(1f, evaluated["PARAM_HAND_R_07"] ?: -1f, 0.0001f)
+        assertNull(evaluated["PARAM_UNKNOWN_MISSING"])
+
+        assertEquals("Lambaikan", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Wave_01.motion3.json"))
+        assertEquals("Angguk", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Nod_01.motion3.json"))
+        assertEquals("Gugup", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Nervous_01.motion3.json"))
+        assertEquals("Mengantuk", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Sleepy_01.motion3.json"))
+        assertEquals("Bungkuk", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Bow_01.motion3.json"))
+        assertEquals("Berpikir", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Thinking_01.motion3.json"))
+        assertEquals("Menjelaskan", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Explain_01.motion3.json"))
+    }
 }
 
 

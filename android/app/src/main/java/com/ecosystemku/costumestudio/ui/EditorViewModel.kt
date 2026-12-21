@@ -16,6 +16,7 @@ import com.ecosystemku.costumestudio.core.FramePacket
 import com.ecosystemku.costumestudio.data.MotionClip
 import com.ecosystemku.costumestudio.data.MotionClipLoader
 import com.ecosystemku.costumestudio.data.ProjectRepository
+import com.ecosystemku.costumestudio.data.RemBuiltInMotions
 import com.ecosystemku.costumestudio.gl.CameraState
 import com.ecosystemku.costumestudio.gl.Live2DPreviewRenderer
 import com.ecosystemku.costumestudio.model.ArtMeshInfo
@@ -222,7 +223,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val baseTex = CostumeCoreBridge.getBaseTexturePaths(handle)
                 val customAtlas = CostumeCoreBridge.getCustomAtlasPages(handle)
-                val motions = MotionClipLoader.loadFromModelDir(File(project.baseModelDir))
+                val builtInMotions = RemBuiltInMotions.loadFromAssets(getApplication<Application>().assets)
+                val motions = if (RemBuiltInMotions.matchesModel(builtInMotions, summary.parameters)) {
+                    builtInMotions
+                } else {
+                    MotionClipLoader.loadFromModelDir(File(project.baseModelDir))
+                }
                 previewRenderer.setBaseTextures(baseTex)
                 previewRenderer.setCustomAtlasPages(customAtlas)
                 Result.success(Triple(handle, summary, motions))
