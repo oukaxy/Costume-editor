@@ -3035,18 +3035,47 @@ fn bake_spherical_joint_skinning(
         })
         .collect();
 
+    let unwrap_near = |angle: f32, reference: f32| -> f32 {
+        let mut a = angle;
+        let mut guard = 0usize;
+        while a - reference > std::f32::consts::PI && guard < 8 {
+            a -= std::f32::consts::TAU;
+            guard += 1;
+        }
+        while a - reference < -std::f32::consts::PI && guard < 8 {
+            a += std::f32::consts::TAU;
+            guard += 1;
+        }
+        a
+    };
+
+    let mut axis_strides: Vec<usize> = Vec::with_capacity(binding.axes.len());
+    let mut running_stride = 1usize;
+    for ax in &binding.axes {
+        axis_strides.push(running_stride);
+        running_stride = running_stride.saturating_mul(ax.keys.len().max(1));
+    }
+
     let mut pose_puppet = create_rest_puppet(base_model);
     let mut joint_thetas: Vec<Option<f32>> = vec![None; joint_count];
+    let mut saved_thetas: Vec<Vec<Option<f32>>> = Vec::with_capacity(keyform_count);
     let mut joint_pose_o: Vec<(f32, f32)> = vec![(0.0, 0.0); joint_count];
     let mut pivot_prev_pose: Vec<(f32, f32)> = vec![(0.0, 0.0); joint_count];
 
     for kf in 0..keyform_count {
         reset_puppet_to_defaults(&mut pose_puppet, base_model);
         let mut rem = kf;
-        for ax in &binding.axes {
+        let mut prev_kf: Option<usize> = None;
+        for (ax_idx, ax) in binding.axes.iter().enumerate() {
             let len = ax.keys.len().max(1);
             let ki = rem % len;
             rem /= len;
+            if prev_kf.is_none()
+                && ki > 0
+                && let Some(&stride) = axis_strides.get(ax_idx)
+            {
+                prev_kf = kf.checked_sub(stride);
+            }
             if let Some(&val) = ax.keys.get(ki) {
                 pose_puppet.set_value(ax.parameter as usize, val);
             }
@@ -3070,12 +3099,17 @@ fn bake_spherical_joint_skinning(
                 pose_puppet.deformer_point(probe.ji, probe.loc_y.0, probe.loc_y.1),
             );
             joint_pose_o[k] = po;
-            joint_thetas[k] = extract_2d_rotation_angle(
+            let raw_theta = extract_2d_rotation_angle(
                 probe.rest_vx,
                 probe.rest_vy,
                 (px.0 - po.0, px.1 - po.1),
                 (py.0 - po.0, py.1 - po.1),
             );
+            let ref_theta = prev_kf
+                .and_then(|pkf| saved_thetas.get(pkf))
+                .and_then(|row| row.get(k).copied().flatten())
+                .unwrap_or(0.0);
+            joint_thetas[k] = raw_theta.map(|t| unwrap_near(t, ref_theta));
             if k > 0 {
                 let prev_ji = active_joints[k - 1].0;
                 let pl = pivot_prev_locals[k];
@@ -3086,6 +3120,7 @@ fn bake_spherical_joint_skinning(
                 );
             }
         }
+        saved_thetas.push(joint_thetas.clone());
 
         for (vi, (weights, locals)) in vertex_weights
             .iter()
@@ -3128,13 +3163,7 @@ fn bake_spherical_joint_skinning(
                     if let (Some(t_a), Some(t_b)) = (cur_theta, joint_thetas[k])
                         && pivots_ok
                     {
-                        let mut dtheta = t_b - t_a;
-                        while dtheta > std::f32::consts::PI {
-                            dtheta -= std::f32::consts::TAU;
-                        }
-                        while dtheta < -std::f32::consts::PI {
-                            dtheta += std::f32::consts::TAU;
-                        }
+                        let dtheta = t_b - t_a;
                         let r_a = (prev_pos.0 - c_prev.0, prev_pos.1 - c_prev.1);
                         let r_b = (p_k.0 - c_curr.0, p_k.1 - c_curr.1);
                         let r_from_a = rotate_2d(r_a, alpha * dtheta);

@@ -4321,4 +4321,86 @@ fn arm_sleeve_snaps_dynamic_draw_order_cleanly_without_mid_torso_sweep() {
     }
 }
 
+#[test]
+fn rem_swimsuit_arm_l_outer_elbow_stays_full_past_180_deg() {
+    let moc_path = Path::new("/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3");
+    if !moc_path.exists() {
+        return;
+    }
+    let bytes = std::fs::read(moc_path).expect("read rem_swimsuit moc3");
+    let model = from_moc3(&bytes).expect("parse rem_swimsuit moc3");
+
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("sleeve_l".into(), (220u32, 950u32, vec![255u8; 220 * 950 * 4]));
+    let project = costume_core::project::CostumeProject {
+        id: "bow_elbow_test".into(),
+        name: "Bow Elbow Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![costume_core::project::CostumeItem {
+            id: "sleeve_l".into(),
+            name: "Sleeve L".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: costume_core::project::ItemTransform {
+                center_x: 383.5,
+                center_y: -512.4,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+            },
+            attach_target: AttachTarget::ArmL,
+            target_deformer_id: None,
+            mesh_preset: costume_core::project::MeshPreset::Dense,
+            draw_order_anchor: costume_core::project::DrawOrderAnchor::default(),
+            opacity: 1.0,
+            blend_mode: costume_core::project::ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&bytes, 1, &project, &rgba_map)
+            .expect("build sleeve_l on rem_swimsuit");
+    let si = modified.model.art_meshes.len() - 1;
+    let pi_el = model
+        .parameters
+        .iter()
+        .position(|p| p.id == "PARAM_ARM_L_ROTATE")
+        .expect("PARAM_ARM_L_ROTATE");
+    let mut mp = ayatsuri_core::Puppet::new(modified.model);
+    for v in [30.0f32, 34.7, 40.0, 50.0, 60.0] {
+        for (k, par) in mp.model().parameters.clone().iter().enumerate() {
+            mp.set_value(k, par.default);
+        }
+        mp.set_value(pi_el, v);
+        mp.update();
+        let gp = mp.mesh_geometry(si).expect("sleeve geom");
+        let g_arm = mp.mesh_geometry(163).expect("arm163 geom");
+        let a_maxy = g_arm
+            .positions
+            .chunks_exact(2)
+            .map(|c| c[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let s_elbow_maxy = gp
+            .positions
+            .chunks_exact(2)
+            .filter(|c| (c[0] - 383.5).abs() < 120.0)
+            .map(|c| c[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            s_elbow_maxy > a_maxy + 20.0,
+            "at PARAM_ARM_L_ROTATE={v}, outer elbow sleeve ({s_elbow_maxy:.1}) must cleanly cover arm163 ({a_maxy:.1}) without collapsing"
+        );
+    }
+}
+
+
 
