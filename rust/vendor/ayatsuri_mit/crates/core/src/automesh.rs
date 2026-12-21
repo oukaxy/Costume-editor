@@ -245,7 +245,8 @@ fn contours(g: &Grid) -> Vec<Vec<(f32, f32)>> {
         }
     }
     let mut loops = Vec::new();
-    let starts: Vec<(i64, i64)> = next.keys().copied().collect();
+    let mut starts: Vec<(i64, i64)> = next.keys().copied().collect();
+    starts.sort_unstable();
     for s in starts {
         while let Some(first) = next.get_mut(&s).and_then(|v| v.pop()) {
             let mut pts = vec![s];
