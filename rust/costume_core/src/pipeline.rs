@@ -981,7 +981,7 @@ fn sharpen_dynamic_draw_order_curve(keys: Vec<f32>, orders: Vec<f32>) -> (Vec<f3
         return (keys, orders);
     }
 
-    let base_eps = (domain * 0.008).max(1e-4);
+    let base_eps = (domain * 0.001).max(1e-4);
     let val_of = |is_high: bool| if is_high { max_ord } else { min_ord };
     let mut start_high = orders.first().copied().unwrap_or(max_ord) >= mid_ord;
     let mut out_keys: Vec<f32> = Vec::with_capacity(crossings.len() * 2 + 2);
@@ -4433,7 +4433,26 @@ pub fn build_modified_model(
                 resolved_order.anchored_to_mesh,
             ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
             {
+                let min_gap = order_keys
+                    .windows(2)
+                    .filter_map(|w| match (w.first(), w.get(1)) {
+                        (Some(&a), Some(&b)) if b > a + 1e-6 => Some(b - a),
+                        _ => None,
+                    })
+                    .fold(f32::INFINITY, f32::min);
                 apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
+                if min_gap.is_finite()
+                    && min_gap > 1e-5
+                    && let Some(param_mut) = model.parameters.get_mut(order_param)
+                {
+                    let mut needed = param_mut.decimals.clamp(0, 4);
+                    while needed < 4 && 0.1f32.powi(needed) > min_gap * 0.5 {
+                        needed += 1;
+                    }
+                    if needed > param_mut.decimals {
+                        param_mut.decimals = needed;
+                    }
+                }
             }
             apply_follow_visibility(
                 orig,
