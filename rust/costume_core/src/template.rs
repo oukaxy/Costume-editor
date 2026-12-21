@@ -410,8 +410,8 @@ pub fn compute_canonical_template_frame_with_params(
     out_width: u32,
     out_height: u32,
 ) -> CanonicalTemplateFrame {
-    let safe_w = out_width.clamp(64, 2048);
-    let safe_h = out_height.clamp(64, 2048);
+    let safe_w = out_width.clamp(64, 4096);
+    let safe_h = out_height.clamp(64, 4096);
     let ppu = if model.canvas.pixels_per_unit > 1e-4 {
         model.canvas.pixels_per_unit
     } else {

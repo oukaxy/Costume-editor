@@ -283,7 +283,7 @@ Seluruh panggilan JNI dibungkus `catch_unwind(AssertUnwindSafe(...))` untuk menc
 | `nativeListPsdLayers` | Daftar layer non-kosong dari file `.psd` | JSON (`List<PsdLayerInfo>`) |
 | `nativeExtractPsdLayers` | Memotong & mengekstrak layer `.psd` terpilih menjadi PNG | JSON (`List<ExtractedLayerPng>`) |
 | `nativeExportZip` | Membungkus modifikasi `.moc3` + aset menjadi `.zip` final | JSON (`ExportReport`) |
-| `nativeRenderReferenceTemplate` | Merender gambar panduan full karakter (1024×1536) & peta zona tubuh Voronoi | JSON (`TemplateRenderMeta`) |
+| `nativeRenderReferenceTemplate` | Merender gambar panduan full karakter (1664×2496) & peta zona tubuh Voronoi | JSON (`TemplateRenderMeta`) |
 
 ### Format Biner `FramePacket` (Little-Endian)
 Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`):
@@ -345,7 +345,7 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
   - Pemilih **Ikut Tampil/Sembunyi Otomatis (`FollowVisibilityPickerDialog`)** dengan filter khusus bagian/gambar yang berubah saat ganti pose serta opsi *Mode Kebalikan*.
   - Kartu setiap item membagi chip ke dalam 3 kategori berlabel jelas (**Ikut Gerakan**, **Urutan Lapisan (Depan / Belakang)**, dan **Kelenturan Lipatan & Tampil Otomatis**), dilengkapi menu salin terpadu (**Duplikat di Tempat**, **Duplikat & Ganti Gambar** di posisi persis sama untuk lapisan depan/belakang, **Ganti Gambar** tanpa mengubah posisi, **Duplikat & Cermin Kiri ↔ Kanan**, **Salin/Tempel Posisi & Ukuran**, serta **Paskan ke Ukuran Bagian Target** yang otomatis menghitung skala dari dimensi bagian tubuh model).
 - **`ReferenceGuideDialog.kt` & `FullCostumeSplitterDialog.kt` (`FullCostumeSplitterEngine.kt`)**:
-  - **Panduan Full Karakter:** Mengekspor gambar PNG panduan karakter berukuran terkunci (`1024 × 1536 px`) dengan pilihan **Pose Normal** atau **A-Pose (Lengan Terbuka)**, *Karakter Utuh* atau *Sesuai Bagian Asli*, serta *Latar Putih Polos* atau *Transparan* agar lengan kostum hasil AI terpisah rapi dari rok lebar.
+  - **Panduan Full Karakter:** Mengekspor gambar PNG panduan karakter berukuran terkunci (`1664 × 2496 px`) dengan pilihan **Pose Normal** atau **A-Pose (Lengan Terbuka)**, *Karakter Utuh* atau *Sesuai Bagian Asli*, serta *Latar Putih Polos* atau *Transparan* agar lengan kostum hasil AI terpisah rapi dari rok lebar.
   - **Pecah Full Kostum:** Alur 2 langkah untuk mengimpor 1 gambar PNG full kostum transparan, mencocokkan posisinya di atas panduan karakter (mendukung **Pose Normal** maupun **A-Pose** dengan putar-balik otomatis potongan lengan ke pose istirahat saat dipasang), meninjau & memoles zona bagian tubuh otomatis (`Kepala`, `Badan`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Rok / Pinggul`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Abaikan`) dengan bantuan **Deteksi AI + Kode** (provider kustom Gemini / OpenAI-Compatible) atau kuas jari serta pengaturan **Sambungan Anti-Bolong** (*joint overlap*).
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
 - **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
