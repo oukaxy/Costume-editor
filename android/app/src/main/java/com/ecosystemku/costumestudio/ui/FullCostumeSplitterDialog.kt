@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -27,9 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -122,17 +125,78 @@ fun FullCostumeSplitterDialog(
     onConfirm: (
         alignment: FullCostumeAlignment,
         editedZoneGrid: ByteArray,
-        overlapPreset: JointOverlapPreset
+        overlapPreset: JointOverlapPreset,
+        whiteBgConfig: WhiteBgRemovalConfig
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val guideImage = remember(pending.guidePreviewBitmap) { pending.guidePreviewBitmap.asImageBitmap() }
-    val costumeImage = remember(pending.costumePreviewBitmap) { pending.costumePreviewBitmap.asImageBitmap() }
+    val rawCostumeImage = remember(pending.costumePreviewBitmap) { pending.costumePreviewBitmap.asImageBitmap() }
 
     var step by remember(pending.sourceFilePath) { mutableIntStateOf(1) }
     var alignment by remember(pending.sourceFilePath) { mutableStateOf(FullCostumeAlignment()) }
     var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
+
+    // Step 1: Non-destructive automatic white background removal (preserves exact pixel dimensions)
+    val detectedWhiteBorder = remember(pending.sourceFilePath, pending.costumePreviewPixels) {
+        hasOpaqueWhiteBorder(
+            pending.costumePreviewPixels,
+            pending.costumePreviewBitmap.width,
+            pending.costumePreviewBitmap.height
+        )
+    }
+    var whiteBgConfig by remember(pending.sourceFilePath) { mutableStateOf(WhiteBgRemovalConfig()) }
+    var isTapGapMode by remember(pending.sourceFilePath) { mutableStateOf(false) }
+    val cleanedCostumeBitmaps = remember(pending.sourceFilePath) {
+        arrayOf(
+            Bitmap.createBitmap(
+                pending.costumePreviewBitmap.width,
+                pending.costumePreviewBitmap.height,
+                Bitmap.Config.ARGB_8888
+            ),
+            Bitmap.createBitmap(
+                pending.costumePreviewBitmap.width,
+                pending.costumePreviewBitmap.height,
+                Bitmap.Config.ARGB_8888
+            )
+        )
+    }
+    var cleanedBufferIdx by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+    var activeCostumeBitmap by remember(pending.sourceFilePath, pending.costumePreviewBitmap) {
+        mutableStateOf(pending.costumePreviewBitmap)
+    }
+    var activeCostumeImage by remember(pending.sourceFilePath, rawCostumeImage) {
+        mutableStateOf(rawCostumeImage)
+    }
+    var activeCostumePixels by remember(pending.sourceFilePath, pending.costumePreviewPixels) {
+        mutableStateOf(pending.costumePreviewPixels)
+    }
+    var bgRevision by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+
+    LaunchedEffect(whiteBgConfig, pending.sourceFilePath) {
+        if (!whiteBgConfig.enabled) {
+            activeCostumeBitmap = pending.costumePreviewBitmap
+            activeCostumeImage = rawCostumeImage
+            activeCostumePixels = pending.costumePreviewPixels
+            bgRevision++
+            return@LaunchedEffect
+        }
+        val w = pending.costumePreviewBitmap.width
+        val h = pending.costumePreviewBitmap.height
+        val cfgSnapshot = whiteBgConfig
+        val cleaned = withContext(Dispatchers.Default) {
+            removeWhiteBackgroundArgb(pending.costumePreviewPixels, w, h, cfgSnapshot)
+        }
+        val nextIdx = (cleanedBufferIdx + 1) and 1
+        val targetBmp = cleanedCostumeBitmaps[nextIdx]
+        targetBmp.setPixels(cleaned, 0, w, 0, 0, w, h)
+        cleanedBufferIdx = nextIdx
+        activeCostumePixels = cleaned
+        activeCostumeBitmap = targetBmp
+        activeCostumeImage = targetBmp.asImageBitmap()
+        bgRevision++
+    }
 
     // Step 2: Editable zone grid + brush state + view zoom + AI detection state
     val poseKey = pending.templateMeta.guidePngPath
@@ -176,8 +240,12 @@ fun FullCostumeSplitterDialog(
         isAiDetecting = true
         aiStatusIsError = false
         aiStatusText = "AI (${cfg.model}) sedang menganalisis bagian kostum..."
+        val effectivePending = pending.copy(
+            costumePreviewBitmap = activeCostumeBitmap,
+            costumePreviewPixels = activeCostumePixels
+        )
         scope.launch {
-            val res = onRunAiDetection(pending, alignment, cfg)
+            val res = onRunAiDetection(effectivePending, alignment, cfg)
             isAiDetecting = false
             res.fold(
                 onSuccess = { (refinedGrid, count) ->
@@ -232,10 +300,11 @@ fun FullCostumeSplitterDialog(
     var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(tintBitmaps[0].asImageBitmap()) }
     var activeZoneCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
 
-    LaunchedEffect(step, overlayNorm, poseKey) {
+    LaunchedEffect(step, overlayNorm, poseKey, bgRevision) {
         if (step != 2) return@LaunchedEffect
-        val w = pending.costumePreviewBitmap.width
-        val h = pending.costumePreviewBitmap.height
+        val w = activeCostumeBitmap.width
+        val h = activeCostumeBitmap.height
+        val srcPx = activeCostumePixels
         val zw = pending.templateMeta.zoneWidth
         val zh = pending.templateMeta.zoneHeight
         val maxZoneId = CostumeZone.maxId
@@ -246,7 +315,7 @@ fun FullCostumeSplitterDialog(
                 val gridSnapshot = workingZoneGrid.copyOf()
                 val (tintPixels, newActiveCount) = withContext(Dispatchers.Default) {
                     val pixels = buildZonePreviewTintArgb(
-                        costumePreviewPixels = pending.costumePreviewPixels,
+                        costumePreviewPixels = srcPx,
                         previewWidth = w,
                         previewHeight = h,
                         zoneGrid = gridSnapshot,
@@ -262,7 +331,7 @@ fun FullCostumeSplitterDialog(
                         val zRow = zy * zw
                         val pRow = y * w
                         for (x in 0 until w step 2) {
-                            if (((pending.costumePreviewPixels[pRow + x] ushr 24) and 0xFF) > 10) {
+                            if (((srcPx[pRow + x] ushr 24) and 0xFF) > 10) {
                                 val tx = overlayNorm.left + ((x + 0.5f) / w.toFloat()) * overlayNorm.width
                                 val zx = floor(tx * zw.toFloat()).toInt().coerceIn(0, zw - 1)
                                 val zid = gridSnapshot[zRow + zx].toInt()
@@ -354,14 +423,34 @@ fun FullCostumeSplitterDialog(
                     }
                 }
 
+                val latestOverlayNorm by rememberUpdatedState(overlayNorm)
+                val latestWhiteBgConfig by rememberUpdatedState(whiteBgConfig)
+
                 // Interactive preview / brush canvas
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(pending.sourceFilePath, poseKey, step, isZoomPanMode) {
-                            if (step == 1) {
+                        .pointerInput(pending.sourceFilePath, poseKey, step, isZoomPanMode, isTapGapMode, whiteBgConfig.enabled) {
+                            if (step == 1 && isTapGapMode && whiteBgConfig.enabled) {
+                                detectTapGestures { pos ->
+                                    val tr = latestTplRect
+                                    val ov = latestOverlayNorm
+                                    val ol = tr.left + ov.left * tr.width
+                                    val ot = tr.top + ov.top * tr.height
+                                    val ow = max(1f, ov.width * tr.width)
+                                    val oh = max(1f, ov.height * tr.height)
+                                    if (pos.x in ol..(ol + ow) && pos.y in ot..(ot + oh)) {
+                                        val nx = ((pos.x - ol) / ow).coerceIn(0f, 1f)
+                                        val ny = ((pos.y - ot) / oh).coerceIn(0f, 1f)
+                                        val cur = latestWhiteBgConfig
+                                        whiteBgConfig = cur.copy(
+                                            extraSeeds = (cur.extraSeeds + (nx to ny)).takeLast(30)
+                                        )
+                                    }
+                                }
+                            } else if (step == 1) {
                                 detectTransformGestures { _, pan, zoom, _ ->
                                     val tr = latestTplRect
                                     val cur = latestAlignment
@@ -508,17 +597,36 @@ fun FullCostumeSplitterDialog(
                                 alpha = if (step == 1) 0.95f else 0.45f
                             )
 
-                            // Aligned full costume PNG
+                            // Aligned full costume PNG (cleaned if Hapus Latar Putih is enabled)
                             val ol = tr.left + overlayNorm.left * tr.width
                             val ot = tr.top + overlayNorm.top * tr.height
                             val ow = overlayNorm.width * tr.width
                             val oh = overlayNorm.height * tr.height
                             drawImage(
-                                image = costumeImage,
+                                image = activeCostumeImage,
                                 dstOffset = IntOffset(ol.roundToInt(), ot.roundToInt()),
                                 dstSize = IntSize(max(1, ow.roundToInt()), max(1, oh.roundToInt())),
                                 alpha = if (step == 1) overlayAlpha else 1f
                             )
+
+                            // Show subtle tapped seed markers while in Step 1 gap-removal mode
+                            if (step == 1 && whiteBgConfig.enabled && isTapGapMode && whiteBgConfig.extraSeeds.isNotEmpty()) {
+                                for ((sx, sy) in whiteBgConfig.extraSeeds) {
+                                    val px = ol + sx * ow
+                                    val py = ot + sy * oh
+                                    drawCircle(
+                                        color = Color(0xFF29B6F6).copy(alpha = 0.85f),
+                                        radius = 7f,
+                                        center = Offset(px, py)
+                                    )
+                                    drawCircle(
+                                        color = Color.White,
+                                        radius = 7f,
+                                        center = Offset(px, py),
+                                        style = Stroke(width = 2f)
+                                    )
+                                }
+                            }
 
                             // Step 2: Color-coded zone overlay ONLY on opaque costume pixels
                             if (step == 2) {
@@ -694,6 +802,102 @@ fun FullCostumeSplitterDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+
+                    // Step 1 background removal bar (automatic white edge removal + tap enclosed gaps)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        FilterChip(
+                            selected = whiteBgConfig.enabled,
+                            onClick = {
+                                val nextEnabled = !whiteBgConfig.enabled
+                                whiteBgConfig = whiteBgConfig.copy(enabled = nextEnabled)
+                                if (!nextEnabled) isTapGapMode = false
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.AutoFixHigh,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = { Text("Hapus Latar Putih", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        if (whiteBgConfig.enabled) {
+                            FilterChip(
+                                selected = isTapGapMode,
+                                onClick = { isTapGapMode = !isTapGapMode },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Default.TouchApp,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                },
+                                label = {
+                                    Text(
+                                        if (whiteBgConfig.extraSeeds.isEmpty()) "Ketuk Sela" else "Ketuk Sela (${whiteBgConfig.extraSeeds.size})",
+                                        style = MaterialTheme.typography.labelSmall
+                                    )
+                                }
+                            )
+                            if (whiteBgConfig.extraSeeds.isNotEmpty()) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        whiteBgConfig = whiteBgConfig.copy(
+                                            extraSeeds = whiteBgConfig.extraSeeds.dropLast(1)
+                                        )
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Undo,
+                                        contentDescription = "Urungkan Titik Hapus",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        } else if (detectedWhiteBorder) {
+                            Text(
+                                "Latar putih terdeteksi",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (whiteBgConfig.enabled) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Kepekaan ${whiteBgConfig.tolerance}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Slider(
+                                value = whiteBgConfig.tolerance.toFloat(),
+                                onValueChange = {
+                                    whiteBgConfig = whiteBgConfig.copy(tolerance = it.roundToInt())
+                                },
+                                valueRange = 8f..90f,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isTapGapMode) {
+                                Text(
+                                    "Ketuk area putih di sela",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
 
                     Row(
@@ -877,7 +1081,7 @@ fun FullCostumeSplitterDialog(
                         Button(
                             enabled = activeZoneCount > 0 && !isAiDetecting,
                             onClick = {
-                                onConfirm(alignment, workingZoneGrid.copyOf(), overlapPreset)
+                                onConfirm(alignment, workingZoneGrid.copyOf(), overlapPreset, whiteBgConfig)
                             }
                         ) {
                             Text("Pecah & Pasang ($activeZoneCount Bagian)")

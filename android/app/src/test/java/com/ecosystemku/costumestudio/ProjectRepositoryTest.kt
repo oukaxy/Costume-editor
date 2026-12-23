@@ -1374,6 +1374,74 @@ class ProjectRepositoryTest {
         val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
         assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.MEDIUM, decoded.physicsSway)
     }
+
+    @Test
+    fun whiteBackgroundRemoverClearsOuterAndTappedGapWhileProtectingWhiteInsideOutline() {
+        val w = 24
+        val h = 24
+        val bg = 0xFFFEFEFE.toInt() // slightly off-white AI background
+        val outline = 0xFF202025.toInt()
+        val whiteShirt = 0xFFFFFFFF.toInt()
+        val halo = 0xFFDCDCE0.toInt()
+
+        val pixels = IntArray(w * h) { bg }
+
+        // Draw closed dark rectangle (shirt) from x=4..11, y=4..19 filled with pure white inside
+        for (y in 4..19) {
+            for (x in 4..11) {
+                val isBorder = x == 4 || x == 11 || y == 4 || y == 19
+                pixels[y * w + x] = if (isBorder) outline else whiteShirt
+            }
+        }
+        // Add a soft anti-aliased light-gray halo pixel right outside the left outline
+        pixels[10 * w + 3] = halo
+
+        // Draw a second closed dark box (enclosed white gap between arm & torso) from x=14..20, y=6..16
+        for (y in 6..16) {
+            for (x in 14..20) {
+                val isBorder = x == 14 || x == 20 || y == 6 || y == 16
+                pixels[y * w + x] = if (isBorder) outline else bg
+            }
+        }
+
+        assertTrue(com.ecosystemku.costumestudio.ui.hasOpaqueWhiteBorder(pixels, w, h))
+
+        // Disabled mode leaves pixels untouched
+        val unchanged = com.ecosystemku.costumestudio.ui.removeWhiteBackgroundArgb(
+            pixels,
+            w,
+            h,
+            com.ecosystemku.costumestudio.ui.WhiteBgRemovalConfig(enabled = false)
+        )
+        assertEquals(bg, unchanged[0])
+
+        // Enabled without tap seeds: outer bg cleared, shirt inside protected, enclosed gap still opaque
+        val pass1 = com.ecosystemku.costumestudio.ui.removeWhiteBackgroundArgb(
+            pixels,
+            w,
+            h,
+            com.ecosystemku.costumestudio.ui.WhiteBgRemovalConfig(enabled = true, tolerance = 34)
+        )
+        assertEquals(pixels.size, pass1.size) // 0px resize/crop
+        assertEquals(0, (pass1[0] ushr 24) and 0xFF) // outer corner transparent
+        assertEquals(255, (pass1[10 * w + 7] ushr 24) and 0xFF) // white shirt protected
+        assertEquals(255, (pass1[10 * w + 17] ushr 24) and 0xFF) // enclosed gap untouched yet
+        assertTrue(((pass1[10 * w + 3] ushr 24) and 0xFF) < 255) // white halo pixel feathered/cleared
+
+        // Enabled with tap seed inside enclosed gap (x=17, y=11)
+        val pass2 = com.ecosystemku.costumestudio.ui.removeWhiteBackgroundArgb(
+            pixels,
+            w,
+            h,
+            com.ecosystemku.costumestudio.ui.WhiteBgRemovalConfig(
+                enabled = true,
+                tolerance = 34,
+                extraSeeds = listOf(17f / (w - 1).toFloat() to 11f / (h - 1).toFloat())
+            )
+        )
+        assertEquals(0, (pass2[10 * w + 17] ushr 24) and 0xFF) // enclosed gap cleared!
+        assertEquals(255, (pass2[10 * w + 7] ushr 24) and 0xFF) // white shirt still protected!
+    }
 }
 
 

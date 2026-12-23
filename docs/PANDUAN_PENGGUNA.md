@@ -155,6 +155,9 @@ Layar editor terbagi menjadi **62% viewport kanvas Live2D** di bagian atas dan *
    - **Langkah 1/2: `Paskan Posisi Kostum`**
      - Pilih **`Pose Panduan:`** (`Pose Normal` atau `A-Pose (Lengan Terbuka)`) agar sesuai dengan pose gambar kostum kamu.
      - Pada mode **A-Pose**, lengan kostum akan **otomatis diputar balik** ke pose normal saat dipasang!
+     - **`Hapus Latar Putih`**: jika gambar dari AI masih memiliki latar putih polos (mis. dari **`Panduan` → `Latar Putih Polos`**), langsung aktifkan tombol ini — **ukuran dan posisi model tidak berubah sama sekali (0 piksel bergeser)** dan baju putih di dalam garis tetap aman.
+       - Geser **`Kepekaan`** jika masih ada sisa putih tipis di pinggir atau jika ingin lebih hati-hati.
+       - Aktifkan **`Ketuk Sela`** lalu ketuk area putih yang masih terkurung di sela lengan/badan atau di antara kaki (tekan tombol urungkan bila salah ketuk).
      - Geser & cubit gambar kostum di atas siluet karakter; atur slider **`Transparansi`** untuk mencocokkan bahu, pinggang, dan pergelangan tangan. Gunakan ikon perkecil/perbesar atau **`Reset Pas`** bila perlu.
      - Tekan **`Lanjut: Cek Zona`**.
    - **Langkah 2/2: `Cek & Poles Zona`**
@@ -289,8 +292,8 @@ Diakses dari ikon unduh di kanan atas editor:
 1. Buka tab `Bagian Asli` → sembunyikan baju lama (opsional bila ingin memakai mode `Sesuai Bagian Asli`).
 2. Di tab `Item`, tekan **`Panduan`** → pilih **`A-Pose (Lengan Terbuka)`** + **`Latar Putih Polos (Cocok AI)`** → **`Simpan PNG`**.
 3. Berikan gambar panduan itu ke generator gambar AI dengan instruksi mempertahankan **posisi tubuh, pose lengan terbuka, dan proporsi yang persis sama** (ganti bajunya saja, tanpa latar belakang ramai).
-4. Hapus background putihnya hingga menjadi PNG transparan (usahakan ukuran/rasio tetap `1664 × 2496` atau tidak terpotong).
-5. Impor lewat tombol **`Pecah`** → di Langkah 1/2 aktifkan **`A-Pose (Lengan Terbuka)`** → paskan bahu & pinggang → di Langkah 2/2 cek warna zona (opsional tekan **`Deteksi AI`**) → set `Sambungan Anti-Bolong:` ke `Sedang` (atau `Lebar`) → **`Pecah & Pasang`**.
+4. **Langsung impor gambar berlatar putih itu lewat tombol `Pecah`** (tidak perlu minta AI hapus background agar ukuran & posisi tidak bergeser/mengecil!).
+5. Di Langkah 1/2: aktifkan **`A-Pose (Lengan Terbuka)`** → aktifkan **`Hapus Latar Putih`** (atur **`Kepekaan`** bila perlu & pakai **`Ketuk Sela`** untuk sela lengan/kaki yang masih putih) → paskan bahu & pinggang → di Langkah 2/2 cek warna zona (opsional tekan **`Deteksi AI`**) → set `Sambungan Anti-Bolong:` ke `Sedang` (atau `Lebar`) → **`Pecah & Pasang`**.
 
 ### 5.2 Kostum yang Mengelilingi Bahu & Lengan (*Off-Shoulder*, Bolero, Selendang, *Capelet*)
 Bagian bahu kostum sering kali tertarik aneh jika hanya diikat ke `Badan` (menjadi kaku) atau hanya ke satu lengan (sisi satunya tertarik):

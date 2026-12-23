@@ -155,6 +155,7 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │           ├── ReferenceGuideDialog.kt
             │           ├── UiLabels.kt
             │           ├── WebViewValidatorDialog.kt
+            │           ├── WhiteBackgroundRemover.kt
             │           └── tabs/
             │               ├── ItemTab.kt
             │               ├── PartTab.kt

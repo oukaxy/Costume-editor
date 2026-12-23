@@ -1723,7 +1723,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun confirmFullCostumeSplit(
         alignment: FullCostumeAlignment,
         editedZoneGrid: ByteArray,
-        overlapPreset: JointOverlapPreset
+        overlapPreset: JointOverlapPreset,
+        whiteBgConfig: WhiteBgRemovalConfig = WhiteBgRemovalConfig()
     ) {
         val proj = _uiState.value.activeProject ?: return
         val pending = _uiState.value.pendingFullCostumeSplit ?: return
@@ -1732,7 +1733,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 pendingFullCostumeSplit = null,
                 isBusy = true,
-                busyMessage = "Memecah kostum & memasang ke tiap bagian..."
+                busyMessage = if (whiteBgConfig.enabled) {
+                    "Membersihkan latar putih & memecah kostum..."
+                } else {
+                    "Memecah kostum & memasang ke tiap bagian..."
+                }
             )
         }
 
@@ -1761,9 +1766,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
                     val srcW = fullBmp.width
                     val srcH = fullBmp.height
-                    val srcPixels = IntArray(srcW * srcH)
-                    fullBmp.getPixels(srcPixels, 0, srcW, 0, 0, srcW, srcH)
+                    val rawPixels = IntArray(srcW * srcH)
+                    fullBmp.getPixels(rawPixels, 0, srcW, 0, 0, srcW, srcH)
                     fullBmp.recycle()
+
+                    val srcPixels = if (whiteBgConfig.enabled) {
+                        removeWhiteBackgroundArgb(rawPixels, srcW, srcH, whiteBgConfig)
+                    } else {
+                        rawPixels
+                    }
 
                     val meta = pending.templateMeta
                     val overlay = computeOverlayNormRect(
