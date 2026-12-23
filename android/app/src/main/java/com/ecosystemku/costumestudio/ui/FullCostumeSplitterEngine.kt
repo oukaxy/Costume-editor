@@ -162,6 +162,116 @@ fun computeOverlayNormRect(
     )
 }
 
+internal data class SilhouetteNormBounds(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float
+) {
+    val width: Float get() = max(1e-4f, right - left)
+    val height: Float get() = max(1e-4f, bottom - top)
+    val centerX: Float get() = (left + right) * 0.5f
+    val centerY: Float get() = (top + bottom) * 0.5f
+}
+
+internal fun computeSilhouetteNormBounds(
+    pixels: IntArray,
+    width: Int,
+    height: Int,
+    alphaThreshold: Int = 16
+): SilhouetteNormBounds? {
+    if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+    val ignoreWhiteBg = hasOpaqueWhiteBorder(pixels, width, height)
+    var minX = width
+    var minY = height
+    var maxX = -1
+    var maxY = -1
+    for (y in 0 until height) {
+        val row = y * width
+        for (x in 0 until width) {
+            val px = pixels[row + x]
+            val a = (px ushr 24) and 0xFF
+            if (a <= alphaThreshold) continue
+            if (ignoreWhiteBg) {
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val mn = min(r, min(g, b))
+                val mx = max(r, max(g, b))
+                if (mn >= 232 && (mx - mn) <= 22) continue
+            }
+            if (x < minX) minX = x
+            if (x > maxX) maxX = x
+            if (y < minY) minY = y
+            if (y > maxY) maxY = y
+        }
+    }
+    if (maxX < minX || maxY < minY) return null
+    val fw = max(1f, width.toFloat())
+    val fh = max(1f, height.toFloat())
+    val bounds = SilhouetteNormBounds(
+        left = minX.toFloat() / fw,
+        top = minY.toFloat() / fh,
+        right = (maxX + 1).toFloat() / fw,
+        bottom = (maxY + 1).toFloat() / fh
+    )
+    return if (bounds.width >= 0.02f && bounds.height >= 0.02f) bounds else null
+}
+
+/**
+ * Automatically aligns a costume image's scale and position to match the character guide.
+ * - Matches fingertip-to-fingertip width vs full height intelligently so a tall crown/hat
+ *   doesn't shrink the body scale.
+ * - Anchors horizontally to center and vertically to the bottom edge (feet/soles) for full-body
+ *   images, falling back to vertical center for partial crops.
+ */
+fun computeAutoAlignToGuide(
+    costumePixels: IntArray,
+    costumeWidth: Int,
+    costumeHeight: Int,
+    guidePixels: IntArray,
+    guideWidth: Int,
+    guideHeight: Int,
+    imageWidth: Int,
+    imageHeight: Int,
+    templateWidth: Int,
+    templateHeight: Int
+): FullCostumeAlignment? {
+    val cBounds = computeSilhouetteNormBounds(costumePixels, costumeWidth, costumeHeight) ?: return null
+    val gBounds = computeSilhouetteNormBounds(guidePixels, guideWidth, guideHeight) ?: return null
+
+    val imgAspect = max(1, imageWidth).toFloat() / max(1, imageHeight).toFloat()
+    val tplAspect = max(1, templateWidth).toFloat() / max(1, templateHeight).toFloat()
+    val baseW = (imgAspect / tplAspect).coerceIn(0.1f, 6f)
+    val baseH = 1f
+
+    val curW = max(1e-4f, cBounds.width * baseW)
+    val curH = max(1e-4f, cBounds.height * baseH)
+    val scaleW = gBounds.width / curW
+    val scaleH = gBounds.height / curH
+    val ratio = max(scaleW, scaleH) / max(1e-4f, min(scaleW, scaleH))
+    val isFullBodyMatch = ratio <= 1.25f
+
+    val targetScale = (if (isFullBodyMatch) max(scaleW, scaleH) else min(scaleW, scaleH))
+        .coerceIn(0.25f, 3.5f)
+    val drawW = baseW * targetScale
+    val drawH = baseH * targetScale
+
+    val offsetX = (gBounds.centerX - 0.5f - (cBounds.centerX - 0.5f) * drawW).coerceIn(-0.8f, 0.8f)
+    val offsetY = if (isFullBodyMatch) {
+        // Anchor the soles/bottom edge so crowns/hats don't push the shoes downward
+        (gBounds.bottom - 0.5f - (cBounds.bottom - 0.5f) * drawH).coerceIn(-0.8f, 0.8f)
+    } else {
+        (gBounds.centerY - 0.5f - (cBounds.centerY - 0.5f) * drawH).coerceIn(-0.8f, 0.8f)
+    }
+
+    return FullCostumeAlignment(
+        offsetNormX = offsetX,
+        offsetNormY = offsetY,
+        scale = targetScale
+    )
+}
+
 fun paintZoneBrushCircle(
     zoneGrid: ByteArray,
     zoneWidth: Int,

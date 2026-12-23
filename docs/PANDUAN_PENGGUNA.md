@@ -158,7 +158,9 @@ Layar editor terbagi menjadi **62% viewport kanvas Live2D** di bagian atas dan *
      - **`Hapus Latar Putih`**: jika gambar dari AI masih memiliki latar putih polos (mis. dari **`Panduan` → `Latar Putih Polos`**), langsung aktifkan tombol ini — **ukuran dan posisi model tidak berubah sama sekali (0 piksel bergeser)** dan baju putih di dalam garis tetap aman.
        - Geser **`Kepekaan`** jika masih ada sisa putih tipis di pinggir atau jika ingin lebih hati-hati.
        - Aktifkan **`Ketuk Sela`** lalu ketuk area putih yang masih terkurung di sela lengan/badan atau di antara kaki (tekan tombol urungkan bila salah ketuk).
-     - Geser & cubit gambar kostum di atas siluet karakter; atur slider **`Transparansi`** untuk mencocokkan bahu, pinggang, dan pergelangan tangan. Gunakan ikon perkecil/perbesar atau **`Reset Pas`** bila perlu.
+     - **`Pas Otomatis`**: otomatis menyamakan ukuran & posisi siluet gambar ke siluet **`Panduan`** (mengatasi gambar hasil AI yang mengecil 2%–4%, tetap menambatkan sol sepatu walau ada mahkota/topi tinggi).
+     - **Kontrol Presisi**: tampilan angka **`Skala X.X%`**, tombol **`-4%` / `-0.5%` / `+0.5%` / `+4%`**, dan **pad panah geser halus 4 arah** di pojok kiri bawah kanvas untuk merapikan selisih 1–2 piksel.
+     - Geser & cubit gambar kostum di atas siluet karakter; atur slider **`Transparansi`** untuk mencocokkan bahu, pinggang, dan pergelangan tangan, atau tekan **`Reset Pas`** bila perlu.
      - Tekan **`Lanjut: Cek Zona`**.
    - **Langkah 2/2: `Cek & Poles Zona`**
      - **Bilah atas kanvas**: Pill status mode (`Kuas: <zona>` / `Mode: Zoom/Geser`), tombol ganti mode **`Zoom / Geser Layar`** ↔ **`Kembali ke Kuas`**, **`Urungkan`**, **`Ulangi`**, dan **`Reset Zona Otomatis`**.

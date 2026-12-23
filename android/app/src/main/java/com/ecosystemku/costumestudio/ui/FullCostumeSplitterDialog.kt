@@ -30,6 +30,11 @@ import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Brush
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PanTool
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.TouchApp
@@ -92,6 +97,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import java.util.Locale
 
 data class PendingFullCostumeSplit(
     val sourceFilePath: String,
@@ -137,6 +143,14 @@ fun FullCostumeSplitterDialog(
     var step by remember(pending.sourceFilePath) { mutableIntStateOf(1) }
     var alignment by remember(pending.sourceFilePath) { mutableStateOf(FullCostumeAlignment()) }
     var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
+    var isAligningAuto by remember(pending.sourceFilePath) { mutableStateOf(false) }
+    val guidePreviewPixels = remember(pending.guidePreviewBitmap) {
+        val gw = pending.guidePreviewBitmap.width
+        val gh = pending.guidePreviewBitmap.height
+        IntArray(gw * gh).also { arr ->
+            pending.guidePreviewBitmap.getPixels(arr, 0, gw, 0, 0, gw, gh)
+        }
+    }
 
     // Step 1: Non-destructive automatic white background removal (preserves exact pixel dimensions)
     val detectedWhiteBorder = remember(pending.sourceFilePath, pending.costumePreviewPixels) {
@@ -662,6 +676,89 @@ fun FullCostumeSplitterDialog(
                         }
                     }
 
+                    // Step 1 floating bottom-left 4-direction fine nudge pad
+                    if (step == 1 && !isTapGapMode) {
+                        val nudgeStep = 0.002f
+                        Surface(
+                            color = Color.Black.copy(alpha = 0.56f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(8.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        alignment = alignment.copy(
+                                            offsetNormY = (alignment.offsetNormY - nudgeStep).coerceIn(-0.8f, 0.8f)
+                                        )
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Geser Atas Halus",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = {
+                                            alignment = alignment.copy(
+                                                offsetNormX = (alignment.offsetNormX - nudgeStep).coerceIn(-0.8f, 0.8f)
+                                            )
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.KeyboardArrowLeft,
+                                            contentDescription = "Geser Kiri Halus",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            alignment = alignment.copy(
+                                                offsetNormX = (alignment.offsetNormX + nudgeStep).coerceIn(-0.8f, 0.8f)
+                                            )
+                                        },
+                                        modifier = Modifier.size(32.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.KeyboardArrowRight,
+                                            contentDescription = "Geser Kanan Halus",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        alignment = alignment.copy(
+                                            offsetNormY = (alignment.offsetNormY + nudgeStep).coerceIn(-0.8f, 0.8f)
+                                        )
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Geser Bawah Halus",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Step 2 floating toolbar (non-overlapping top bar: Mode pill + Zoom/Undo/Redo/Reset)
                     if (step == 2) {
                         Row(
@@ -916,18 +1013,85 @@ fun FullCostumeSplitterDialog(
                             valueRange = 0.25f..1f,
                             modifier = Modifier.weight(1f)
                         )
-                        IconButton(onClick = {
-                            alignment = alignment.copy(scale = (alignment.scale * 0.96f).coerceIn(0.25f, 3.5f))
-                        }) {
-                            Icon(Icons.Default.ZoomOut, contentDescription = "Perkecil")
-                        }
-                        IconButton(onClick = {
-                            alignment = alignment.copy(scale = (alignment.scale * 1.04f).coerceIn(0.25f, 3.5f))
-                        }) {
-                            Icon(Icons.Default.ZoomIn, contentDescription = "Perbesar")
-                        }
                         TextButton(onClick = { alignment = FullCostumeAlignment() }) {
                             Text("Reset Pas")
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            enabled = !isAligningAuto,
+                            onClick = {
+                                if (isAligningAuto) return@FilterChip
+                                isAligningAuto = true
+                                val cPx = activeCostumePixels
+                                val cW = activeCostumeBitmap.width
+                                val cH = activeCostumeBitmap.height
+                                val gW = pending.guidePreviewBitmap.width
+                                val gH = pending.guidePreviewBitmap.height
+                                scope.launch {
+                                    val fitted = withContext(Dispatchers.Default) {
+                                        computeAutoAlignToGuide(
+                                            costumePixels = cPx,
+                                            costumeWidth = cW,
+                                            costumeHeight = cH,
+                                            guidePixels = guidePreviewPixels,
+                                            guideWidth = gW,
+                                            guideHeight = gH,
+                                            imageWidth = pending.sourceWidth,
+                                            imageHeight = pending.sourceHeight,
+                                            templateWidth = pending.templateMeta.imageWidth,
+                                            templateHeight = pending.templateMeta.imageHeight
+                                        )
+                                    }
+                                    isAligningAuto = false
+                                    if (fitted != null) {
+                                        alignment = fitted
+                                    }
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.CenterFocusStrong,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            },
+                            label = {
+                                Text(
+                                    if (isAligningAuto) "Mencocokkan..." else "Pas Otomatis",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Skala %.1f%%", alignment.scale * 100f),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        listOf(
+                            -0.04f to "-4%",
+                            -0.005f to "-0.5%",
+                            0.005f to "+0.5%",
+                            0.04f to "+4%"
+                        ).forEach { (delta, label) ->
+                            FilterChip(
+                                selected = false,
+                                onClick = {
+                                    alignment = alignment.copy(
+                                        scale = (alignment.scale + delta).coerceIn(0.25f, 3.5f)
+                                    )
+                                },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                            )
                         }
                     }
                 } else {

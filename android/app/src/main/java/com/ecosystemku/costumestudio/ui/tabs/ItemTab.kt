@@ -1284,17 +1284,25 @@ private fun ItemRowCard(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                IconButton(onClick = onToggleVisible) {
+                IconButton(
+                    onClick = onToggleVisible,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         if (item.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                        contentDescription = "Toggle Tampil"
+                        contentDescription = "Toggle Tampil",
+                        modifier = Modifier.size(20.dp)
                     )
                 }
-                IconButton(onClick = onToggleLock) {
+                IconButton(
+                    onClick = onToggleLock,
+                    modifier = Modifier.size(36.dp)
+                ) {
                     Icon(
                         if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
                         contentDescription = if (isLocked) "Buka Kunci Item" else "Kunci Posisi Item",
-                        tint = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
                 Text(
@@ -1303,20 +1311,75 @@ private fun ItemRowCard(
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp)
                 )
-                IconButton(onClick = onMoveUp) {
-                    Icon(Icons.Default.ArrowUpward, contentDescription = "Geser ke Atas")
+                IconButton(
+                    onClick = onDelete,
+                    enabled = !isLocked,
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Hapus Item",
+                        tint = if (isLocked) {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        },
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
-                IconButton(onClick = onMoveDown) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = "Geser ke Bawah")
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                IconButton(
+                    onClick = onMoveUp,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.ArrowUpward,
+                        contentDescription = "Geser ke Atas",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
-                IconButton(onClick = onMirror, enabled = !isLocked) {
-                    Icon(Icons.Default.Flip, contentDescription = "Balik Kiri-Kanan")
+                IconButton(
+                    onClick = onMoveDown,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.ArrowDownward,
+                        contentDescription = "Geser ke Bawah",
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onMirror,
+                    enabled = !isLocked,
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(
+                        Icons.Default.Flip,
+                        contentDescription = "Balik Kiri-Kanan",
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
                 Box {
-                    IconButton(onClick = { copyMenuExpanded = true }) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplikat, Salin Posisi & Paskan")
+                    IconButton(
+                        onClick = { copyMenuExpanded = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ContentCopy,
+                            contentDescription = "Duplikat, Salin Posisi & Paskan",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                     DropdownMenu(
                         expanded = copyMenuExpanded,
@@ -1386,12 +1449,17 @@ private fun ItemRowCard(
                     }
                 }
                 if (isSelected) {
-                    IconButton(onClick = onResetTransform, enabled = !isLocked) {
-                        Icon(Icons.Default.RestartAlt, contentDescription = "Kembalikan Ukuran Awal")
+                    IconButton(
+                        onClick = onResetTransform,
+                        enabled = !isLocked,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.RestartAlt,
+                            contentDescription = "Kembalikan Ukuran Awal",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                }
-                IconButton(onClick = onDelete, enabled = !isLocked) {
-                    Icon(Icons.Default.Delete, contentDescription = "Hapus Item")
                 }
             }
 

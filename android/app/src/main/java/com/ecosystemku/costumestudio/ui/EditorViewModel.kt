@@ -1053,6 +1053,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val parts = _uiState.value.modelSummary?.parts.orEmpty()
         val preferredTokens = when (selectedItem.attachTarget) {
             AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
+            AttachTarget.HEAD_WITH_BODY -> listOf("PartHead", "Head", "PartNeck", "Neck", "UpperBody")
             AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
             AttachTarget.ARM_R, AttachTarget.HAND_R -> listOf("PartArmR", "ArmR", "UpperBody")
             AttachTarget.ARM_L, AttachTarget.HAND_L -> listOf("PartArmL", "ArmL", "UpperBody")

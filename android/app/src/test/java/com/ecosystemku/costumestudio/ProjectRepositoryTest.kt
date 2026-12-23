@@ -1442,6 +1442,51 @@ class ProjectRepositoryTest {
         assertEquals(0, (pass2[10 * w + 17] ushr 24) and 0xFF) // enclosed gap cleared!
         assertEquals(255, (pass2[10 * w + 7] ushr 24) and 0xFF) // white shirt still protected!
     }
+
+    @Test
+    fun autoAlignToGuideRecoversShrinkAndAnchorsFeetDespiteCrown() {
+        val w = 100
+        val h = 100
+        val guide = IntArray(w * h)
+        // Guide silhouette (bare Rem A-Pose): x=12..87 (width=76), y=18..89 (height=72, bottom=90)
+        for (y in 18..89) {
+            for (x in 12..87) {
+                guide[y * w + x] = 0xFF3366AA.toInt()
+            }
+        }
+
+        // Costume shrank by ~4% width (width=73 -> x=15..87 shifted +1.5px right)
+        // and shifted bottom up slightly (bottom=86 instead of 90) PLUS has a tall crown (y=10..85)
+        val costume = IntArray(w * h)
+        for (y in 10..85) {
+            for (x in 15..87) {
+                costume[y * w + x] = 0xFFAA6633.toInt()
+            }
+        }
+
+        val aligned = com.ecosystemku.costumestudio.ui.computeAutoAlignToGuide(
+            costumePixels = costume,
+            costumeWidth = w,
+            costumeHeight = h,
+            guidePixels = guide,
+            guideWidth = w,
+            guideHeight = h,
+            imageWidth = w,
+            imageHeight = h,
+            templateWidth = w,
+            templateHeight = h
+        )
+        assertTrue(aligned != null)
+        // Recovers width scale ~76 / 73 = 1.041 despite taller crown!
+        assertEquals(76f / 73f, aligned!!.scale, 0.01f)
+
+        val ov = com.ecosystemku.costumestudio.ui.computeOverlayNormRect(w, h, w, h, aligned)
+        // Horizontal center and bottom shoe line match guide accurately
+        val cCx = ov.left + (51.5f / 100f) * ov.width
+        val cBot = ov.top + (86f / 100f) * ov.height
+        assertEquals(50f / 100f, cCx, 0.005f)
+        assertEquals(90f / 100f, cBot, 0.005f)
+    }
 }
 
 
