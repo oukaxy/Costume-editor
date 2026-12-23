@@ -38,10 +38,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -112,7 +115,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var previewTimeSec: Float = 0f
 
+    private val projectVersion = AtomicLong(0L)
     private var applyJob: Job? = null
+    private var throttledSyncJob: Job? = null
+
+    @Volatile
+    private var pendingSyncProject: CostumeProject? = null
+
+    private var gestureUndoSnapshot: CostumeProject? = null
+    private var gestureModified: Boolean = false
     private var preferredGuideAPose: Boolean = false
 
     val previewRenderer = Live2DPreviewRenderer { dt ->
@@ -122,14 +133,18 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         } else {
             val clip = activeMotionClip
             val params = when {
-                clip != null -> {
+                clip != null && previewPlaying -> {
                     previewTimeSec += dt
                     val bounds = _uiState.value.modelSummary?.parameters?.associateBy { it.id } ?: emptyMap()
-                    clip.evaluateInto(previewTimeSec, currentParams, bounds)
+                    val evaluated = clip.evaluateInto(previewTimeSec, currentParams, bounds)
+                    currentParams = evaluated
+                    evaluated
                 }
                 previewPlaying -> {
                     previewTimeSec += dt
-                    buildIdlePreviewParams(previewTimeSec)
+                    val evaluated = buildIdlePreviewParams(previewTimeSec)
+                    currentParams = evaluated
+                    evaluated
                 }
                 else -> currentParams
             }
@@ -246,7 +261,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         it.copy(
                             activeProject = project,
                             modelSummary = summary,
-                            selectedItemId = project.customItems.firstOrNull()?.id,
+                            selectedItemId = null,
+                            isCameraMode = false,
                             paramValues = defaults,
                             camera = CameraState(),
                             canUndo = false,
@@ -274,6 +290,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun closeEditor() {
         applyJob?.cancel()
+        throttledSyncJob?.cancel()
+        pendingSyncProject = null
+        gestureUndoSnapshot = null
+        gestureModified = false
+        undoStack.clear()
+        redoStack.clear()
         previewPlaying = false
         activeMotionClip = null
         previewTimeSec = 0f
@@ -296,6 +318,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 modelSummary = null,
                 selectedItemId = null,
                 isCameraMode = false,
+                canUndo = false,
+                canRedo = false,
                 pendingPngCrop = null,
                 pendingReferenceGuide = null,
                 pendingFullCostumeSplit = null,
@@ -338,11 +362,21 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun togglePreviewPlay() {
-        val currentlyActive = previewPlaying || activeMotionClip != null
-        if (currentlyActive) {
+        if (previewPlaying) {
             previewPlaying = false
-            activeMotionClip = null
-            _uiState.update { it.copy(isPreviewPlaying = false, activeMotionId = null) }
+            val frozen = currentParams
+            _uiState.update {
+                it.copy(
+                    paramValues = frozen,
+                    isPreviewPlaying = false
+                )
+            }
+            return
+        }
+        val selectedClip = activeMotionClip
+        if (selectedClip != null) {
+            previewPlaying = true
+            _uiState.update { it.copy(isPreviewPlaying = true, activeMotionId = selectedClip.id) }
             return
         }
         previewTimeSec = 0f
@@ -360,9 +394,25 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun playMotionClip(clipId: String) {
         if (activeMotionClip?.id == clipId) {
-            previewPlaying = false
-            activeMotionClip = null
-            _uiState.update { it.copy(isPreviewPlaying = false, activeMotionId = null) }
+            if (previewPlaying) {
+                previewPlaying = false
+                val frozen = currentParams
+                _uiState.update {
+                    it.copy(
+                        paramValues = frozen,
+                        isPreviewPlaying = false,
+                        activeMotionId = clipId
+                    )
+                }
+            } else {
+                previewPlaying = true
+                _uiState.update {
+                    it.copy(
+                        isPreviewPlaying = true,
+                        activeMotionId = clipId
+                    )
+                }
+            }
             return
         }
         val clip = _uiState.value.availableMotions.firstOrNull { it.id == clipId } ?: return
@@ -408,16 +458,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setParamValue(paramId: String, value: Float) {
         previewPlaying = false
-        activeMotionClip = null
         val next = currentParams.toMutableMap()
         next[paramId] = value
         currentParams = next
-        _uiState.update { it.copy(paramValues = next, isPreviewPlaying = false, activeMotionId = null) }
+        _uiState.update { it.copy(paramValues = next, isPreviewPlaying = false) }
     }
 
     fun resetPoseNeutral() {
         previewPlaying = false
         activeMotionClip = null
+        previewTimeSec = 0f
         val defaults = _uiState.value.modelSummary?.parameters?.associate { it.id to it.default } ?: return
         currentParams = defaults
         _uiState.update { it.copy(paramValues = defaults, isPreviewPlaying = false, activeMotionId = null) }
@@ -811,26 +861,158 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun beginItemTransformGesture() {
+        gestureUndoSnapshot = _uiState.value.activeProject
+        gestureModified = false
+    }
+
+    fun endItemTransformGesture() {
+        val snapshot = gestureUndoSnapshot
+        val modified = gestureModified
+        gestureUndoSnapshot = null
+        gestureModified = false
+        val current = _uiState.value.activeProject ?: return
+        if (modified && snapshot != null && snapshot != current) {
+            undoStack.addLast(snapshot)
+            if (undoStack.size > 30) undoStack.removeFirst()
+            redoStack.clear()
+            applyProjectUpdate(current, debounceMs = 0L)
+        } else if (modified) {
+            applyProjectUpdate(current, debounceMs = 0L)
+        }
+    }
+
     fun transformSelectedItem(dxModel: Float, dyModel: Float, scaleFactor: Float, rotationDeltaDeg: Float) {
         val selectedId = _uiState.value.selectedItemId ?: return
-        mutateProject(recordUndo = false, debounceMs = 120L) { proj ->
+        val current = _uiState.value.activeProject ?: return
+        val target = current.customItems.find { it.id == selectedId } ?: return
+        if (target.locked) return
+        val next = current.copy(
+            customItems = current.customItems.map { item ->
+                if (item.id != selectedId) item
+                else {
+                    val t = item.transform
+                    item.copy(
+                        transform = t.copy(
+                            centerX = t.centerX + dxModel,
+                            centerY = t.centerY + dyModel,
+                            scaleX = (t.scaleX * scaleFactor).coerceIn(0.1f, 8f),
+                            scaleY = (t.scaleY * scaleFactor).coerceIn(0.1f, 8f),
+                            rotationDeg = (t.rotationDeg + rotationDeltaDeg) % 360f
+                        )
+                    )
+                }
+            }
+        )
+        if (next == current) return
+        if (gestureUndoSnapshot != null) gestureModified = true
+        scheduleThrottledSync(next)
+    }
+
+    fun setItemScaleLive(itemId: String, targetScale: Float) {
+        val current = _uiState.value.activeProject ?: return
+        val target = current.customItems.find { it.id == itemId } ?: return
+        if (target.locked) return
+        val safe = targetScale.coerceIn(0.1f, 8f)
+        val next = current.copy(
+            customItems = current.customItems.map { item ->
+                if (item.id != itemId) item
+                else {
+                    val t = item.transform
+                    item.copy(transform = t.copy(scaleX = safe, scaleY = safe))
+                }
+            }
+        )
+        if (next == current) return
+        if (gestureUndoSnapshot == null) {
+            gestureUndoSnapshot = current
+        }
+        gestureModified = true
+        scheduleThrottledSync(next)
+    }
+
+    fun setItemOpacityLive(itemId: String, opacity: Float) {
+        val current = _uiState.value.activeProject ?: return
+        val safe = opacity.coerceIn(0f, 1f)
+        val next = current.copy(
+            customItems = current.customItems.map { item ->
+                if (item.id != itemId) item else item.copy(opacity = safe)
+            }
+        )
+        if (next == current) return
+        if (gestureUndoSnapshot == null) {
+            gestureUndoSnapshot = current
+        }
+        gestureModified = true
+        scheduleThrottledSync(next)
+    }
+
+    fun toggleItemLocked(itemId: String) {
+        mutateProject { proj ->
             proj.copy(
                 customItems = proj.customItems.map { item ->
-                    if (item.id != selectedId) item
-                    else {
-                        val t = item.transform
-                        item.copy(
-                            transform = t.copy(
-                                centerX = t.centerX + dxModel,
-                                centerY = t.centerY + dyModel,
-                                scaleX = (t.scaleX * scaleFactor).coerceIn(0.1f, 8f),
-                                scaleY = (t.scaleY * scaleFactor).coerceIn(0.1f, 8f),
-                                rotationDeg = (t.rotationDeg + rotationDeltaDeg) % 360f
-                            )
-                        )
-                    }
+                    if (item.id == itemId) item.copy(locked = !item.locked) else item
                 }
             )
+        }
+    }
+
+    fun setItemPivotPreservingPosition(itemId: String, newPivotX: Float, newPivotY: Float) {
+        val current = _uiState.value.activeProject ?: return
+        val item = current.customItems.find { it.id == itemId } ?: return
+        if (item.locked) return
+        val px = newPivotX.coerceIn(0f, 1f)
+        val py = newPivotY.coerceIn(0f, 1f)
+        val t = item.transform
+        if (kotlin.math.abs(t.pivotX - px) < 1e-4f && kotlin.math.abs(t.pivotY - py) < 1e-4f) return
+
+        val ppu = _uiState.value.modelSummary?.canvas?.pixelsPerUnit?.takeIf { it > 1e-4f } ?: 1f
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(item.sourcePngPath, opts)
+        val wWorld = (if (opts.outWidth > 0) opts.outWidth.toFloat() else 280f) * t.scaleX / ppu
+        val hWorld = (if (opts.outHeight > 0) opts.outHeight.toFloat() else 280f) * t.scaleY / ppu
+
+        val dxLocal = (px - t.pivotX) * wWorld
+        val dyLocal = (t.pivotY - py) * hWorld
+        val rad = Math.toRadians(t.rotationDeg.toDouble())
+        val cosR = cos(rad).toFloat()
+        val sinR = sin(rad).toFloat()
+        val newCx = t.centerX + dxLocal * cosR - dyLocal * sinR
+        val newCy = t.centerY + dxLocal * sinR + dyLocal * cosR
+
+        updateItem(itemId) { cur ->
+            cur.copy(
+                transform = cur.transform.copy(
+                    centerX = newCx,
+                    centerY = newCy,
+                    pivotX = px,
+                    pivotY = py
+                )
+            )
+        }
+    }
+
+    private fun scheduleThrottledSync(project: CostumeProject) {
+        projectVersion.incrementAndGet()
+        pendingSyncProject = project
+        _uiState.update { it.copy(activeProject = project) }
+        if (throttledSyncJob?.isActive == true) return
+        throttledSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            while (isActive) {
+                val p = pendingSyncProject ?: break
+                pendingSyncProject = null
+                val h = sessionHandle
+                if (h != 0L) {
+                    CostumeCoreBridge.updateProjectOnSession(h, p).onSuccess {
+                        previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                    }
+                }
+                if (pendingSyncProject != null) {
+                    delay(32L)
+                } else {
+                    break
+                }
+            }
         }
     }
 
@@ -854,6 +1036,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun removeItem(itemId: String) {
+        val target = _uiState.value.activeProject?.customItems?.find { it.id == itemId } ?: return
+        if (target.locked) return
         mutateProject { proj ->
             proj.copy(customItems = proj.customItems.filterNot { it.id == itemId })
         }
@@ -864,13 +1048,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun snapSelectedToCenter() {
         val selectedId = _uiState.value.selectedItemId ?: return
-        val selectedItem = _uiState.value.activeProject?.customItems?.find { it.id == selectedId }
+        val selectedItem = _uiState.value.activeProject?.customItems?.find { it.id == selectedId } ?: return
+        if (selectedItem.locked) return
         val parts = _uiState.value.modelSummary?.parts.orEmpty()
-        val preferredTokens = when (selectedItem?.attachTarget) {
+        val preferredTokens = when (selectedItem.attachTarget) {
             AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
             AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
-            AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
-            AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+            AttachTarget.ARM_R, AttachTarget.HAND_R -> listOf("PartArmR", "ArmR", "UpperBody")
+            AttachTarget.ARM_L, AttachTarget.HAND_L -> listOf("PartArmL", "ArmL", "UpperBody")
             AttachTarget.LEG_R -> listOf("PartFootR", "PartLegR", "FootR", "LegR", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
             AttachTarget.LEG_L -> listOf("PartFootL", "PartLegL", "FootL", "LegL", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
             AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
@@ -891,6 +1076,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun nudgeSelectedItem(dirX: Float, dirY: Float) {
         val selectedId = _uiState.value.selectedItemId ?: return
+        val selectedItem = _uiState.value.activeProject?.customItems?.find { it.id == selectedId } ?: return
+        if (selectedItem.locked) return
         val canvasHeight = _uiState.value.modelSummary?.canvas?.height?.takeIf { it > 0f }
             ?: previewRenderer.lastCanvasHeight.takeIf { it > 0f }
             ?: 2000f
@@ -969,6 +1156,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun pasteItemPlacement(itemId: String) {
+        val target = _uiState.value.activeProject?.customItems?.find { it.id == itemId } ?: return
+        if (target.locked) return
         val copied = _uiState.value.copiedPlacement ?: return
         updateItem(itemId) { item ->
             item.copy(
@@ -982,6 +1171,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun fitItemToTargetPart(itemId: String) {
         val item = _uiState.value.activeProject?.customItems?.find { it.id == itemId } ?: return
+        if (item.locked) return
         val summary = _uiState.value.modelSummary
         val targetPart = resolveTargetPartForItem(item, summary) ?: return
         val ppu = summary?.canvas?.pixelsPerUnit?.takeIf { it > 0f } ?: 1f
@@ -1024,6 +1214,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
 
     fun resetSelectedTransform() {
         val selectedId = _uiState.value.selectedItemId ?: return
+        val target = _uiState.value.activeProject?.customItems?.find { it.id == selectedId } ?: return
+        if (target.locked) return
         updateItem(selectedId) {
             it.copy(transform = ItemTransform(), mirrorX = false)
         }
@@ -1033,14 +1225,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val current = _uiState.value.activeProject ?: return
         val prev = undoStack.removeLastOrNull() ?: return
         redoStack.addLast(current)
-        applyProjectUpdate(prev)
+        if (redoStack.size > 30) redoStack.removeFirst()
+        applyProjectUpdate(prev, keepValidSelection = true)
     }
 
     fun redo() {
         val current = _uiState.value.activeProject ?: return
         val next = redoStack.removeLastOrNull() ?: return
         undoStack.addLast(current)
-        applyProjectUpdate(next)
+        if (undoStack.size > 30) undoStack.removeFirst()
+        applyProjectUpdate(next, keepValidSelection = true)
     }
 
     private fun mutateProject(
@@ -1059,10 +1253,23 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyProjectUpdate(next, debounceMs)
     }
 
-    private fun applyProjectUpdate(project: CostumeProject, debounceMs: Long = 0L) {
-        _uiState.update {
-            it.copy(
+    private fun applyProjectUpdate(
+        project: CostumeProject,
+        debounceMs: Long = 0L,
+        keepValidSelection: Boolean = false
+    ) {
+        val version = projectVersion.incrementAndGet()
+        pendingSyncProject = null
+        throttledSyncJob?.cancel()
+        _uiState.update { state ->
+            val validSelected = if (keepValidSelection && state.selectedItemId != null) {
+                if (project.customItems.any { it.id == state.selectedItemId }) state.selectedItemId else null
+            } else {
+                state.selectedItemId
+            }
+            state.copy(
                 activeProject = project,
+                selectedItemId = validSelected,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
             )
@@ -1070,16 +1277,24 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyJob?.cancel()
         applyJob = viewModelScope.launch(Dispatchers.IO) {
             if (debounceMs > 0L) delay(debounceMs)
+            if (!isActive || version != projectVersion.get()) return@launch
             val saved = repo.saveProject(project)
+            if (!isActive || version != projectVersion.get()) return@launch
             val h = sessionHandle
             if (h != 0L) {
                 CostumeCoreBridge.updateProjectOnSession(h, saved).onSuccess {
-                    previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                    if (isActive && version == projectVersion.get()) {
+                        previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                    }
                 }.onFailure { err ->
-                    _uiState.update { it.copy(errorMessage = err.message) }
+                    if (isActive && version == projectVersion.get()) {
+                        _uiState.update { it.copy(errorMessage = err.message) }
+                    }
                 }
             }
-            _uiState.update { it.copy(activeProject = saved) }
+            if (isActive && version == projectVersion.get()) {
+                _uiState.update { it.copy(activeProject = saved) }
+            }
         }
     }
 
@@ -1775,6 +1990,8 @@ internal fun mirrorCostumeItem(
     val swappedTarget = when (item.attachTarget) {
         AttachTarget.ARM_R -> AttachTarget.ARM_L
         AttachTarget.ARM_L -> AttachTarget.ARM_R
+        AttachTarget.HAND_R -> AttachTarget.HAND_L
+        AttachTarget.HAND_L -> AttachTarget.HAND_R
         AttachTarget.LEG_R -> AttachTarget.LEG_L
         AttachTarget.LEG_L -> AttachTarget.LEG_R
         else -> item.attachTarget
@@ -1842,13 +2059,15 @@ internal fun mirrorCostumeItem(
     val t = item.transform
     val mirroredRot = if (t.rotationDeg == 0f) 0f else -t.rotationDeg
     val mirroredX = if (t.centerX == 0f) 0f else -t.centerX
+    val mirroredPivotX = (1f - t.pivotX.coerceIn(0f, 1f)).coerceIn(0f, 1f)
 
     return item.copy(
         id = newId,
         name = mirroredItemName(item.name),
         transform = t.copy(
             centerX = mirroredX,
-            rotationDeg = mirroredRot
+            rotationDeg = mirroredRot,
+            pivotX = mirroredPivotX
         ),
         attachTarget = swappedTarget,
         targetDeformerId = swappedDeformerId,
@@ -1994,8 +2213,8 @@ internal fun resolveTargetPartForItem(
     val preferredTokens = when (item.attachTarget) {
         AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
         AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
-        AttachTarget.ARM_R -> listOf("PartArmR", "ArmR", "UpperBody")
-        AttachTarget.ARM_L -> listOf("PartArmL", "ArmL", "UpperBody")
+        AttachTarget.ARM_R, AttachTarget.HAND_R -> listOf("PartArmR", "ArmR", "UpperBody")
+        AttachTarget.ARM_L, AttachTarget.HAND_L -> listOf("PartArmL", "ArmL", "UpperBody")
         AttachTarget.LEG_R -> listOf("PartFootR", "PartLegR", "FootR", "LegR", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
         AttachTarget.LEG_L -> listOf("PartFootL", "PartLegL", "FootL", "LegL", "PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")
         AttachTarget.LEG -> listOf("PartFoot", "PartLeg", "Foot", "Leg", "PartLowerBody", "LowerBody")

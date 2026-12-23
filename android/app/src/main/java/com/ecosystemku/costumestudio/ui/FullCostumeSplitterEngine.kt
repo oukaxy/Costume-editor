@@ -37,6 +37,13 @@ enum class CostumeZone(
         attachTarget = AttachTarget.BODY,
         argbColor = 0xFF42A5F5.toInt()
     ),
+    BACK_BODY(
+        id = 8,
+        label = "Belakang / Jubah",
+        shortLabel = "Belakang",
+        attachTarget = AttachTarget.BODY,
+        argbColor = 0xFF5C6BC0.toInt()
+    ),
     ARM_R(
         id = 3,
         label = "Lengan Kiri Layar",
@@ -84,12 +91,15 @@ enum class CostumeZone(
         val activeZones: List<CostumeZone> = listOf(
             HEAD,
             UPPER_BODY,
+            BACK_BODY,
             ARM_R,
             ARM_L,
             SKIRT,
             LEG_R,
             LEG_L
         )
+
+        val maxId: Int = entries.maxOf { it.id.toInt() }
 
         fun fromId(id: Byte): CostumeZone = entries.firstOrNull { it.id == id } ?: SKIP
     }
@@ -235,7 +245,7 @@ fun buildZoneWeightMap(
     val weights = FloatArray(total)
     if (zoneWidth <= 0 || zoneHeight <= 0 || zoneGrid.size < total) return weights
 
-    if (overlapCells <= 0) {
+    if (overlapCells <= 0 || targetZoneId == CostumeZone.BACK_BODY.id) {
         for (i in 0 until total) {
             if (zoneGrid[i] == targetZoneId) weights[i] = 1f
         }
@@ -286,8 +296,8 @@ fun buildZoneWeightMap(
             if (nx < 0 || ny < 0 || nx >= zoneWidth || ny >= zoneHeight) return
             val nIdx = ny * zoneWidth + nx
             if (dist[nIdx] != -1) return
-            // Never expand overlap into SKIP (0) regions explicitly excluded by the user.
-            if (zoneGrid[nIdx] == CostumeZone.SKIP.id) return
+            // Never expand overlap into SKIP (0) or isolated BACK_BODY (cape/back) regions.
+            if (zoneGrid[nIdx] == CostumeZone.SKIP.id || zoneGrid[nIdx] == CostumeZone.BACK_BODY.id) return
             dist[nIdx] = nextDist
             queue[qTail++] = nIdx
         }
@@ -562,6 +572,31 @@ fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): Draw
             if (pid != null) DrawOrderAnchor(DrawAnchorSide.AFTER, pid, 435f)
             else DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
         }
+        CostumeZone.BACK_BODY -> {
+            val includeTokens = listOf(
+                "upperbody", "lowerbody", "body", "skirt", "dress",
+                "cloth", "arm", "leg", "foot", "hip", "torso", "waist"
+            )
+            val excludeTokens = listOf(
+                "hair", "head", "face", "eye", "mouth", "brow", "shadow", "effect", "bg"
+            )
+            val lowestPart = parts
+                .filter { part ->
+                    part.meshCount > 0 && part.minDrawOrder <= part.maxDrawOrder &&
+                        includeTokens.any { part.id.contains(it, ignoreCase = true) } &&
+                        excludeTokens.none { part.id.contains(it, ignoreCase = true) }
+                }
+                .minByOrNull { it.minDrawOrder }
+            if (lowestPart != null) {
+                DrawOrderAnchor(
+                    DrawAnchorSide.BEFORE,
+                    lowestPart.id,
+                    (lowestPart.minDrawOrder - 2f).coerceIn(0f, 1000f)
+                )
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 180f)
+            }
+        }
         CostumeZone.ARM_R -> {
             val pid = findPart("PartArmR", "ArmR", "PartUpperBody")
             if (pid != null) DrawOrderAnchor(DrawAnchorSide.AFTER, pid, 520f)
@@ -805,8 +840,9 @@ fun refineAiPolygonsWithCostumeEdges(
         }
     }
 
-    // Step 2: Rasterize AI polygons in priority order (torso/skirt first, sleeves/head/legs on top, SKIP last)
+    // Step 2: Rasterize AI polygons in priority order (back/cape first, torso/skirt next, sleeves/head/legs on top, SKIP last)
     fun zonePriority(zone: CostumeZone): Int = when (zone) {
+        CostumeZone.BACK_BODY -> 0
         CostumeZone.SKIRT -> 1
         CostumeZone.UPPER_BODY -> 2
         CostumeZone.HEAD -> 3
@@ -895,8 +931,9 @@ fun refineAiPolygonsWithCostumeEdges(
     }
 
     // Count AI zone votes and fallback votes per island
-    val islandAiVotes = Array(islandCount) { IntArray(8) }
-    val islandFallbackVotes = Array(islandCount) { IntArray(8) }
+    val maxZoneId = CostumeZone.maxId
+    val islandAiVotes = Array(islandCount) { IntArray(maxZoneId + 1) }
+    val islandFallbackVotes = Array(islandCount) { IntArray(maxZoneId + 1) }
     val islandSkipCount = IntArray(islandCount)
     for (i in 0 until total) {
         val iid = islandId[i]
@@ -905,10 +942,10 @@ fun refineAiPolygonsWithCostumeEdges(
             islandSkipCount[iid]++
         } else {
             val rz = rawZone[i].toInt()
-            if (rz in 1..7) islandAiVotes[iid][rz]++
+            if (rz in 1..maxZoneId) islandAiVotes[iid][rz]++
         }
         val fb = if (i < fallbackZoneGrid.size) fallbackZoneGrid[i].toInt() else 0
-        if (fb in 1..7) islandFallbackVotes[iid][fb]++
+        if (fb in 1..maxZoneId) islandFallbackVotes[iid][fb]++
     }
 
     // Decide unified islands (detached headbands, socks, shoes, floating bows) vs multi-zone islands (dress+sleeves)
@@ -919,7 +956,7 @@ fun refineAiPolygonsWithCostumeEdges(
         var bestZone = 0
         var bestVotes = 0
         var activeZoneKinds = 0
-        for (z in 1..7) {
+        for (z in 1..maxZoneId) {
             if (votes[z] > 0) {
                 totalLabeled += votes[z]
                 activeZoneKinds++
@@ -936,7 +973,7 @@ fun refineAiPolygonsWithCostumeEdges(
             // Uncovered by AI -> use fallback majority for this island
             var fbBest = CostumeZone.UPPER_BODY.id.toInt()
             var fbBestCount = -1
-            for (z in 1..7) {
+            for (z in 1..maxZoneId) {
                 if (islandFallbackVotes[iid][z] > fbBestCount) {
                     fbBestCount = islandFallbackVotes[iid][z]
                     fbBest = z
@@ -1005,9 +1042,9 @@ fun refineAiPolygonsWithCostumeEdges(
     }
 
     // Track per-(island, zone) whether any cell survived erosion; if not, keep its deepest interior cells as seeds
-    val seedCountPerIslandZone = Array(islandCount) { IntArray(8) }
-    val bestFallbackSeedIdx = Array(islandCount) { IntArray(8) { -1 } }
-    val bestFallbackSeedDist = Array(islandCount) { IntArray(8) { -1 } }
+    val seedCountPerIslandZone = Array(islandCount) { IntArray(maxZoneId + 1) }
+    val bestFallbackSeedIdx = Array(islandCount) { IntArray(maxZoneId + 1) { -1 } }
+    val bestFallbackSeedDist = Array(islandCount) { IntArray(maxZoneId + 1) { -1 } }
 
     val distCost = FloatArray(total) { Float.POSITIVE_INFINITY }
     val heap = IntFloatMinHeap(max(256, total / 8))
@@ -1020,7 +1057,7 @@ fun refineAiPolygonsWithCostumeEdges(
             continue
         }
         val z = rawZone[i].toInt()
-        if (z in 1..7) {
+        if (z in 1..maxZoneId) {
             val bd = boundaryDist[i]
             if (bd == -1 || bd >= boundaryBandCells) {
                 // Interior locked seed!
@@ -1038,7 +1075,7 @@ fun refineAiPolygonsWithCostumeEdges(
     // Guarantee thin zones inside a multi-zone island still keep at least their deepest interior seed
     for (iid in 0 until islandCount) {
         if (unifiedZoneForIsland[iid] >= 0) continue
-        for (z in 1..7) {
+        for (z in 1..maxZoneId) {
             if (seedCountPerIslandZone[iid][z] == 0) {
                 val fallbackIdx = bestFallbackSeedIdx[iid][z]
                 if (fallbackIdx >= 0) {

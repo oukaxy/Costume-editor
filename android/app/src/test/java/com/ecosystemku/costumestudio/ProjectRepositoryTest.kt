@@ -1143,6 +1143,203 @@ class ProjectRepositoryTest {
         assertEquals("Berpikir", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Thinking_01.motion3.json"))
         assertEquals("Menjelaskan", com.ecosystemku.costumestudio.ui.friendlyMotionName("00_Explain_01.motion3.json"))
     }
+
+    @Test
+    fun backBodyZoneAnchorsBehindBodyArmsAndIsolatesOverlapAndAiParsing() {
+        val backBody = com.ecosystemku.costumestudio.ui.CostumeZone.BACK_BODY
+        assertTrue(com.ecosystemku.costumestudio.ui.CostumeZone.activeZones.contains(backBody))
+        assertEquals(AttachTarget.BODY, backBody.attachTarget)
+        assertEquals(8, com.ecosystemku.costumestudio.ui.CostumeZone.maxId)
+
+        // Anchors BEFORE the lowest active body/skirt/arm/leg part (ignoring hair/head/shadow/bg)
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartBackHair", true, 2, 100f, 150f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartShadow", true, 1, 120f, 130f),
+                com.ecosystemku.costumestudio.model.PartInfo(2, "PartArmR", true, 2, 210f, 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(3, "PartFootR", true, 1, 290f, 310f),
+                com.ecosystemku.costumestudio.model.PartInfo(4, "PartLowerBody", true, 2, 340f, 420f),
+                com.ecosystemku.costumestudio.model.PartInfo(5, "PartUpperBody", true, 2, 400f, 450f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+        val anchor = com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(backBody, summary)
+        assertEquals(DrawAnchorSide.BEFORE, anchor.side)
+        assertEquals("PartArmR", anchor.partId)
+        assertEquals(208f, anchor.value, 0.001f)
+
+        val fallbackAnchor = com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(backBody, null)
+        assertEquals(DrawAnchorSide.EXACT, fallbackAnchor.side)
+        assertEquals(180f, fallbackAnchor.value, 0.001f)
+
+        // Overlap isolation: ARM_R never spills into BACK_BODY, BACK_BODY never spills into ARM_R
+        val zw = 20
+        val zh = 20
+        val grid = ByteArray(zw * zh) { i ->
+            val x = i % zw
+            if (x < 10) backBody.id else com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id
+        }
+        val armWeights = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+            grid, zw, zh, com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id, overlapCells = 4
+        )
+        val backWeights = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+            grid, zw, zh, backBody.id, overlapCells = 4
+        )
+        assertEquals(0f, armWeights[10 * zw + 9], 0.0001f)
+        assertEquals(1f, armWeights[10 * zw + 10], 0.0001f)
+        assertEquals(1f, backWeights[10 * zw + 9], 0.0001f)
+        assertEquals(0f, backWeights[10 * zw + 10], 0.0001f)
+
+        // AI prompt & alias parsing for BACK_BODY / CAPE / JUBAH
+        assertTrue(com.ecosystemku.costumestudio.ai.buildCostumeZonePrompt().contains("BACK_BODY"))
+        val rawAi = """
+            {"zones":[
+              {"zone":"CAPE","polygons":[[[100,200],[900,200],[900,900],[100,900]]]},
+              {"zone":"UPPER_BODY","polygons":[[[350,250],[650,250],[650,550],[350,550]]]}
+            ]}
+        """.trimIndent()
+        val parsed = com.ecosystemku.costumestudio.ai.parseAiZoneDetectionJson(rawAi).getOrThrow()
+        assertTrue(parsed.polygons.any { it.zone == backBody })
+
+        // Dynamic vote arrays handle BACK_BODY (id=8) without overflow and prioritize UPPER_BODY on overlap
+        val pixels = IntArray(zw * zh) { 0xFF334488.toInt() }
+        val fallbackGrid = ByteArray(zw * zh) { com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id }
+        val refined = com.ecosystemku.costumestudio.ui.refineAiPolygonsWithCostumeEdges(
+            polygons = parsed.polygons,
+            costumePreviewPixels = pixels,
+            previewWidth = zw,
+            previewHeight = zh,
+            overlay = com.ecosystemku.costumestudio.ui.OverlayNormRect(0f, 0f, 1f, 1f),
+            zoneWidth = zw,
+            zoneHeight = zh,
+            fallbackZoneGrid = fallbackGrid,
+            boundaryBandCells = 2
+        )
+        assertEquals(backBody.id, refined[14 * zw + 3])
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id, refined[8 * zw + 10])
+    }
+
+    @Test
+    fun bodyWithArmsTargetRoundtripsJsonAndResolvesBodyPart() {
+        val bolero = CostumeItem(
+            id = "bolero",
+            name = "Bolero Bahu",
+            sourcePngPath = "/tmp/bolero.png",
+            attachTarget = AttachTarget.BODY_WITH_ARMS,
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.AFTER, "PartUpperBody", 440f)
+        )
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val encoded = json.encodeToString(CostumeItem.serializer(), bolero)
+        assertTrue(encoded.contains("\"BODY_WITH_ARMS\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(AttachTarget.BODY_WITH_ARMS, decoded.attachTarget)
+
+        val upperBody = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 0, id = "PartUpperBody", visible = true, meshCount = 2, minDrawOrder = 400f, maxDrawOrder = 440f
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = listOf(upperBody),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+        assertEquals("PartUpperBody", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(bolero, summary)?.id)
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(bolero, summary, "bolero_2")
+        assertEquals(AttachTarget.BODY_WITH_ARMS, mirrored.attachTarget)
+    }
+
+    @Test
+    fun itemLockOpacityAndBlendModeRoundtripJson() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"old","name":"Old Bag","sourcePngPath":"/tmp/bag.png"}"""
+        val legacyDecoded = json.decodeFromString(CostumeItem.serializer(), legacyJson)
+        assertEquals(false, legacyDecoded.locked)
+        assertEquals(1f, legacyDecoded.opacity, 0.0001f)
+        assertEquals(com.ecosystemku.costumestudio.model.ItemBlendMode.NORMAL, legacyDecoded.blendMode)
+
+        val prop = CostumeItem(
+            id = "umbrella",
+            name = "Payung Transparan",
+            sourcePngPath = "/tmp/umbrella.png",
+            opacity = 0.65f,
+            blendMode = com.ecosystemku.costumestudio.model.ItemBlendMode.ADD,
+            locked = true
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), prop)
+        assertTrue(encoded.contains("\"locked\":true"))
+        assertTrue(encoded.contains("\"ADD\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(true, decoded.locked)
+        assertEquals(0.65f, decoded.opacity, 0.0001f)
+        assertEquals(com.ecosystemku.costumestudio.model.ItemBlendMode.ADD, decoded.blendMode)
+    }
+
+    @Test
+    fun handPropAndCustomPivotRoundtripAndMirror() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"legacy","name":"Legacy","sourcePngPath":"/tmp/a.png","transform":{"centerX":10.0,"centerY":20.0}}"""
+        val legacyDecoded = json.decodeFromString(CostumeItem.serializer(), legacyJson)
+        assertEquals(0.5f, legacyDecoded.transform.pivotX, 0.0001f)
+        assertEquals(0.5f, legacyDecoded.transform.pivotY, 0.0001f)
+
+        val propR = CostumeItem(
+            id = "umbrella_r",
+            name = "Payung Kiri Layar",
+            sourcePngPath = "/tmp/umbrella.png",
+            attachTarget = AttachTarget.HAND_R,
+            transform = ItemTransform(centerX = -80f, centerY = -120f, rotationDeg = 12f, pivotX = 0.08f, pivotY = 0.92f)
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), propR)
+        assertTrue(encoded.contains("\"HAND_R\""))
+        assertTrue(encoded.contains("\"pivotX\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(AttachTarget.HAND_R, decoded.attachTarget)
+        assertEquals(0.08f, decoded.transform.pivotX, 0.0001f)
+        assertEquals(0.92f, decoded.transform.pivotY, 0.0001f)
+
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartArmR", true, 2, 460f, 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartArmL", true, 2, 460f, 520f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+        assertEquals("PartArmR", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(propR, summary)?.id)
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(propR, summary, "umbrella_l")
+        assertEquals(AttachTarget.HAND_L, mirrored.attachTarget)
+        assertEquals("PartArmL", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(mirrored, summary)?.id)
+        assertEquals(0.92f, mirrored.transform.pivotX, 0.0001f)
+        assertEquals(0.92f, mirrored.transform.pivotY, 0.0001f)
+    }
+
+    @Test
+    fun physicsSwayPresetRoundtripsJson() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"old_cape","name":"Cape","sourcePngPath":"/tmp/cape.png"}"""
+        val legacyDecoded = json.decodeFromString(CostumeItem.serializer(), legacyJson)
+        assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.NONE, legacyDecoded.physicsSway)
+
+        val bag = CostumeItem(
+            id = "bag_sway",
+            name = "Tas Ayun",
+            sourcePngPath = "/tmp/bag.png",
+            physicsSway = com.ecosystemku.costumestudio.model.PhysicsSwayPreset.MEDIUM
+        )
+        val encoded = json.encodeToString(CostumeItem.serializer(), bag)
+        assertTrue(encoded.contains("\"MEDIUM\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.MEDIUM, decoded.physicsSway)
+    }
 }
 
 

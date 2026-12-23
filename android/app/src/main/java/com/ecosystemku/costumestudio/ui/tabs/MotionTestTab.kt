@@ -64,6 +64,7 @@ fun MotionTestTab(
     paramValues: Map<String, Float>,
     motions: List<MotionClip>,
     activeMotionId: String?,
+    isPreviewPlaying: Boolean,
     onToggleMotion: (String) -> Unit,
     onParamChange: (String, Float) -> Unit,
     onResetPose: () -> Unit,
@@ -114,9 +115,10 @@ fun MotionTestTab(
                     .padding(horizontal = 12.dp, vertical = 2.dp)
             ) {
                 motions.forEach { clip ->
-                    val isPlaying = activeMotionId == clip.id
+                    val isSelected = activeMotionId == clip.id
+                    val isPlaying = isSelected && isPreviewPlaying
                     FilterChip(
-                        selected = isPlaying,
+                        selected = isSelected,
                         onClick = { onToggleMotion(clip.id) },
                         leadingIcon = {
                             Icon(
@@ -125,7 +127,12 @@ fun MotionTestTab(
                                 modifier = Modifier.size(16.dp)
                             )
                         },
-                        label = { Text(clip.label, style = MaterialTheme.typography.labelSmall) }
+                        label = {
+                            Text(
+                                if (isSelected && !isPlaying) "${clip.label} (Jeda)" else clip.label,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     )
                 }
             }

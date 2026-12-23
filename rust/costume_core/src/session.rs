@@ -10,7 +10,8 @@ use serde::Serialize;
 use crate::CoreError;
 use crate::inspect::{ModelSummary, summarize_model};
 use crate::pipeline::{
-    build_modified_model, find_model3_json, load_project_items_rgba, resolve_safe_rel_path,
+    build_modified_model, find_model3_json, load_project_items_rgba, merge_physics_rig,
+    resolve_safe_rel_path,
 };
 use crate::project::CostumeProject;
 
@@ -172,7 +173,10 @@ impl PreviewSession {
             project,
             &item_rgba,
         )?;
-        modified.model.physics = self.physics_rig.clone();
+        modified.model.physics = merge_physics_rig(
+            self.physics_rig.as_ref(),
+            &modified.custom_physics_groups,
+        );
         self.custom_atlas_pngs = modified.atlas_pages_png;
         self.param_index = modified
             .model

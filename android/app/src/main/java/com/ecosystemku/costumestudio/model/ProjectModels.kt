@@ -6,9 +6,12 @@ import kotlinx.serialization.Serializable
 enum class AttachTarget {
     HEAD,
     BODY,
+    BODY_WITH_ARMS,
     NECK,
     ARM_L,
     ARM_R,
+    HAND_L,
+    HAND_R,
     LEG,
     LEG_L,
     LEG_R,
@@ -50,8 +53,18 @@ data class ItemTransform(
     val centerY: Float = 0f,
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
-    val rotationDeg: Float = 0f
+    val rotationDeg: Float = 0f,
+    val pivotX: Float = 0.5f,
+    val pivotY: Float = 0.5f
 )
+
+@Serializable
+enum class PhysicsSwayPreset {
+    NONE,
+    LIGHT,
+    MEDIUM,
+    STRONG
+}
 
 @Serializable
 data class CostumeItem(
@@ -70,7 +83,9 @@ data class CostumeItem(
     val followVisibilityId: String? = null,
     val invertFollowVisibility: Boolean = false,
     val hideOnMotionParamIds: List<String> = emptyList(),
-    val hideOnMotionThreshold: Float = 0.18f
+    val hideOnMotionThreshold: Float = 0.18f,
+    val locked: Boolean = false,
+    val physicsSway: PhysicsSwayPreset = PhysicsSwayPreset.NONE
 )
 
 @Serializable

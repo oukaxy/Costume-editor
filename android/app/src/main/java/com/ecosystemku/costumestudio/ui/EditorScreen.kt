@@ -131,25 +131,29 @@ fun EditorScreen(
                     selectedItem = selectedItem,
                     showGizmo = state.showGizmo,
                     isCameraMode = state.isCameraMode,
+                    pixelsPerUnit = summary?.canvas?.pixelsPerUnit ?: 1f,
                     onCameraChange = viewModel::setCamera,
                     onTransformSelectedItem = viewModel::transformSelectedItem,
+                    onTransformGestureStart = viewModel::beginItemTransformGesture,
+                    onTransformGestureEnd = viewModel::endItemTransformGesture,
                     modifier = Modifier.fillMaxSize()
                 )
 
                 // Quick mode toggle badge (Item Move <-> Zoom/Pan Screen without losing selection)
                 if (selectedItem != null) {
-                    val modeBg = if (state.isCameraMode) {
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
-                    } else {
-                        Color.Black.copy(alpha = 0.68f)
+                    val isLocked = selectedItem.locked
+                    val modeBg = when {
+                        isLocked -> Color(0xFF5D4037).copy(alpha = 0.88f)
+                        state.isCameraMode -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f)
+                        else -> Color.Black.copy(alpha = 0.68f)
                     }
-                    val modeFg = if (state.isCameraMode) {
-                        MaterialTheme.colorScheme.onPrimaryContainer
-                    } else {
-                        Color.White
+                    val modeFg = when {
+                        isLocked -> Color(0xFFFFE0B2)
+                        state.isCameraMode -> MaterialTheme.colorScheme.onPrimaryContainer
+                        else -> Color.White
                     }
                     Surface(
-                        onClick = viewModel::toggleCameraMode,
+                        onClick = { if (!isLocked) viewModel.toggleCameraMode() },
                         color = modeBg,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
@@ -161,17 +165,17 @@ fun EditorScreen(
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(
-                                imageVector = if (state.isCameraMode) Icons.Default.ZoomIn else Icons.Default.OpenWith,
+                                imageVector = if (state.isCameraMode || isLocked) Icons.Default.ZoomIn else Icons.Default.OpenWith,
                                 contentDescription = null,
                                 tint = modeFg,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (state.isCameraMode) {
-                                    "Zoom Layar • Ketuk: Geser ${selectedItem.name}"
-                                } else {
-                                    "Geser: ${selectedItem.name} • Ketuk: Zoom Layar"
+                                text = when {
+                                    isLocked -> "Terkunci: ${selectedItem.name} • Geser = Zoom Layar"
+                                    state.isCameraMode -> "Zoom Layar • Ketuk: Geser ${selectedItem.name}"
+                                    else -> "Geser: ${selectedItem.name} • Ketuk: Zoom Layar"
                                 },
                                 color = modeFg,
                                 style = MaterialTheme.typography.labelSmall,
@@ -182,8 +186,8 @@ fun EditorScreen(
                     }
                 }
 
-                // Bottom-left 4-direction fine nudge pad when editing an item
-                if (selectedItem != null && !state.isCameraMode) {
+                // Bottom-left 4-direction fine nudge pad when editing an unlocked item
+                if (selectedItem != null && !selectedItem.locked && !state.isCameraMode) {
                     Surface(
                         color = Color.Black.copy(alpha = 0.56f),
                         shape = RoundedCornerShape(14.dp),
@@ -269,7 +273,7 @@ fun EditorScreen(
                     FilledTonalIconButton(onClick = viewModel::resetCamera) {
                         Icon(Icons.Default.Refresh, contentDescription = "Kembalikan Posisi Layar")
                     }
-                    if (selectedItem != null) {
+                    if (selectedItem != null && !selectedItem.locked) {
                         FilledTonalIconButton(onClick = viewModel::snapSelectedToCenter) {
                             Icon(Icons.Default.CenterFocusStrong, contentDescription = "Taruh di Tengah Bagian Target")
                         }
@@ -329,7 +333,12 @@ fun EditorScreen(
                             onPastePlacement = viewModel::pasteItemPlacement,
                             onFitToPart = viewModel::fitItemToTargetPart,
                             onRemoveItem = viewModel::removeItem,
-                            onResetTransform = viewModel::resetSelectedTransform
+                            onResetTransform = viewModel::resetSelectedTransform,
+                            onSetScaleLive = viewModel::setItemScaleLive,
+                            onScaleGestureEnd = viewModel::endItemTransformGesture,
+                            onToggleLock = viewModel::toggleItemLocked,
+                            onSetOpacityLive = viewModel::setItemOpacityLive,
+                            onSetPivot = viewModel::setItemPivotPreservingPosition
                         )
                         1 -> PartTab(
                             parts = summary?.parts.orEmpty(),
@@ -345,6 +354,7 @@ fun EditorScreen(
                             paramValues = state.paramValues,
                             motions = state.availableMotions,
                             activeMotionId = state.activeMotionId,
+                            isPreviewPlaying = state.isPreviewPlaying,
                             onToggleMotion = viewModel::playMotionClip,
                             onParamChange = viewModel::setParamValue,
                             onResetPose = viewModel::resetPoseNeutral,

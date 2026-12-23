@@ -324,9 +324,12 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     for (key, target) in [
         ("HEAD", AttachTarget::Head),
         ("BODY", AttachTarget::Body),
+        ("BODY_WITH_ARMS", AttachTarget::BodyWithArms),
         ("NECK", AttachTarget::Neck),
         ("ARM_L", AttachTarget::ArmL),
         ("ARM_R", AttachTarget::ArmR),
+        ("HAND_L", AttachTarget::HandL),
+        ("HAND_R", AttachTarget::HandR),
         ("LEG", AttachTarget::Leg),
         ("LEG_L", AttachTarget::LegL),
         ("LEG_R", AttachTarget::LegR),
@@ -401,7 +404,7 @@ pub fn resolve_anchor_with_custom(
                 prefer_wide_warp: true,
             },
         ),
-        AttachTarget::Body => find_best_deformer_opts(
+        AttachTarget::Body | AttachTarget::BodyWithArms => find_best_deformer_opts(
             model,
             &FindDeformerOpts {
                 param_tokens: &[
@@ -539,6 +542,16 @@ pub fn resolve_anchor_with_custom(
                 },
             )
         }),
+        AttachTarget::HandL => resolve_arm_chain(model, &AttachTarget::ArmL)
+            .joints
+            .last()
+            .copied()
+            .or_else(|| resolve_anchor_deformer(model, &AttachTarget::ArmL)),
+        AttachTarget::HandR => resolve_arm_chain(model, &AttachTarget::ArmR)
+            .joints
+            .last()
+            .copied()
+            .or_else(|| resolve_anchor_deformer(model, &AttachTarget::ArmR)),
         AttachTarget::Leg => find_best_deformer_opts(
             model,
             &FindDeformerOpts {

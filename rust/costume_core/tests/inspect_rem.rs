@@ -56,6 +56,7 @@ fn inspect_real_rem_swimsuit_if_present() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -450,6 +451,8 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmR,
             target_deformer_id: None,
@@ -462,6 +465,7 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -1152,6 +1156,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                     scale_x: 1.0,
                     scale_y: 1.0,
                     rotation_deg: 0.0,
+                    pivot_x: 0.5,
+                    pivot_y: 0.5,
                 },
                 attach_target: AttachTarget::ArmR,
                 target_deformer_id: None,
@@ -1169,6 +1175,7 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 invert_follow_visibility: false,
                 hide_on_motion_param_ids: Vec::new(),
                 hide_on_motion_threshold: 0.18,
+                physics_sway: Default::default(),
             },
             CostumeItem {
                 id: "cuff_custom".into(),
@@ -1181,6 +1188,8 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                     scale_x: 1.0,
                     scale_y: 1.0,
                     rotation_deg: 0.0,
+                    pivot_x: 0.5,
+                    pivot_y: 0.5,
                 },
                 attach_target: AttachTarget::Custom,
                 target_deformer_id: Some("B_ARM_R_70".into()),
@@ -1198,6 +1207,7 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
                 invert_follow_visibility: false,
                 hide_on_motion_param_ids: Vec::new(),
                 hide_on_motion_threshold: 0.18,
+                physics_sway: Default::default(),
             },
         ],
         max_atlas_size: 2048,
@@ -1544,6 +1554,8 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             scale_x: 1.0,
             scale_y: 1.0,
             rotation_deg: 0.0,
+            pivot_x: 0.5,
+            pivot_y: 0.5,
         },
         attach_target: AttachTarget::ArmR,
         target_deformer_id: None,
@@ -1560,6 +1572,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
         invert_follow_visibility: invert,
         hide_on_motion_param_ids: Vec::new(),
         hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
     };
 
     // Hide PartArmSwap to confirm part_follower STILL tracks PARAM_ARM_SWAP from orig_model!
@@ -1773,6 +1786,7 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
         invert_follow_visibility: false,
         hide_on_motion_param_ids: Vec::new(),
         hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
     };
 
     let project = CostumeProject {
@@ -2408,6 +2422,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::LegR,
             target_deformer_id: None,
@@ -2420,6 +2436,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -2556,6 +2573,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                     scale_x: 1.0,
                     scale_y: 1.0,
                     rotation_deg: 0.0,
+                    pivot_x: 0.5,
+                    pivot_y: 0.5,
                 },
                 attach_target: AttachTarget::LegR,
                 target_deformer_id: None,
@@ -2568,6 +2587,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                 invert_follow_visibility: false,
                 hide_on_motion_param_ids: Vec::new(),
                 hide_on_motion_threshold: 0.18,
+                physics_sway: Default::default(),
             },
             CostumeItem {
                 id: "right_sock".into(),
@@ -2580,6 +2600,8 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                     scale_x: 1.0,
                     scale_y: 1.0,
                     rotation_deg: 0.0,
+                    pivot_x: 0.5,
+                    pivot_y: 0.5,
                 },
                 attach_target: AttachTarget::LegL,
                 target_deformer_id: None,
@@ -2592,6 +2614,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
                 invert_follow_visibility: false,
                 hide_on_motion_param_ids: Vec::new(),
                 hide_on_motion_threshold: 0.18,
+                physics_sway: Default::default(),
             },
         ],
         max_atlas_size: 2048,
@@ -2814,6 +2837,8 @@ fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_lega
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             // Legacy AttachTarget::Leg (as saved before v0.3.1!)
             attach_target: AttachTarget::Leg,
@@ -2827,6 +2852,7 @@ fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_lega
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -3011,6 +3037,8 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmR,
             target_deformer_id: None,
@@ -3023,6 +3051,7 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -3228,6 +3257,8 @@ fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_mo
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::Body,
             target_deformer_id: None,
@@ -3247,6 +3278,7 @@ fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_mo
                 "PARAM_SHOULDER_L_ROTATE".into(),
             ],
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -3499,6 +3531,8 @@ fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynam
             scale_x: 1.0,
             scale_y: 1.0,
             rotation_deg: 0.0,
+            pivot_x: 0.5,
+            pivot_y: 0.5,
         },
         attach_target: AttachTarget::Body,
         target_deformer_id: None,
@@ -3511,6 +3545,7 @@ fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynam
         invert_follow_visibility: false,
         hide_on_motion_param_ids: Vec::new(),
         hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
     };
 
     let mut rgba_map = HashMap::new();
@@ -3793,6 +3828,8 @@ fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmR,
             target_deformer_id: None,
@@ -3805,6 +3842,7 @@ fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -4057,6 +4095,8 @@ fn custom_arm_sleeve_ignores_fading_parent_deformer_opacity() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmL,
             target_deformer_id: None,
@@ -4069,6 +4109,7 @@ fn custom_arm_sleeve_ignores_fading_parent_deformer_opacity() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -4257,6 +4298,8 @@ fn arm_sleeve_snaps_dynamic_draw_order_cleanly_without_mid_torso_sweep() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmR,
             target_deformer_id: None,
@@ -4273,6 +4316,7 @@ fn arm_sleeve_snaps_dynamic_draw_order_cleanly_without_mid_torso_sweep() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -4349,6 +4393,8 @@ fn rem_swimsuit_arm_l_outer_elbow_stays_full_past_180_deg() {
                 scale_x: 1.0,
                 scale_y: 1.0,
                 rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
             },
             attach_target: AttachTarget::ArmL,
             target_deformer_id: None,
@@ -4361,6 +4407,7 @@ fn rem_swimsuit_arm_l_outer_elbow_stays_full_past_180_deg() {
             invert_follow_visibility: false,
             hide_on_motion_param_ids: Vec::new(),
             hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
         }],
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
@@ -4400,6 +4447,684 @@ fn rem_swimsuit_arm_l_outer_elbow_stays_full_past_180_deg() {
             "at PARAM_ARM_L_ROTATE={v}, outer elbow sleeve ({s_elbow_maxy:.1}) must cleanly cover arm163 ({a_maxy:.1}) without collapsing"
         );
     }
+}
+
+#[test]
+fn body_with_arms_anchors_chest_and_bends_each_shoulder_independently() {
+    use ayatsuri_format::model::{ArtMesh, Blend};
+    use costume_core::pipeline::build_modified_model;
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        width: 1000.0,
+        height: 1000.0,
+    };
+
+    let add_param = |m: &mut Model, id: &str, min: f32, max: f32| -> u32 {
+        let idx = m.parameters.len() as u32;
+        m.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+        idx
+    };
+    let p_body_z = add_param(&mut model, "PARAM_BODY_ANGLE_Z", -15.0, 15.0);
+    let p_sh_r = add_param(&mut model, "PARAM_SHOULDER_R_ROTATE", -30.0, 30.0);
+    let p_sh_l = add_param(&mut model, "PARAM_SHOULDER_L_ROTATE", -30.0, 30.0);
+
+    let add_part = |m: &mut Model, id: &str| -> u32 {
+        let idx = m.parts.len() as u32;
+        m.parts.push(Part {
+            id: id.into(),
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding::default(),
+            draw_orders: vec![500.0],
+            offscreen: None,
+            blend_shapes: Vec::new(),
+        });
+        idx
+    };
+    let part_upper = add_part(&mut model, "PartUpperBody");
+    let part_arm_r = add_part(&mut model, "PartArmR");
+    let part_arm_l = add_part(&mut model, "PartArmL");
+
+    // Deformer 0: Body rotation (parent of bolero)
+    model.deformers.push(Deformer {
+        id: "BodyRotate".into(),
+        parent_part: Some(part_upper),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_body_z,
+                keys: vec![-15.0, 0.0, 15.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-15.0, 0.0, 15.0],
+            origins_x: vec![0.0; 3],
+            origins_y: vec![-100.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    // Deformer 1: Screen-left shoulder (ArmR) at (-100, 0)
+    model.deformers.push(Deformer {
+        id: "B_ARM_R_SH".into(),
+        parent_part: Some(part_arm_r),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_sh_r,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![-100.0; 3],
+            origins_y: vec![100.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    // Deformer 2: Screen-right shoulder (ArmL) at (100, 0)
+    model.deformers.push(Deformer {
+        id: "B_ARM_L_SH".into(),
+        parent_part: Some(part_arm_l),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_sh_l,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0; 3],
+            angles: vec![-30.0, 0.0, 30.0],
+            origins_x: vec![100.0; 3],
+            origins_y: vec![100.0; 3],
+            scales: vec![1.0; 3],
+            reflect_x: vec![false; 3],
+            reflect_y: vec![false; 3],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    // Base torso and arm meshes so inspect/anchor resolution sees them
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshUpperBody".into(),
+        parent_part: Some(part_upper),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-60.0, 100.0, 60.0, 100.0, 0.0, -60.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    for (id, part, def_idx, cx) in [
+        ("ArtMeshArmR", part_arm_r, 1u32, -100.0f32),
+        ("ArtMeshArmL", part_arm_l, 2u32, 100.0f32),
+    ] {
+        model.art_meshes.push(ArtMesh {
+            id: id.into(),
+            parent_part: Some(part),
+            parent_deformer: Some(def_idx),
+            visible: true,
+            enabled: true,
+            texture: 0,
+            flags: 0,
+            blend: Blend::NORMAL,
+            vertex_count: 3,
+            uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+            indices: vec![0, 1, 2],
+            masks: Vec::new(),
+            clip_group: None,
+            clip_inherit: false,
+            binding: Binding::default(),
+            opacities: vec![1.0],
+            draw_orders: vec![500.0],
+            positions: vec![cx - 10.0, 0.0, cx + 10.0, 0.0, cx, -120.0],
+            blend_shapes: Vec::new(),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            skin: None,
+        });
+    }
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("base moc3");
+
+    // Wide bolero spanning both shoulders (x: -160..160) and down to lower waist (y: -170..50)
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("bolero".into(), (320u32, 220u32, vec![255u8; 320 * 220 * 4]));
+    let project = CostumeProject {
+        id: "body_arms_test".into(),
+        name: "Body With Arms Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "bolero".into(),
+            name: "Bolero Bahu".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: -60.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
+            },
+            attach_target: AttachTarget::BodyWithArms,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Standard,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartUpperBody".into()),
+                value: 440.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        build_modified_model(&base_moc, 1, &project, &rgba_map).expect("build BodyWithArms model");
+    let out_moc = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("roundtrip moc3");
+    let parsed_model = from_moc3(&out_moc).expect("parse roundtrip moc3");
+    let bolero_idx = parsed_model
+        .art_meshes
+        .iter()
+        .position(|m| m.id.contains("bolero"))
+        .expect("bolero mesh exists");
+    assert_eq!(parsed_model.art_meshes[bolero_idx].parent_deformer, Some(0));
+
+    let eval_mesh = |sh_r: f32, sh_l: f32, body_z: f32| -> Vec<(f32, f32)> {
+        let mut puppet = ayatsuri_core::Puppet::new(parsed_model.clone());
+        puppet.set_value(p_body_z as usize, body_z);
+        puppet.set_value(p_sh_r as usize, sh_r);
+        puppet.set_value(p_sh_l as usize, sh_l);
+        puppet.update();
+        let geom = puppet.mesh_geometry(bolero_idx).expect("bolero geom");
+        geom.positions.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    };
+
+    let rest = eval_mesh(0.0, 0.0, 0.0);
+    let move_r = eval_mesh(30.0, 0.0, 0.0);
+    let move_l = eval_mesh(0.0, 30.0, 0.0);
+    let move_body = eval_mesh(0.0, 0.0, 15.0);
+
+    let max_disp = |a: &[(f32, f32)], b: &[(f32, f32)], pred: &dyn Fn((f32, f32)) -> bool| -> f32 {
+        a.iter()
+            .zip(b.iter())
+            .filter(|(p, _)| pred(**p))
+            .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
+            .fold(0.0f32, f32::max)
+    };
+
+    let is_center_chest = |p: (f32, f32)| p.0.abs() < 20.0 && p.1 > -40.0;
+    let is_left_cap = |p: (f32, f32)| p.0 < -120.0 && p.1 > -10.0;
+    let is_right_cap = |p: (f32, f32)| p.0 > 120.0 && p.1 > -10.0;
+    let is_lower_waist = |p: (f32, f32)| p.1 < -145.0;
+
+    assert!(max_disp(&rest, &move_r, &is_center_chest) < 1.0, "center chest stays locked on ArmR move");
+    assert!(max_disp(&rest, &move_l, &is_center_chest) < 1.0, "center chest stays locked on ArmL move");
+    assert!(max_disp(&rest, &move_r, &is_left_cap) > 15.0, "screen-left shoulder cap follows ArmR");
+    assert!(max_disp(&rest, &move_r, &is_right_cap) < 1.0, "screen-right shoulder cap ignores ArmR");
+    assert!(max_disp(&rest, &move_l, &is_right_cap) > 15.0, "screen-right shoulder cap follows ArmL");
+    assert!(max_disp(&rest, &move_l, &is_left_cap) < 1.0, "screen-left shoulder cap ignores ArmL");
+    assert!(max_disp(&rest, &move_r, &is_lower_waist) < 1.0, "lower waist hem stays locked on ArmR move");
+    assert!(max_disp(&rest, &move_l, &is_lower_waist) < 1.0, "lower waist hem stays locked on ArmL move");
+    assert!(max_disp(&rest, &move_body, &is_center_chest) > 10.0, "center chest inherits BODY rotation");
+}
+
+#[test]
+fn hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending() {
+    use ayatsuri_format::model::{ArtMesh, Blend};
+    use costume_core::pipeline::build_modified_model;
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        width: 1000.0,
+        height: 1000.0,
+    };
+
+    let add_param = |m: &mut Model, id: &str, min: f32, max: f32| -> u32 {
+        let idx = m.parameters.len() as u32;
+        m.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+        idx
+    };
+    let p_sh_r = add_param(&mut model, "PARAM_SHOULDER_R_ROTATE", -30.0, 30.0);
+    let p_arm_r = add_param(&mut model, "PARAM_ARM_R_ROTATE", -30.0, 45.0);
+    let p_hand_r = add_param(&mut model, "PARAM_HAND_R_ROTATE", -30.0, 30.0);
+
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    // Shoulder (0) -> Elbow (1) -> Wrist (2)
+    for (id, parent, param, min_a, max_a, ox, oy) in [
+        ("B_ARM_R_SH", None, p_sh_r, -30.0, 30.0, -100.0, 0.0),
+        ("B_ARM_R_EL", Some(0u32), p_arm_r, -30.0, 45.0, 0.0, -100.0),
+        ("B_HAND_R_WR", Some(1u32), p_hand_r, -30.0, 30.0, 0.0, -100.0),
+    ] {
+        model.deformers.push(Deformer {
+            id: id.into(),
+            parent_part: Some(0),
+            parent_deformer: parent,
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: param,
+                    keys: vec![min_a, 0.0, max_a],
+                }],
+                curves: Vec::new(),
+            },
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0; 3],
+                angles: vec![min_a, 0.0, max_a],
+                origins_x: vec![ox; 3],
+                origins_y: vec![oy; 3],
+                scales: vec![1.0; 3],
+                reflect_x: vec![false; 3],
+                reflect_y: vec![false; 3],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        });
+    }
+
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshArmR".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(2),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![500.0],
+        positions: vec![-10.0, 0.0, 10.0, 0.0, 0.0, 80.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    // Verify resolve_anchor_deformer picks distal wrist deformer (index 2)
+    assert_eq!(resolve_anchor_deformer(&model, &AttachTarget::HandR), Some(2));
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("base moc3");
+
+    // Tall rigid umbrella (40x200) pivoted at bottom handle (pivot_x=0.5, pivot_y=1.0)
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("umbrella".into(), (40u32, 200u32, vec![255u8; 40 * 200 * 4]));
+    let project = CostumeProject {
+        id: "prop_test".into(),
+        name: "Prop Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "umbrella".into(),
+            name: "Payung".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -100.0,
+                center_y: -200.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 1.0,
+            },
+            attach_target: AttachTarget::HandR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Light,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartArmR".into()),
+                value: 520.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified = build_modified_model(&base_moc, 1, &project, &rgba_map).expect("build HandR");
+    let out_moc = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("roundtrip moc3");
+    let parsed = from_moc3(&out_moc).expect("parse moc3");
+    let idx = parsed
+        .art_meshes
+        .iter()
+        .position(|m| m.id.contains("umbrella"))
+        .expect("umbrella mesh");
+    // Attached rigidly to wrist (deformer 2), with zero extra vertex binding axes
+    assert_eq!(parsed.art_meshes[idx].parent_deformer, Some(2));
+    assert!(parsed.art_meshes[idx].binding.axes.is_empty());
+
+    let eval_bounds = |sh: f32, el: f32, wr: f32| -> (f32, f32, f32) {
+        let mut p = ayatsuri_core::Puppet::new(parsed.clone());
+        p.set_value(p_sh_r as usize, sh);
+        p.set_value(p_arm_r as usize, el);
+        p.set_value(p_hand_r as usize, wr);
+        p.update();
+        let g = p.mesh_geometry(idx).expect("umbrella geom");
+        let pts: Vec<(f32, f32)> = g.positions.chunks_exact(2).map(|c| (c[0], c[1])).collect();
+        let min_y = pts.iter().map(|p| p.1).fold(f32::INFINITY, f32::min);
+        let max_y = pts.iter().map(|p| p.1).fold(f32::NEG_INFINITY, f32::max);
+        let max_dist = pts
+            .iter()
+            .map(|a| {
+                pts.iter()
+                    .map(|b| (a.0 - b.0).hypot(a.1 - b.1))
+                    .fold(0.0f32, f32::max)
+            })
+            .fold(0.0f32, f32::max);
+        (min_y, max_y, max_dist)
+    };
+
+    let (rest_min_y, rest_max_y, rest_diam) = eval_bounds(0.0, 0.0, 0.0);
+    // Bottom handle sits right at center_y (-200) and umbrella extends UP to ~0
+    assert!((rest_min_y - (-200.0)).abs() < 2.0, "bottom handle at center_y: got {rest_min_y}");
+    assert!((rest_max_y - 0.0).abs() < 2.0, "umbrella canopy extends upward: got {rest_max_y}");
+
+    // Under extreme combined shoulder+elbow+wrist bend, prop stays 100% rigid (exact same diameter)
+    let (_, _, bent_diam) = eval_bounds(30.0, 45.0, 30.0);
+    assert!(
+        (bent_diam - rest_diam).abs() < 0.5,
+        "rigid prop must not stretch or bend: rest={rest_diam} bent={bent_diam}"
+    );
+}
+
+#[test]
+fn physics_sway_swings_item_and_exports_physics3_json() {
+    use ayatsuri_format::model::{ArtMesh, Blend};
+    use costume_core::pipeline::{build_modified_model, merge_physics_rig};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset, PhysicsSwayPreset,
+    };
+
+    let mut model = Model::new();
+    model.canvas = ayatsuri_format::model::Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        width: 1000.0,
+        height: 1000.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_BODY_ANGLE_X".into(),
+        min: -10.0,
+        max: 10.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parameters.push(Parameter {
+        id: "PARAM_BODY_ANGLE_Z".into(),
+        min: -10.0,
+        max: 10.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+    model.parts.push(Part {
+        id: "PartUpperBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "ArtMeshBody".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-50.0, 50.0, 50.0, 50.0, 0.0, -100.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("base moc3");
+    let mut rgba_map = std::collections::HashMap::new();
+    rgba_map.insert("bag".into(), (60u32, 120u32, vec![255u8; 60 * 120 * 4]));
+
+    let project = CostumeProject {
+        id: "sway_test".into(),
+        name: "Sway Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "bag".into(),
+            name: "Tas Jinjing".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: 0.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.0,
+            },
+            attach_target: AttachTarget::Body,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Light,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartUpperBody".into()),
+                value: 440.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: PhysicsSwayPreset::Strong,
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified = build_modified_model(&base_moc, 1, &project, &rgba_map).expect("build sway");
+    assert_eq!(modified.custom_physics_groups.len(), 1);
+    let merged_rig = merge_physics_rig(None, &modified.custom_physics_groups).expect("merged rig");
+
+    // Roundtrip physics3.json via Cubism 4 serializer & parser
+    let phys_bytes = ayatsuri_import::to_physics3(&merged_rig);
+    let parsed_rig = ayatsuri_import::from_physics3(&phys_bytes).expect("parse physics3.json");
+    assert_eq!(parsed_rig.groups.len(), 1);
+    assert_eq!(parsed_rig.groups[0].outputs[0].param, "PARAM_SWAY_bag");
+
+    // Roundtrip .moc3 and verify live pendulum simulation swings the bottom of the bag while pivot stays pinned
+    let out_moc = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("roundtrip moc3");
+    let mut parsed_model = from_moc3(&out_moc).expect("parse moc3");
+    parsed_model.physics = Some(parsed_rig);
+    let bag_idx = parsed_model
+        .art_meshes
+        .iter()
+        .position(|m| m.id.contains("bag"))
+        .expect("bag mesh");
+
+    let mut puppet = ayatsuri_core::Puppet::new(parsed_model);
+    assert!(puppet.has_physics());
+    puppet.update();
+    let rest_pts: Vec<(f32, f32)> = puppet
+        .mesh_geometry(bag_idx)
+        .expect("rest geom")
+        .positions
+        .chunks_exact(2)
+        .map(|c| (c[0], c[1]))
+        .collect();
+
+    // Sway the body horizontally and track peak displacement of bottom vs pinned top pivot
+    let mut max_bottom_disp = 0.0f32;
+    let mut max_top_disp = 0.0f32;
+    for step in 0..40 {
+        let phase = (step as f32 * 0.25).sin();
+        puppet.set_value(0, phase * 10.0);
+        puppet.set_value(1, phase * 10.0);
+        puppet.step_physics(0.03);
+        puppet.update();
+        let moved_pts: Vec<(f32, f32)> = puppet
+            .mesh_geometry(bag_idx)
+            .expect("moved geom")
+            .positions
+            .chunks_exact(2)
+            .map(|c| (c[0], c[1]))
+            .collect();
+        let b = rest_pts
+            .iter()
+            .zip(moved_pts.iter())
+            .filter(|(p, _)| p.1 < -90.0)
+            .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
+            .fold(0.0f32, f32::max);
+        let t = rest_pts
+            .iter()
+            .zip(moved_pts.iter())
+            .filter(|(p, _)| p.1 > -5.0)
+            .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
+            .fold(0.0f32, f32::max);
+        max_bottom_disp = max_bottom_disp.max(b);
+        max_top_disp = max_top_disp.max(t);
+    }
+
+    assert!(max_bottom_disp > 5.0, "bag bottom must swing under physics: got {max_bottom_disp}");
+    assert!(max_top_disp < max_bottom_disp * 0.5, "pivot top handle stays more anchored than bottom: top={max_top_disp} bottom={max_bottom_disp}");
 }
 
 

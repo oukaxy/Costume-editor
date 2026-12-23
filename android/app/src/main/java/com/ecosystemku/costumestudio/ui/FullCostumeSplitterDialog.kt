@@ -3,8 +3,10 @@ package com.ecosystemku.costumestudio.ui
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Brush
@@ -53,6 +56,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +68,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,7 +80,11 @@ import androidx.compose.ui.window.DialogProperties
 import com.ecosystemku.costumestudio.ai.AiProviderConfig
 import com.ecosystemku.costumestudio.ai.AiProviderSettings
 import com.ecosystemku.costumestudio.model.TemplateRenderMeta
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
@@ -129,7 +138,11 @@ fun FullCostumeSplitterDialog(
     val poseKey = pending.templateMeta.guidePngPath
     val workingZoneGrid = remember(pending.sourceFilePath, poseKey) { pending.initialZoneGrid.copyOf() }
     val zoneUndoStack = remember(pending.sourceFilePath, poseKey) { ArrayDeque<ByteArray>() }
+    val zoneRedoStack = remember(pending.sourceFilePath, poseKey) { ArrayDeque<ByteArray>() }
+    var zoneUndoCount by remember(pending.sourceFilePath, poseKey) { mutableIntStateOf(0) }
+    var zoneRedoCount by remember(pending.sourceFilePath, poseKey) { mutableIntStateOf(0) }
     var zoneRevision by remember(pending.sourceFilePath, poseKey) { mutableIntStateOf(0) }
+    var brushCursorPos by remember(pending.sourceFilePath, poseKey) { mutableStateOf<Offset?>(null) }
     var activeBrush by remember(pending.sourceFilePath) { mutableStateOf(CostumeZone.ARM_R) }
     var brushSize by remember(pending.sourceFilePath) { mutableStateOf(BrushSizePreset.MEDIUM) }
     var overlapPreset by remember(pending.sourceFilePath) { mutableStateOf(JointOverlapPreset.MEDIUM) }
@@ -137,6 +150,14 @@ fun FullCostumeSplitterDialog(
     var step2Zoom by remember(pending.sourceFilePath) { mutableFloatStateOf(1f) }
     var step2PanX by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
     var step2PanY by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
+
+    fun pushZoneUndo(snapshot: ByteArray) {
+        zoneUndoStack.addLast(snapshot)
+        if (zoneUndoStack.size > 20) zoneUndoStack.removeFirst()
+        zoneRedoStack.clear()
+        zoneUndoCount = zoneUndoStack.size
+        zoneRedoCount = 0
+    }
 
     var showAiSettingsDialog by remember { mutableStateOf(false) }
     var autoRunAiAfterSave by remember { mutableStateOf(false) }
@@ -160,8 +181,7 @@ fun FullCostumeSplitterDialog(
             isAiDetecting = false
             res.fold(
                 onSuccess = { (refinedGrid, count) ->
-                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
-                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                    pushZoneUndo(workingZoneGrid.copyOf())
                     refinedGrid.copyInto(workingZoneGrid)
                     zoneRevision++
                     aiStatusIsError = false
@@ -193,54 +213,72 @@ fun FullCostumeSplitterDialog(
         )
     }
 
-    // Recompute tinted zone preview bitmap whenever alignment or brush strokes change
-    val zoneTintBitmap = remember(pending.sourceFilePath) {
-        Bitmap.createBitmap(
-            pending.costumePreviewBitmap.width,
-            pending.costumePreviewBitmap.height,
-            Bitmap.Config.ARGB_8888
+    // Double-buffered bitmaps so Canvas never renders a mid-mutation bitmap and Compose always sees a new ImageBitmap
+    val tintBitmaps = remember(pending.sourceFilePath) {
+        arrayOf(
+            Bitmap.createBitmap(
+                pending.costumePreviewBitmap.width,
+                pending.costumePreviewBitmap.height,
+                Bitmap.Config.ARGB_8888
+            ),
+            Bitmap.createBitmap(
+                pending.costumePreviewBitmap.width,
+                pending.costumePreviewBitmap.height,
+                Bitmap.Config.ARGB_8888
+            )
         )
     }
-    var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(zoneTintBitmap.asImageBitmap()) }
+    var tintBufferIdx by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+    var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(tintBitmaps[0].asImageBitmap()) }
     var activeZoneCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
 
-    LaunchedEffect(step, overlayNorm, zoneRevision, poseKey) {
-        if (step == 2) {
-            val w = pending.costumePreviewBitmap.width
-            val h = pending.costumePreviewBitmap.height
-            val tintPixels = buildZonePreviewTintArgb(
-                costumePreviewPixels = pending.costumePreviewPixels,
-                previewWidth = w,
-                previewHeight = h,
-                zoneGrid = workingZoneGrid,
-                zoneWidth = pending.templateMeta.zoneWidth,
-                zoneHeight = pending.templateMeta.zoneHeight,
-                overlay = overlayNorm,
-                tintAlpha = 132
-            )
-            zoneTintBitmap.setPixels(tintPixels, 0, w, 0, 0, w, h)
-            tintImageBitmap = zoneTintBitmap.asImageBitmap()
+    LaunchedEffect(step, overlayNorm, poseKey) {
+        if (step != 2) return@LaunchedEffect
+        val w = pending.costumePreviewBitmap.width
+        val h = pending.costumePreviewBitmap.height
+        val zw = pending.templateMeta.zoneWidth
+        val zh = pending.templateMeta.zoneHeight
+        val maxZoneId = CostumeZone.maxId
 
-            // Count how many active zones actually contain opaque costume pixels
-            val counts = IntArray(8)
-            val zw = pending.templateMeta.zoneWidth
-            val zh = pending.templateMeta.zoneHeight
-            for (y in 0 until h step 2) {
-                val ty = overlayNorm.top + ((y + 0.5f) / h.toFloat()) * overlayNorm.height
-                val zy = floor(ty * zh.toFloat()).toInt().coerceIn(0, zh - 1)
-                val zRow = zy * zw
-                val pRow = y * w
-                for (x in 0 until w step 2) {
-                    if (((pending.costumePreviewPixels[pRow + x] ushr 24) and 0xFF) > 10) {
-                        val tx = overlayNorm.left + ((x + 0.5f) / w.toFloat()) * overlayNorm.width
-                        val zx = floor(tx * zw.toFloat()).toInt().coerceIn(0, zw - 1)
-                        val zid = workingZoneGrid[zRow + zx].toInt()
-                        if (zid in 1..7) counts[zid]++
+        snapshotFlow { zoneRevision }
+            .conflate()
+            .collect {
+                val gridSnapshot = workingZoneGrid.copyOf()
+                val (tintPixels, newActiveCount) = withContext(Dispatchers.Default) {
+                    val pixels = buildZonePreviewTintArgb(
+                        costumePreviewPixels = pending.costumePreviewPixels,
+                        previewWidth = w,
+                        previewHeight = h,
+                        zoneGrid = gridSnapshot,
+                        zoneWidth = zw,
+                        zoneHeight = zh,
+                        overlay = overlayNorm,
+                        tintAlpha = 132
+                    )
+                    val counts = IntArray(maxZoneId + 1)
+                    for (y in 0 until h step 2) {
+                        val ty = overlayNorm.top + ((y + 0.5f) / h.toFloat()) * overlayNorm.height
+                        val zy = floor(ty * zh.toFloat()).toInt().coerceIn(0, zh - 1)
+                        val zRow = zy * zw
+                        val pRow = y * w
+                        for (x in 0 until w step 2) {
+                            if (((pending.costumePreviewPixels[pRow + x] ushr 24) and 0xFF) > 10) {
+                                val tx = overlayNorm.left + ((x + 0.5f) / w.toFloat()) * overlayNorm.width
+                                val zx = floor(tx * zw.toFloat()).toInt().coerceIn(0, zw - 1)
+                                val zid = gridSnapshot[zRow + zx].toInt()
+                                if (zid in 1..maxZoneId) counts[zid]++
+                            }
+                        }
                     }
+                    pixels to (1..maxZoneId).count { counts[it] >= 4 }
                 }
+                val nextIdx = (tintBufferIdx + 1) and 1
+                val targetBmp = tintBitmaps[nextIdx]
+                targetBmp.setPixels(tintPixels, 0, w, 0, 0, w, h)
+                tintBufferIdx = nextIdx
+                tintImageBitmap = targetBmp.asImageBitmap()
+                activeZoneCount = newActiveCount
             }
-            activeZoneCount = (1..7).count { counts[it] >= 4 }
-        }
     }
 
     // Template frame rectangle on screen (incorporating Step 2 zoom/pan)
@@ -273,8 +311,6 @@ fun FullCostumeSplitterDialog(
     val latestAlignment by rememberUpdatedState(alignment)
     val latestBrush by rememberUpdatedState(activeBrush)
     val latestBrushSize by rememberUpdatedState(brushSize)
-    val latestZoomMode by rememberUpdatedState(isZoomPanMode)
-    val latestStep by rememberUpdatedState(step)
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -344,15 +380,21 @@ fun FullCostumeSplitterDialog(
                                     step2PanY = (step2PanY + pan.y).coerceIn(-maxPanY, maxPanY)
                                 }
                             } else {
-                                var prevNorm: Offset? = null
-                                detectDragGestures(
-                                    onDragStart = { pos ->
-                                        val tr = latestTplRect
-                                        val nx = (pos.x - tr.left) / max(1f, tr.width)
-                                        val ny = (pos.y - tr.top) / max(1f, tr.height)
-                                        zoneUndoStack.addLast(workingZoneGrid.copyOf())
-                                        if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
-                                        paintZoneBrushCircle(
+                                awaitEachGesture {
+                                    val down = awaitFirstDown(requireUnconsumed = false)
+                                    val trDown = latestTplRect
+                                    val startInside = down.position.x in trDown.left..trDown.right &&
+                                        down.position.y in trDown.top..trDown.bottom
+                                    var snapshot: ByteArray? = null
+                                    var strokeChanged = false
+                                    var switchedToPinch = false
+                                    var prevNorm: Offset? = null
+
+                                    if (startInside) {
+                                        snapshot = workingZoneGrid.copyOf()
+                                        val nx = (down.position.x - trDown.left) / max(1f, trDown.width)
+                                        val ny = (down.position.y - trDown.top) / max(1f, trDown.height)
+                                        val changed = paintZoneBrushCircle(
                                             zoneGrid = workingZoneGrid,
                                             zoneWidth = pending.templateMeta.zoneWidth,
                                             zoneHeight = pending.templateMeta.zoneHeight,
@@ -362,52 +404,86 @@ fun FullCostumeSplitterDialog(
                                             targetZoneId = latestBrush.id
                                         )
                                         prevNorm = Offset(nx, ny)
-                                        zoneRevision++
-                                    },
-                                    onDrag = { change, _ ->
-                                        change.consume()
-                                        val tr = latestTplRect
-                                        val nx = (change.position.x - tr.left) / max(1f, tr.width)
-                                        val ny = (change.position.y - tr.top) / max(1f, tr.height)
-                                        val last = prevNorm ?: Offset(nx, ny)
-                                        val changed = paintZoneBrushStroke(
-                                            zoneGrid = workingZoneGrid,
-                                            zoneWidth = pending.templateMeta.zoneWidth,
-                                            zoneHeight = pending.templateMeta.zoneHeight,
-                                            fromNormX = last.x,
-                                            fromNormY = last.y,
-                                            toNormX = nx,
-                                            toNormY = ny,
-                                            radiusNormX = latestBrushSize.radiusNormX,
-                                            targetZoneId = latestBrush.id
-                                        )
-                                        prevNorm = Offset(nx, ny)
-                                        if (changed) zoneRevision++
-                                    },
-                                    onDragEnd = { prevNorm = null },
-                                    onDragCancel = { prevNorm = null }
-                                )
-                            }
-                        }
-                        .pointerInput(pending.sourceFilePath, poseKey, step, isZoomPanMode) {
-                            if (step == 2 && !isZoomPanMode) {
-                                detectTapGestures { pos ->
-                                    if (latestStep != 2 || latestZoomMode) return@detectTapGestures
-                                    val tr = latestTplRect
-                                    val nx = (pos.x - tr.left) / max(1f, tr.width)
-                                    val ny = (pos.y - tr.top) / max(1f, tr.height)
-                                    zoneUndoStack.addLast(workingZoneGrid.copyOf())
-                                    if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
-                                    val changed = paintZoneBrushCircle(
-                                        zoneGrid = workingZoneGrid,
-                                        zoneWidth = pending.templateMeta.zoneWidth,
-                                        zoneHeight = pending.templateMeta.zoneHeight,
-                                        centerNormX = nx,
-                                        centerNormY = ny,
-                                        radiusNormX = latestBrushSize.radiusNormX,
-                                        targetZoneId = latestBrush.id
-                                    )
-                                    if (changed) zoneRevision++
+                                        brushCursorPos = down.position
+                                        if (changed) {
+                                            strokeChanged = true
+                                            zoneRevision++
+                                        }
+                                        down.consume()
+                                    }
+
+                                    try {
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            val pressed = event.changes.filter { it.pressed }
+                                            if (pressed.isEmpty()) break
+
+                                            if (pressed.size >= 2) {
+                                                // Two-finger pinch-zoom/pan right inside brush mode!
+                                                if (!switchedToPinch) {
+                                                    switchedToPinch = true
+                                                    brushCursorPos = null
+                                                    // Revert the single-finger dot if user actually started a pinch gesture
+                                                    if (strokeChanged && snapshot != null) {
+                                                        snapshot.copyInto(workingZoneGrid)
+                                                        strokeChanged = false
+                                                        zoneRevision++
+                                                    }
+                                                }
+                                                val pan = event.calculatePan()
+                                                val zoom = event.calculateZoom()
+                                                if (pan != Offset.Zero || abs(zoom - 1f) > 0.002f) {
+                                                    step2Zoom = (step2Zoom * zoom).coerceIn(1f, 4.5f)
+                                                    val maxPanX = canvasSize.width * (step2Zoom - 1f) * 0.65f
+                                                    val maxPanY = canvasSize.height * (step2Zoom - 1f) * 0.65f
+                                                    step2PanX = (step2PanX + pan.x).coerceIn(-maxPanX, maxPanX)
+                                                    step2PanY = (step2PanY + pan.y).coerceIn(-maxPanY, maxPanY)
+                                                }
+                                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                            } else if (!switchedToPinch) {
+                                                val change = pressed.first()
+                                                if (change.positionChanged()) {
+                                                    val tr = latestTplRect
+                                                    val inside = change.position.x in tr.left..tr.right &&
+                                                        change.position.y in tr.top..tr.bottom
+                                                    if (inside) {
+                                                        if (snapshot == null) {
+                                                            snapshot = workingZoneGrid.copyOf()
+                                                        }
+                                                        val nx = (change.position.x - tr.left) / max(1f, tr.width)
+                                                        val ny = (change.position.y - tr.top) / max(1f, tr.height)
+                                                        val last = prevNorm ?: Offset(nx, ny)
+                                                        val changed = paintZoneBrushStroke(
+                                                            zoneGrid = workingZoneGrid,
+                                                            zoneWidth = pending.templateMeta.zoneWidth,
+                                                            zoneHeight = pending.templateMeta.zoneHeight,
+                                                            fromNormX = last.x,
+                                                            fromNormY = last.y,
+                                                            toNormX = nx,
+                                                            toNormY = ny,
+                                                            radiusNormX = latestBrushSize.radiusNormX,
+                                                            targetZoneId = latestBrush.id
+                                                        )
+                                                        prevNorm = Offset(nx, ny)
+                                                        brushCursorPos = change.position
+                                                        if (changed) {
+                                                            strokeChanged = true
+                                                            zoneRevision++
+                                                        }
+                                                    } else {
+                                                        prevNorm = null
+                                                        brushCursorPos = null
+                                                    }
+                                                    change.consume()
+                                                }
+                                            }
+                                        }
+                                    } finally {
+                                        brushCursorPos = null
+                                        if (!switchedToPinch && strokeChanged && snapshot != null) {
+                                            pushZoneUndo(snapshot)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -451,6 +527,22 @@ fun FullCostumeSplitterDialog(
                                     dstOffset = IntOffset(ol.roundToInt(), ot.roundToInt()),
                                     dstSize = IntSize(max(1, ow.roundToInt()), max(1, oh.roundToInt()))
                                 )
+                                val cursor = brushCursorPos
+                                if (cursor != null && !isZoomPanMode) {
+                                    val radiusPx = max(6f, brushSize.radiusNormX * tr.width)
+                                    val brushColor = Color(activeBrush.argbColor)
+                                    drawCircle(
+                                        color = brushColor.copy(alpha = 0.25f),
+                                        radius = radiusPx,
+                                        center = cursor
+                                    )
+                                    drawCircle(
+                                        color = brushColor,
+                                        radius = radiusPx,
+                                        center = cursor,
+                                        style = Stroke(width = 3f)
+                                    )
+                                }
                             }
 
                             drawRect(
@@ -462,7 +554,7 @@ fun FullCostumeSplitterDialog(
                         }
                     }
 
-                    // Step 2 floating toolbar (non-overlapping top bar: Mode pill + Zoom/Undo/Reset)
+                    // Step 2 floating toolbar (non-overlapping top bar: Mode pill + Zoom/Undo/Redo/Reset)
                     if (step == 2) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -506,10 +598,14 @@ fun FullCostumeSplitterDialog(
                                     )
                                 }
                                 FilledTonalIconButton(
-                                    enabled = zoneUndoStack.isNotEmpty(),
+                                    enabled = zoneUndoCount > 0,
                                     onClick = {
                                         val prev = zoneUndoStack.removeLastOrNull() ?: return@FilledTonalIconButton
+                                        zoneRedoStack.addLast(workingZoneGrid.copyOf())
+                                        if (zoneRedoStack.size > 20) zoneRedoStack.removeFirst()
                                         prev.copyInto(workingZoneGrid)
+                                        zoneUndoCount = zoneUndoStack.size
+                                        zoneRedoCount = zoneRedoStack.size
                                         zoneRevision++
                                     },
                                     modifier = Modifier.size(36.dp)
@@ -521,9 +617,27 @@ fun FullCostumeSplitterDialog(
                                     )
                                 }
                                 FilledTonalIconButton(
+                                    enabled = zoneRedoCount > 0,
                                     onClick = {
+                                        val next = zoneRedoStack.removeLastOrNull() ?: return@FilledTonalIconButton
                                         zoneUndoStack.addLast(workingZoneGrid.copyOf())
-                                        if (zoneUndoStack.size > 15) zoneUndoStack.removeFirst()
+                                        if (zoneUndoStack.size > 20) zoneUndoStack.removeFirst()
+                                        next.copyInto(workingZoneGrid)
+                                        zoneUndoCount = zoneUndoStack.size
+                                        zoneRedoCount = zoneRedoStack.size
+                                        zoneRevision++
+                                    },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Redo,
+                                        contentDescription = "Ulangi",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        pushZoneUndo(workingZoneGrid.copyOf())
                                         pending.initialZoneGrid.copyInto(workingZoneGrid)
                                         step2Zoom = 1f
                                         step2PanX = 0f

@@ -187,12 +187,14 @@ Engine ini memanfaatkan komponen berlisensi MIT dari proyek **Ayatsuri2D** (tanp
 Seluruh konfigurasi draf kostum diserialisasi sebagai JSON (`camelCase` di JSON, `SCREAMING_SNAKE_CASE` untuk enum) dan dibagikan identik dengan Kotlin (`ProjectModels.kt`):
 - `CostumeProject`: menyimpan `id`, `name`, `baseModelDir`, `hiddenPartIds`, `hiddenMeshIds`, `customItems`, `maxAtlasSize` (default `2048`), dan `updatedAtEpochMs`.
 - `CostumeItem`:
-  - `transform` (`ItemTransform`): `centerX`, `centerY`, `scaleX`, `scaleY`, `rotationDeg`.
-  - `attachTarget` (`AttachTarget`): `HEAD`, `BODY`, `NECK`, `ARM_L`, `ARM_R`, `LEG`, `LEG_L`, `LEG_R`, `ROOT`, `CUSTOM`.
+  - `transform` (`ItemTransform`): `centerX`, `centerY`, `scaleX`, `scaleY`, `rotationDeg`, `pivotX` (default `0.5`), `pivotY` (default `0.5`).
+  - `attachTarget` (`AttachTarget`): `HEAD`, `BODY`, `BODY_WITH_ARMS`, `NECK`, `ARM_L`, `ARM_R`, `HAND_L`, `HAND_R`, `LEG`, `LEG_L`, `LEG_R`, `ROOT`, `CUSTOM`.
   - `targetDeformerId`: ID deformer spesifik jika `attachTarget == CUSTOM`.
   - `meshPreset` (`MeshPreset`): `LIGHT`, `STANDARD`, `DENSE`.
   - `drawOrderAnchor` (`DrawOrderAnchor`): `side` (`BEFORE`, `AFTER`, `EXACT`), `partId`, `value`.
   - `opacity`, `blendMode` (`NORMAL`, `ADD`, `MULTIPLY`), `mirrorX`.
+  - `physicsSway` (`PhysicsSwayPreset`): `NONE`, `LIGHT`, `MEDIUM`, `STRONG` (default `NONE`).
+  - `locked` (`Boolean`, default `false`, khusus sisi Android/UI editor untuk mengunci item agar tidak tergeser/terhapus).
 
 ### 4.4 Inspeksi Rig & Resolusi Deformer (`inspect.rs`)
 1. **`summarize_model(model)`:**
@@ -242,8 +244,9 @@ Proses inti `build_modified_model`:
    - Mendeteksi parameter pengubah urutan lapisan dinamis pada bagian asli (seperti `PARAM_ARM_R_ORDER` / `PARAM_ARM_L_ORDER` saat animasi menggerakkan tangan ke belakang punggung) lalu otomatis menambahkan sumbu `draw_orders` tersebut ke item kostum lengan sehingga manset/lengan baju ikut masuk ke belakang badan & rok.
    - Mendukung **Ikut Tampil/Sembunyi Otomatis (`apply_follow_visibility`)**: item dapat mengikuti visibilitas/opasitas dinamis dari `ArtMesh` atau `Part` asli tertentu (termasuk mode *kebalikan* untuk menukar gambar lengan tampak luar ↔ tampak dalam saat pose menyapa, serta mewarisi `parent_part` bila bagian target tidak disembunyikan agar kurva `PartOpacity` dari `.motion3.json` eksternal ikut berjalan).
    - Memperbarui rentang `min_order`..`max_order` pada `model.draw_groups` untuk seluruh keyform `draw_orders` agar sistem rendering tidak memotong item baru.
-5. **Pengikatan Gerak (Binding) — Termasuk Multi-Joint Arm & Leg Binding (`try_bake_arm_binding`, `try_bake_leg_binding`):**
+5. **Pengikatan Gerak (Binding) — Termasuk Multi-Joint Arm, Leg & Hybrid Badan+Bahu (`try_bake_arm_binding`, `try_bake_leg_binding`, `try_bake_body_with_arms_binding`):**
    - Untuk target tunggal (`HEAD`, `BODY`, `NECK`, `ROOT`, `CUSTOM`), `ArtMesh` baru dipasangkan langsung ke deformer target melalui `edit::set_parent(..., Child::Mesh(...), Some(def_idx))`.
+   - Untuk `AttachTarget::BodyWithArms` (**Badan + Bahu**), mesh tetap berinduk pada deformer `BODY` (mewarisi seluruh gerakan badan/napas tanpa keyform tambahan), sementara sumbu bahu kiri & kanan (`ArmR`/`ArmL`, maks 7×7 = 49 keyform atau 9 keyform jika hanya 1 sisi) dibakar sebagai deformasi residual *smootherstep* (tengah dada & pinggang bawah terkunci di `BODY`, sisi bahu luar ikut lentur; mendukung baik deformer sendi maupun fallback IDW).
    - Khusus untuk `AttachTarget::ArmL` / `AttachTarget::ArmR` serta `AttachTarget::LegR` / `AttachTarget::LegL` / `AttachTarget::Leg` (bila tidak memakai custom deformer tunggal), pipeline menjalankan *multi-joint baking* (LBS untuk rantai sendi bahu/siku maupun paha/lutut/pergelangan kaki, serta IDW *residual deformation transfer* terisolasi per sisi untuk kaki yang digerakkan langsung lewat vertex mesh pada `PartFoot` bersama):
      1. **Probing Parameter Gerak:** Menguji setiap parameter kandidat di cabang lengan terhadap pose istirahat vs nilai ekstrem `[min, max]` untuk mengukur perpindahan spasial (`max_disp > 1.0`), lalu memilih hingga 2–3 sumbu gerak paling dominan (mis. Bahu + Siku).
      2. **Keyform Grid (`build_axis_keys`):** Menyusun titik kunci pada setiap sumbu dengan menjamin keberadaan `min`, `default`, dan `max`, serta membagi rentang terlebar di titik tengah (hingga 9 kunci untuk 1 sumbu, 7x5 untuk 2 sumbu, 4x4x4 untuk 3 sumbu) agar lintasan rotasi melengkung tetap halus.
@@ -252,11 +255,11 @@ Proses inti `build_modified_model`:
         - **IDW (Inverse Distance Weighting) Deformation Transfer:** Dipakai sebagai *fallback* jika model menggerakkan lengan langsung melalui *mesh vertex binding* (tanpa rantai deformer sendi). Setiap vertex lengan baju mengambil $K=8$ vertex sampel lengan asli terdekat dengan bobot $w_i = 1 / (d_i^2 + \sigma^2)$ ($\sigma = 40$) dan menyalin vektor perpindahannya ke ruang lokal `top_deformer`.
 6. **Ekspor Paket Portabel (`export_costume_zip`):**
    - Menserialisasi `model` menjadi `Character.moc3` format Cubism `4.2` (`ExportVersion::V4_02`, metode ZIP `Stored` agar cepat dimuat).
-   - Menyalin `Character.physics3.json`, seluruh gambar tekstur asli (`textures/texture_00.png`), menambahkan halaman atlas baru (`textures/texture_01.png`, dst.), menyalin semua berkas animasi yang direferensikan (`motions/*.motion3.json`), serta memperbarui seluruh path di `Character.model3.json`.
+   - Menyalin `Character.physics3.json` (atau menggabungkan grup pendulum kustom dari fitur **Ayunan Fisika** melalui `merge_physics_rig` + `ayatsuri_import::to_physics3` sekaligus mendaftarkannya ke `FileReferences.Physics` bila model asal belum memilikinya), seluruh gambar tekstur asli (`textures/texture_00.png`), menambahkan halaman atlas baru (`textures/texture_01.png`, dst.), menyalin semua berkas animasi yang direferensikan (`motions/*.motion3.json`), serta memperbarui seluruh path di `Character.model3.json`.
 
 ### 4.8 Evaluasi Frame Real-Time & Fisika (`session.rs`)
 `PreviewSession` mempertahankan salinan `base_moc3`, `PhysicsRig` (dimuat otomatis dari `FileReferences.Physics` / `Character.physics3.json` via `ayatsuri_import::from_physics3`), dan instance `Puppet`:
-- Saat pengguna mengedit item atau menyembunyikan bagian tubuh, `apply_project` membangun ulang model termodifikasi dan memasang ulang `PhysicsRig` serta halaman atlas PNG di memori.
+- Saat pengguna mengedit item atau menyembunyikan bagian tubuh, `apply_project` membangun ulang model termodifikasi, menggabungkan fisika asli dengan grup pendulum kustom (`merge_physics_rig`) agar efek **Ayunan Fisika** langsung berayun *real-time* di editor, serta memasang ulang halaman atlas PNG di memori.
 - Pada setiap frame rendering, `evaluate_frame(param_overrides, dt_seconds)`:
   1. Mengatur ulang semua parameter ke nilai default, lalu menerapkan `param_overrides` aktif (dari slider manual, animasi `.motion3.json`, atau animasi *idle*).
   2. Jika `dt_seconds > 0` dan model memiliki fisika, memanggil `puppet.step_physics(dt.clamp(0.001, 0.05))` agar rambut, pita, kalung, dan rok ikut berayun alami.
@@ -313,9 +316,10 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
   - **Resiliensi Konteks EGL:** Path tekstur dasar dan PNG atlas kustom disimpan di `AtomicReference`; bila konteks EGL hilang dan dibuat ulang (misalnya setelah membuka pemilih file Android), `onSurfaceCreated` otomatis mengunggah ulang semua tekstur ke GPU.
   - Menggunakan *direct `FloatBuffer`/`ShortBuffer`* yang dipakai ulang (*reusable*) untuk menekan alokasi memori per frame.
 - **`Live2DPreviewView.kt`**:
-  - Membungkus `GLSurfaceView` dalam `AndroidView` + `pointerInput` (`detectTransformGestures`).
-  - Jika ada item terpilih: gesture geser, cubit (*pinch*), dan putar dua jari langsung mengubah posisi, skala, serta rotasi item terpilih; di atasnya digambar overlay *gizmo* kotak biru dengan 4 titik sudut & titik pusat oranye.
-  - Jika tidak ada item terpilih: gesture mengontrol `CameraState` (`zoom` `0.35x..4.0x`, `panX`, `panY`).
+  - Membungkus `GLSurfaceView` dalam `AndroidView` + `pointerInput` (`awaitEachGesture` dengan `calculatePan`/`calculateZoom`/`calculateRotation`).
+  - Jika ada item terpilih (tidak terkunci & tidak sedang mode kamera): gesture geser, cubit (*pinch*), dan putar dua jari langsung mengubah posisi, skala, serta rotasi item terpilih dengan hook `onTransformGestureStart`/`onTransformGestureEnd` untuk pencatatan undo per-gesture; di atasnya digambar overlay *gizmo* kotak biru mengikuti dimensi asli gambar PNG (`inJustDecodeBounds` / `pixelsPerUnit`, berubah amber saat item dikunci) dengan 4 titik sudut & titik pusat oranye.
+  - Saat proyek pertama dibuka, tidak ada item yang langsung terpilih (`selectedItemId = null`) sehingga pengguna dapat langsung menggeser/zoom layar tanpa menggeser item secara tidak sengaja.
+  - Jika tidak ada item terpilih atau item sedang dikunci (`locked = true`): gesture mengontrol `CameraState` (`zoom` `0.35x..4.0x`, `panX`, `panY`).
 
 ### 6.2 Manajemen Proyek & Keamanan ZIP (`ProjectRepository.kt`)
 - Menyimpan setiap proyek di `filesDir/projects/<id>/` berisi `project.json`, `base_model/`, dan `items/`.
@@ -328,11 +332,11 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 
 ### 6.3 State Management & Undo/Redo (`EditorViewModel.kt`)
 - Mengelola `EditorUiState` via `StateFlow` yang dikonsumsi secara reaktif oleh Compose.
-- **Undo/Redo Stack:** Menyimpan hingga 30 snapshot `CostumeProject` pada `undoStack` dan `redoStack`.
-- **Debounced Session Sync:** Saat gesture sentuh mengubah transformasi item secara kontinu (`transformSelectedItem`), pembaruan UI terjadi seketika tanpa mencatat setiap piksel ke undo stack dan menunda sinkronisasi ulang model Rust selama `120ms` (`debounceMs`) agar interaksi layar tetap mulus.
+- **Undo/Redo Stack:** Menyimpan hingga 30 snapshot `CostumeProject` pada `undoStack` dan `redoStack` (termasuk 1 snapshot per gesture geser/skala/putar kanvas dan slider ukuran, dijaga nomor versi `projectVersion` agar simpanan lama tidak menimpa hasil undo/redo, serta otomatis dibersihkan saat editor ditutup).
+- **Throttled Live Sync:** Saat gesture sentuh atau slider ukuran mengubah transformasi item secara kontinu, UI diperbarui seketika dan sinkronisasi ulang model Rust dijalankan secara *throttled latest-wins* (~32ms) tanpa memutus pembaruan frame, lalu di-*flush* langsung saat jari dilepas.
 - **Pemutar Animasi Bawaan (`.motion3.json`) & Idle Preview (`MotionClipPlayer.kt`, `EditorViewModel.kt`):**
   - Saat proyek dibuka, `MotionClipLoader` membaca seluruh klip animasi yang direferensikan di `FileReferences.Motions` pada `model3.json` dan mengevaluasi kurva Cubism 3/4 (Linear, Cubic Bezier, Stepped, InverseStepped) secara *real-time*.
-  - Tombol Putar (`▶`) di bilah atas otomatis memutar animasi *Idle/Wait* bawaan karakter bila tersedia (atau *fallback* ke gerak prosedural sinusoidal napas, kepala, badan, bahu, siku, tangan, dan kedipan mata).
+  - Menghentikan atau menjeda animasi **membekukan pose pada frame saat ini** dan tetap mempertahankan klip motion yang dipilih (tidak di-reset ke *Idle*), sehingga tombol Putar (`▶`) melanjutkan klip tersebut. Klip *Idle/Wait* hanya dipakai bila belum ada motion lain yang dipilih atau setelah menekan *Pose Awal*.
   - Tombol *Taruh di Tengah Bagian Target* (`snapSelectedToCenter`) otomatis memusatkan item ke `PartHead`, `PartNeck`, `PartArmR`, `PartArmL`, `PartFoot`/`PartLeg`, atau `PartUpperBody` sesuai target gerak item yang dipilih.
 
 ### 6.4 Antarmuka Pengguna & Kamus Istilah Awam (`ui/`)
@@ -340,15 +344,17 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 - **`EditorScreen.kt`**: Tata letak terbagi 62% viewport kanvas Live2D di atas dan 38% panel kontrol 3 tab di bawah (`Item`, `Bagian Asli`, `Tes Gerak`), dilengkapi tombol cepat pergantian mode **Geser Item ↔ Zoom Layar** tanpa melepas pilihan item serta **tombol geser halus 4 arah** (*fine nudge*) di pojok kiri bawah viewport yang otomatis menyesuaikan langkah terhadap tingkat zoom.
 - **`ItemTab.kt` & `PngCropDialog.kt`**:
   - Impor gambar PNG dengan layar potong gambar (*crop* manual sudut/sisi/geser kotak, *auto-zoom* halus ke area potongan, kaca pembesar *loupe* saat menarik ujung/sisi agar tidak terhalang jari, serta tombol otomatis *Potong Area Kosong* untuk memangkas margin transparan) atau memilih layer dari file `.psd` (`PsdLayerPickerDialog`).
-  - Pengaturan pengikatan gerak cepat (`Badan`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Kedua Kaki`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori (`Semua`, `Lengan`, `Kaki`, `Badan`, `Kepala`) & pencarian.
+  - Tombol **Kunci Posisi (`Lock`)** per item untuk melindungi posisi/skala/rotasi/hapus saat menata properti lain.
+  - Pengaturan pengikatan gerak cepat (`Badan`, `Badan + Bahu`, `Kepala`, `Leher`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Tangan Kiri (Kaku)`, `Tangan Kanan (Kaku)`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Kedua Kaki`, `Diam`) maupun pemilih sendi lanjutan (`DeformerPickerDialog`) dengan filter kategori (`Semua`, `Lengan`, `Kaki`, `Badan`, `Kepala`) & pencarian.
   - Pengaturan urutan depan/belakang terhadap bagian tubuh (`Blkg Kepala`, `Blkg Wajah`, `Blkg Poni`, `Dpn Badan`, `Dpn Kaki`, `Blkg Rok`, `Paling Dpn`) maupun pemilih lanjutan (`DrawOrderPartPickerDialog`) yang mendukung 3 mode: **Potongan** (selipkan tepat di depan/belakang potongan individual seperti di antara lengan atas dan lengan bawah bahkan saat urutan lapisannya berdempetan/identik), **Bagian**, serta **Atur Bebas** (slider `0..1000` + tombol geser halus langsung `-5/-1/+1/+5` pada kartu item).
+  - Baris kontrol **Ukuran (%)** yang selalu terlihat pada kartu item terpilih (slider skala langsung `10%..400%` + tombol `-`/`+` & putar kiri/kanan), slider **Transparansi (`Jelas %`)**, chip **Mode Warna** (`Normal`, `Terang (Add)`, `Gelap (Multiply)`), preset **Titik Putar** (`Tengah`, `Atas`, `Bawah`, `Kiri`, `Kanan`) yang menjaga posisi visual gambar tetap diam saat titik pegang dipindahkan, dan preset **Ayunan Fisika** (`Mati`, `Ringan`, `Sedang`, `Kuat`).
   - Pemilih **Ikut Tampil/Sembunyi Otomatis (`FollowVisibilityPickerDialog`)** dengan filter khusus bagian/gambar yang berubah saat ganti pose serta opsi *Mode Kebalikan*.
   - Kartu setiap item membagi chip ke dalam 3 kategori berlabel jelas (**Ikut Gerakan**, **Urutan Lapisan (Depan / Belakang)**, dan **Kelenturan Lipatan & Tampil Otomatis**), dilengkapi menu salin terpadu (**Duplikat di Tempat**, **Duplikat & Ganti Gambar** di posisi persis sama untuk lapisan depan/belakang, **Ganti Gambar** tanpa mengubah posisi, **Duplikat & Cermin Kiri ↔ Kanan**, **Salin/Tempel Posisi & Ukuran**, serta **Paskan ke Ukuran Bagian Target** yang otomatis menghitung skala dari dimensi bagian tubuh model).
 - **`ReferenceGuideDialog.kt` & `FullCostumeSplitterDialog.kt` (`FullCostumeSplitterEngine.kt`)**:
   - **Panduan Full Karakter:** Mengekspor gambar PNG panduan karakter berukuran terkunci (`1664 × 2496 px`) dengan pilihan **Pose Normal** atau **A-Pose (Lengan Terbuka)**, *Karakter Utuh* atau *Sesuai Bagian Asli*, serta *Latar Putih Polos* atau *Transparan* agar lengan kostum hasil AI terpisah rapi dari rok lebar.
-  - **Pecah Full Kostum:** Alur 2 langkah untuk mengimpor 1 gambar PNG full kostum transparan, mencocokkan posisinya di atas panduan karakter (mendukung **Pose Normal** maupun **A-Pose** dengan putar-balik otomatis potongan lengan ke pose istirahat saat dipasang), meninjau & memoles zona bagian tubuh otomatis (`Kepala`, `Badan`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Rok / Pinggul`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Abaikan`) dengan bantuan **Deteksi AI + Kode** (provider kustom Gemini / OpenAI-Compatible) atau kuas jari serta pengaturan **Sambungan Anti-Bolong** (*joint overlap*).
+  - **Pecah Full Kostum:** Alur 2 langkah untuk mengimpor 1 gambar PNG full kostum transparan, mencocokkan posisinya di atas panduan karakter (mendukung **Pose Normal** maupun **A-Pose** dengan putar-balik otomatis potongan lengan ke pose istirahat saat dipasang), meninjau & memoles zona bagian tubuh otomatis (`Kepala`, `Badan`, `Belakang / Jubah`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Rok / Pinggul`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Abaikan`) dengan bantuan **Deteksi AI + Kode** (provider kustom Gemini / OpenAI-Compatible), kuas jari terpadu (mendukung sapuan instan 1 jari dengan pratinjau lingkaran kuas, *pinch-zoom/pan* 2 jari langsung di mode kuas, rendering *double-buffered* di background, serta Undo/Redo reaktif), dan pengaturan **Sambungan Anti-Bolong** (*joint overlap*). Zona **`Belakang / Jubah` (`BACK_BODY`)** otomatis diikat ke `BODY`, diisolasi dari *joint overlap* bagian depan, dan ditempatkan di belakang bagian badan, rok, lengan, serta kaki.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
-- **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`), slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
+- **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`) dengan status *terpilih/jeda* yang dipertahankan saat dihentikan, slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
 - **`ExportSheet.kt`**: Memilih nama file output dan resolusi kualitas gambar kostum (`1024` / `2048`), lalu menulis bundel `.zip` final melalui Android Storage Access Framework (`ActivityResultContracts.CreateDocument`).
 - **`UiLabels.kt`**: Kamus penerjemah identifier teknis Live2D (`Part*`, `ArtMesh*`, `PARAM_*`, `Deformer*`, nama file `.motion3.json`) ke label bahasa Indonesia yang intuitif, termasuk deteksi otomatis konflik sisi kiri/kanan pada deformer hasil *copy-paste*.
 
@@ -369,6 +375,7 @@ Dijalankan dengan `cargo test -p costume_core --verbose`:
    - Uji fallback resolver saat sendi bahu tidak ada dan hanya tersedia sendi siku (`arm_chain_resolves_fallback_when_shoulder_missing`).
    - Uji **multi-joint elbow bending + moc3 roundtrip** (`arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3`): memverifikasi pangkal bahu tetap tertambat (`< 5.0` unit), ujung lengan baju ikut berayun saat siku digerakkan (`> 40.0` unit), dan mesh tetap terlihat di seluruh batas ekstrem kombinasi bahu + siku.
    - Uji resolusi rig model nyata bergaya Konofan (`konofan_style_copy_pasted_left_arm_ids_and_dedicated_neck_head_resolution`): memverifikasi lengan kiri dengan ID *copy-paste* `B_ARM_R_*`, penyaringan sakelar pose tangan diskret, resolusi `PartNeck`, serta pemilihan warp kepala penuh.
+   - Uji **hybrid Badan + Bahu**, **properti tangan kaku + pivot kustom**, dan **ayunan fisika (`physics3.json`)**: `body_with_arms_anchors_chest_and_bends_each_shoulder_independently`, `hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending`, dan `physics_sway_swings_item_and_exports_physics3_json`.
 4. **`session_and_psd.rs`**: Pengujian `PreviewSession`, pemuatan & persistensi `Character.physics3.json`, evaluasi `FramePacket`, dan pembacaan/ekstraksi layer `.psd`.
 
 ### Android (`android/app/src/test/java/.../ProjectRepositoryTest.kt`)
@@ -379,6 +386,7 @@ Dijalankan dengan `gradle :app:testDebugUnitTest`:
 - `flattenedTextureInZipIsRepairedAndMissingTextureIsRejected`: memverifikasi fitur auto-repair tekstur datar dan penolakan ZIP yang kehilangan tekstur.
 - `pngCropPixelRectAndAutoTrimComputeExpectedBounds` & `autoZoomViewRectFramesCropWithPaddingAndClampsToImageBounds`: memverifikasi pemotongan gambar PNG, auto-trim margin transparan, dan pembesaran otomatis area crop.
 - `motionClipEvaluatesLinearBezierSteppedAndLoopsFromModelDir` & `uiLabelsTranslateKonofanPartsParamsAndMisnamedArmDeformers`: memverifikasi pemutar klip `.motion3.json` dan kamus istilah awam termasuk koreksi nama deformer *copy-paste*.
+- `backBodyZoneAnchorsBehindBodyArmsAndIsolatesOverlapAndAiParsing`, `bodyWithArmsTargetRoundtripsJsonAndResolvesBodyPart`, `itemLockOpacityAndBlendModeRoundtripJson`, `handPropAndCustomPivotRoundtripAndMirror`, dan `physicsSwayPresetRoundtripsJson`.
 
 ---
 

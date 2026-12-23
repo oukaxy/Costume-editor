@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use ayatsuri_core::{Puppet, automesh};
 use ayatsuri_core::edit::{self, Child};
 use ayatsuri_format::model::{
-    AlphaBlend, ArtMesh, Binding, BindingAxis, Blend, ColorBlend, DeformerKind, Model, Part, flags,
+    AlphaBlend, ArtMesh, Binding, BindingAxis, Blend, ColorBlend, DeformerKind, Model, Parameter,
+    Part, PhysicsGroup, PhysicsInput, PhysicsIo, PhysicsNode, PhysicsOutput, PhysicsRange,
+    PhysicsRig, flags,
 };
-use ayatsuri_import::{ExportVersion, from_moc3, to_moc3};
+use ayatsuri_import::{ExportVersion, from_moc3, from_physics3, to_moc3, to_physics3};
 use serde::Serialize;
 use zip::CompressionMethod;
 use zip::write::SimpleFileOptions;
@@ -21,6 +23,7 @@ use crate::inspect::{
 };
 use crate::project::{
     AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, ItemBlendMode, MeshPreset,
+    PhysicsSwayPreset,
 };
 
 #[derive(Debug, Clone)]
@@ -28,6 +31,7 @@ pub struct ModifiedBundle {
     pub model: Model,
     pub base_texture_count: usize,
     pub atlas_pages_png: Vec<Vec<u8>>,
+    pub custom_physics_groups: Vec<PhysicsGroup>,
     pub warnings: Vec<String>,
 }
 
@@ -677,9 +681,14 @@ fn collect_dynamic_order_ref_meshes(
         }
     }
 
-    // Priority A: ArmL / ArmR auto-attached items follow that arm/hand's dynamic draw-order switch.
-    if !is_custom_def && matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
-        let is_left = matches!(item.attach_target, AttachTarget::ArmL);
+    // Priority A: ArmL / ArmR / HandL / HandR auto-attached items follow that arm/hand's dynamic draw-order switch.
+    if !is_custom_def
+        && matches!(
+            item.attach_target,
+            AttachTarget::ArmL | AttachTarget::ArmR | AttachTarget::HandL | AttachTarget::HandR
+        )
+    {
+        let is_left = matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::HandL);
         let meshes: Vec<usize> = orig_model
             .art_meshes
             .iter()
@@ -2245,6 +2254,657 @@ fn build_axis_keys(
         *last = hi;
     }
     keys
+}
+
+fn smootherstep01(t: f32) -> f32 {
+    let s = t.clamp(0.0, 1.0);
+    s * s * s * (s * (s * 6.0 - 15.0) + 10.0)
+}
+
+enum ShoulderDriver {
+    Deformer {
+        def_idx: usize,
+        rest_locals: Vec<(f32, f32)>,
+    },
+    Idw {
+        samples: Vec<(usize, usize)>,
+        sample_rest_body: Vec<(f32, f32)>,
+        neighbors: Vec<Vec<(usize, f32)>>,
+    },
+}
+
+struct ShoulderSideRig {
+    param_idx: usize,
+    extra_keys: Vec<f32>,
+    shoulder_pivot: (f32, f32),
+    arm_mid: (f32, f32),
+    driver: ShoulderDriver,
+}
+
+fn collect_body_ancestor_params(model: &Model, body_deformer: Option<usize>) -> HashSet<usize> {
+    let mut set = HashSet::new();
+    let mut cur = body_deformer;
+    let mut hops = 0usize;
+    while let Some(di) = cur
+        && hops < model.deformers.len()
+    {
+        if let Some(def) = model.deformers.get(di) {
+            for ax in &def.binding.axes {
+                set.insert(ax.parameter as usize);
+            }
+            cur = def.parent_deformer.map(|p| p as usize);
+        } else {
+            break;
+        }
+        hops += 1;
+    }
+    set
+}
+
+fn resolve_shoulder_side_rig(
+    base_model: &Model,
+    rest_puppet: &Puppet,
+    body_deformer: Option<usize>,
+    body_ancestor_params: &HashSet<usize>,
+    target: &AttachTarget,
+    world_points: &[(f32, f32)],
+    excluded_param: Option<usize>,
+) -> Option<ShoulderSideRig> {
+    let chain = resolve_arm_chain(base_model, target);
+    if chain.top_deformer.is_none() && chain.joints.is_empty() && chain.arm_part.is_none() {
+        return None;
+    }
+
+    let joint_pivots: Vec<(usize, (f32, f32))> = chain
+        .joints
+        .iter()
+        .filter_map(|&di| {
+            let p = joint_rest_world(rest_puppet, base_model, di);
+            (p.0.is_finite() && p.1.is_finite()).then_some((di, p))
+        })
+        .collect();
+
+    let arm_meshes: Vec<usize> = base_model
+        .art_meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| {
+            if !m.visible || !m.enabled || m.indices.is_empty() {
+                return false;
+            }
+            if let Some(ap) = chain.arm_part {
+                m.parent_part == Some(ap as u32)
+            } else {
+                m.parent_deformer
+                    .is_some_and(|pd| chain.joints.contains(&(pd as usize)))
+            }
+        })
+        .map(|(mi, _)| mi)
+        .collect();
+
+    let mut raw_samples: Vec<(usize, usize)> = Vec::new();
+    for &mi in &arm_meshes {
+        if rest_puppet.mesh_geometry(mi).is_none() {
+            continue;
+        }
+        if let Some(m) = base_model.art_meshes.get(mi) {
+            for vi in 0..(m.vertex_count as usize) {
+                raw_samples.push((mi, vi));
+            }
+        }
+    }
+    let sample_stride = (raw_samples.len() / 160).max(1);
+    let arm_samples: Vec<(usize, usize)> = raw_samples
+        .into_iter()
+        .step_by(sample_stride)
+        .take(160)
+        .collect();
+
+    // Candidate deformer parameters ordered from proximal (shoulder) to distal (elbow).
+    let mut param_extra_keys: HashMap<usize, Vec<f32>> = HashMap::new();
+    let mut def_candidates: Vec<(usize, usize)> = Vec::new();
+    for &di in chain.joints.iter().take(2) {
+        if let Some(def) = base_model.deformers.get(di) {
+            for ax in &def.binding.axes {
+                let pi = ax.parameter as usize;
+                if excluded_param == Some(pi) || body_ancestor_params.contains(&pi) {
+                    continue;
+                }
+                let valid = base_model.parameters.get(pi).is_some_and(|p| {
+                    !p.blend_shape
+                        && (p.max - p.min).abs() > 1e-4
+                        && !is_non_motion_arm_param(&normalize_id(&p.id))
+                });
+                if !valid {
+                    continue;
+                }
+                if !def_candidates.iter().any(|&(existing_pi, _)| existing_pi == pi) {
+                    def_candidates.push((pi, di));
+                }
+                param_extra_keys
+                    .entry(pi)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+    }
+
+    let mut mesh_candidates: Vec<usize> = Vec::new();
+    if def_candidates.is_empty() {
+        for &mi in &arm_meshes {
+            let Some(mesh) = base_model.art_meshes.get(mi) else {
+                continue;
+            };
+            let has_zero_opacity = mesh.opacities.iter().any(|&o| o <= 0.05);
+            let has_visible_opacity = mesh.opacities.iter().any(|&o| o > 0.1);
+            if has_zero_opacity && has_visible_opacity {
+                continue;
+            }
+            for ax in &mesh.binding.axes {
+                let pi = ax.parameter as usize;
+                if excluded_param == Some(pi) || body_ancestor_params.contains(&pi) {
+                    continue;
+                }
+                let Some(param) = base_model.parameters.get(pi) else {
+                    continue;
+                };
+                if param.blend_shape
+                    || (param.max - param.min).abs() <= 1e-4
+                    || !is_motion_arm_mesh_param(&param.id)
+                {
+                    continue;
+                }
+                if !mesh_candidates.contains(&pi) {
+                    mesh_candidates.push(pi);
+                }
+                param_extra_keys
+                    .entry(pi)
+                    .or_default()
+                    .extend_from_slice(&ax.keys);
+            }
+        }
+    }
+
+    let mut probe_puppet = create_rest_puppet(base_model);
+
+    // Measure actual displacement in world space to select the strongest shoulder driver.
+    let mut best_def: Option<(usize, usize, f32)> = None;
+    for (pi, def_idx) in def_candidates {
+        let Some(param) = base_model.parameters.get(pi) else {
+            continue;
+        };
+        let mut max_disp = 0.0f32;
+        for test_val in [param.min, param.max] {
+            reset_puppet_to_defaults(&mut probe_puppet, base_model);
+            probe_puppet.set_value(pi, test_val);
+            probe_puppet.update();
+            // Probe a synthetic lever arm point offset from the deformer pivot so pure rotations register strongly.
+            let probe_offset = 100.0f32;
+            let rest_p0 = joint_rest_world(rest_puppet, base_model, def_idx);
+            let rest_px = match base_model.deformers.get(def_idx).map(|d| &d.kind) {
+                Some(DeformerKind::Warp(_)) => rest_puppet.deformer_point(def_idx, 1.0, 0.5),
+                _ => rest_puppet.deformer_point(def_idx, probe_offset, 0.0),
+            };
+            let rest_py = match base_model.deformers.get(def_idx).map(|d| &d.kind) {
+                Some(DeformerKind::Warp(_)) => rest_puppet.deformer_point(def_idx, 0.5, 1.0),
+                _ => rest_puppet.deformer_point(def_idx, 0.0, probe_offset),
+            };
+            let pose_p0 = joint_rest_world(&probe_puppet, base_model, def_idx);
+            let pose_px = match base_model.deformers.get(def_idx).map(|d| &d.kind) {
+                Some(DeformerKind::Warp(_)) => probe_puppet.deformer_point(def_idx, 1.0, 0.5),
+                _ => probe_puppet.deformer_point(def_idx, probe_offset, 0.0),
+            };
+            let pose_py = match base_model.deformers.get(def_idx).map(|d| &d.kind) {
+                Some(DeformerKind::Warp(_)) => probe_puppet.deformer_point(def_idx, 0.5, 1.0),
+                _ => probe_puppet.deformer_point(def_idx, 0.0, probe_offset),
+            };
+            let d0 = (pose_p0.0 - rest_p0.0).hypot(pose_p0.1 - rest_p0.1);
+            let dx = (pose_px.0 - rest_px.0).hypot(pose_px.1 - rest_px.1);
+            let dy = (pose_py.0 - rest_py.0).hypot(pose_py.1 - rest_py.1);
+            max_disp = max_disp.max(d0).max(dx).max(dy);
+        }
+        // Slight preference for shoulder/top deformer when both move appreciably.
+        let is_top_joint = chain.joints.first() == Some(&def_idx);
+        let score = max_disp * if is_top_joint { 1.15 } else { 1.0 };
+        if max_disp > 1.0 && best_def.is_none_or(|(_, _, bs)| score > bs) {
+            best_def = Some((pi, def_idx, score));
+        }
+    }
+
+    let mut chosen_mesh: Option<(usize, f32)> = None;
+    if best_def.is_none() && !arm_samples.is_empty() {
+        for pi in mesh_candidates {
+            let Some(param) = base_model.parameters.get(pi) else {
+                continue;
+            };
+            let mut max_disp = 0.0f32;
+            for test_val in [param.min, param.max] {
+                reset_puppet_to_defaults(&mut probe_puppet, base_model);
+                probe_puppet.set_value(pi, test_val);
+                probe_puppet.update();
+                for &(mi, vi) in &arm_samples {
+                    if let (Some(rg), Some(pg)) = (
+                        rest_puppet.mesh_geometry(mi),
+                        probe_puppet.mesh_geometry(mi),
+                    ) && let (Some(&rx), Some(&ry), Some(&px), Some(&py)) = (
+                        rg.positions.get(vi * 2),
+                        rg.positions.get(vi * 2 + 1),
+                        pg.positions.get(vi * 2),
+                        pg.positions.get(vi * 2 + 1),
+                    ) {
+                        let d = (px - rx).hypot(py - ry);
+                        if d > max_disp {
+                            max_disp = d;
+                        }
+                    }
+                }
+            }
+            if max_disp > 1.0 && chosen_mesh.is_none_or(|(_, bs)| max_disp > bs) {
+                chosen_mesh = Some((pi, max_disp));
+            }
+        }
+    }
+
+    // Compute arm rest centroid for vertical taper & fallback pivot.
+    let mut sum_x = 0.0f32;
+    let mut sum_y = 0.0f32;
+    let mut cnt = 0.0f32;
+    let mut valid_samples: Vec<(usize, usize)> = Vec::new();
+    let mut sample_rest_world: Vec<(f32, f32)> = Vec::new();
+    for &(mi, vi) in &arm_samples {
+        if let Some(g) = rest_puppet.mesh_geometry(mi)
+            && let (Some(&x), Some(&y)) = (g.positions.get(vi * 2), g.positions.get(vi * 2 + 1))
+            && x.is_finite()
+            && y.is_finite()
+        {
+            sum_x += x;
+            sum_y += y;
+            cnt += 1.0;
+            valid_samples.push((mi, vi));
+            sample_rest_world.push((x, y));
+        }
+    }
+
+    if let Some((pi, def_idx, _)) = best_def {
+        let shoulder_pivot = joint_pivots
+            .iter()
+            .find(|&&(di, _)| di == def_idx)
+            .map(|&(_, p)| p)
+            .or_else(|| joint_pivots.first().map(|&(_, p)| p))
+            .unwrap_or_else(|| {
+                if cnt > 0.0 {
+                    (sum_x / cnt, sum_y / cnt)
+                } else {
+                    (0.0, 0.0)
+                }
+            });
+        let arm_mid = joint_pivots
+            .get(1)
+            .filter(|&&(di, _)| di != def_idx)
+            .map(|&(_, p)| p)
+            .or_else(|| {
+                if cnt > 0.0 {
+                    Some((sum_x / cnt, sum_y / cnt))
+                } else {
+                    None
+                }
+            })
+            .unwrap_or((shoulder_pivot.0, shoulder_pivot.1 - 120.0));
+        let rest_locals: Vec<(f32, f32)> = world_points
+            .iter()
+            .map(|&wp| to_local_deformer(rest_puppet, Some(def_idx), wp))
+            .collect();
+        let extra_keys = param_extra_keys.remove(&pi).unwrap_or_default();
+        return Some(ShoulderSideRig {
+            param_idx: pi,
+            extra_keys,
+            shoulder_pivot,
+            arm_mid,
+            driver: ShoulderDriver::Deformer {
+                def_idx,
+                rest_locals,
+            },
+        });
+    }
+
+    if let Some((pi, _)) = chosen_mesh
+        && !valid_samples.is_empty()
+    {
+        let mut top_y = f32::NEG_INFINITY;
+        let mut top_sum_x = 0.0f32;
+        let mut top_cnt = 0.0f32;
+        for &(_, sy) in &sample_rest_world {
+            if sy > top_y {
+                top_y = sy;
+            }
+        }
+        let cutoff = top_y - 45.0;
+        for &(sx, sy) in &sample_rest_world {
+            if sy >= cutoff {
+                top_sum_x += sx;
+                top_cnt += 1.0;
+            }
+        }
+        let shoulder_pivot = joint_pivots.first().map(|&(_, p)| p).unwrap_or_else(|| {
+            if top_cnt > 0.0 {
+                (top_sum_x / top_cnt, top_y)
+            } else {
+                (sum_x / cnt.max(1.0), sum_y / cnt.max(1.0))
+            }
+        });
+        let arm_mid = (sum_x / cnt.max(1.0), sum_y / cnt.max(1.0));
+        let sample_rest_body: Vec<(f32, f32)> = sample_rest_world
+            .iter()
+            .map(|&sw| to_local_deformer(rest_puppet, body_deformer, sw))
+            .collect();
+
+        const K_NEIGHBORS: usize = 8;
+        const SIGMA_SQ: f32 = 40.0 * 40.0;
+        let mut neighbors: Vec<Vec<(usize, f32)>> = Vec::with_capacity(world_points.len());
+        for &wp in world_points {
+            let mut dists: Vec<(usize, f32)> = sample_rest_world
+                .iter()
+                .enumerate()
+                .map(|(si, &sp)| {
+                    let dx = wp.0 - sp.0;
+                    let dy = wp.1 - sp.1;
+                    (si, dx * dx + dy * dy)
+                })
+                .collect();
+            dists.sort_by(|a, b| a.1.total_cmp(&b.1));
+            dists.truncate(K_NEIGHBORS);
+            let mut weights: Vec<(usize, f32)> = dists
+                .into_iter()
+                .map(|(si, d2)| (si, 1.0 / (d2 + SIGMA_SQ)))
+                .collect();
+            let total_w: f32 = weights.iter().map(|x| x.1).sum();
+            if total_w > 0.0 {
+                for (_, w) in &mut weights {
+                    *w /= total_w;
+                }
+            }
+            neighbors.push(weights);
+        }
+
+        let extra_keys = param_extra_keys.remove(&pi).unwrap_or_default();
+        return Some(ShoulderSideRig {
+            param_idx: pi,
+            extra_keys,
+            shoulder_pivot,
+            arm_mid,
+            driver: ShoulderDriver::Idw {
+                samples: valid_samples,
+                sample_rest_body,
+                neighbors,
+            },
+        });
+    }
+
+    None
+}
+
+/// Hybrid torso + shoulders binding (`AttachTarget::BodyWithArms`):
+/// Parents the mesh directly under the BODY deformer (inheriting body angle/breath/sway for free),
+/// then bakes smooth residual vertex deformations driven by the left and right shoulder axes.
+/// Chest center and lower waist hem remain locked to BODY while outer shoulder caps flex smoothly.
+fn try_bake_body_with_arms_binding(
+    base_model: &Model,
+    world_points: &[(f32, f32)],
+    opacity: f32,
+    draw_order: f32,
+) -> Option<BakedArmMesh> {
+    if world_points.is_empty() || base_model.parameters.is_empty() {
+        return None;
+    }
+
+    let body_deformer = resolve_anchor_with_custom(base_model, &AttachTarget::Body, None);
+    let body_ancestor_params = collect_body_ancestor_params(base_model, body_deformer);
+    let rest_puppet = create_rest_puppet(base_model);
+
+    let rig_r = resolve_shoulder_side_rig(
+        base_model,
+        &rest_puppet,
+        body_deformer,
+        &body_ancestor_params,
+        &AttachTarget::ArmR,
+        world_points,
+        None,
+    );
+    let excluded = rig_r.as_ref().map(|r| r.param_idx);
+    let rig_l = resolve_shoulder_side_rig(
+        base_model,
+        &rest_puppet,
+        body_deformer,
+        &body_ancestor_params,
+        &AttachTarget::ArmL,
+        world_points,
+        excluded,
+    );
+
+    let mut active_sides: Vec<ShoulderSideRig> = Vec::with_capacity(2);
+    if let Some(r) = rig_r {
+        active_sides.push(r);
+    }
+    if let Some(l) = rig_l {
+        active_sides.push(l);
+    }
+    if active_sides.is_empty() {
+        return None;
+    }
+
+    let cap = if active_sides.len() == 1 { 9 } else { 7 };
+    let mut axes: Vec<BindingAxis> = Vec::with_capacity(active_sides.len());
+    for side in &active_sides {
+        let Some(param) = base_model.parameters.get(side.param_idx) else {
+            return None;
+        };
+        let keys = build_axis_keys(param.min, param.default, param.max, &side.extra_keys, cap);
+        axes.push(BindingAxis {
+            parameter: side.param_idx as u32,
+            keys,
+        });
+    }
+    let binding = Binding {
+        axes,
+        curves: Vec::new(),
+    };
+    let keyform_count = binding.keyform_count();
+    if keyform_count <= 1 {
+        return None;
+    }
+
+    // Compute torso midline from both shoulder pivots when available, else from mesh bounds.
+    let (x_mid, fallback_half_span) = if let (Some(s0), Some(s1)) =
+        (active_sides.first(), active_sides.get(1))
+    {
+        (
+            (s0.shoulder_pivot.0 + s1.shoulder_pivot.0) * 0.5,
+            ((s1.shoulder_pivot.0 - s0.shoulder_pivot.0).abs() * 0.5).max(30.0),
+        )
+    } else {
+        let mut min_x = f32::INFINITY;
+        let mut max_x = f32::NEG_INFINITY;
+        for &(wx, _) in world_points {
+            if wx < min_x {
+                min_x = wx;
+            }
+            if wx > max_x {
+                max_x = wx;
+            }
+        }
+        let span = ((max_x - min_x) * 0.5).max(30.0);
+        ((min_x + max_x) * 0.5, span)
+    };
+
+    // Per-side spatial blend weights: 0 on center chest/lower waist, smooth quintic ramp to 1 on outer shoulder cap.
+    let side_weights: Vec<Vec<f32>> = active_sides
+        .iter()
+        .map(|side| {
+            let mut offset = side.shoulder_pivot.0 - x_mid;
+            if offset.abs() < 10.0 {
+                offset = fallback_half_span * if offset < 0.0 { -1.0 } else { 1.0 };
+            }
+            let x_inner = x_mid + offset * 0.35;
+            let x_outer = x_mid + offset * 1.25;
+            let denom = x_outer - x_inner;
+            let arm_len = (side.arm_mid.1 - side.shoulder_pivot.1).abs().max(40.0);
+            let down_sign = if side.arm_mid.1 < side.shoulder_pivot.1 {
+                -1.0
+            } else {
+                1.0
+            };
+            let fade_start = arm_len * 0.35;
+            let fade_end = arm_len * 0.85;
+            let vert_span = (fade_end - fade_start).max(1.0);
+
+            world_points
+                .iter()
+                .map(|&wp| {
+                    if denom.abs() < 1e-3 {
+                        return 0.0;
+                    }
+                    let lat = smootherstep01((wp.0 - x_inner) / denom);
+                    let below_sh = (wp.1 - side.shoulder_pivot.1) * down_sign;
+                    let vert = if below_sh <= fade_start {
+                        1.0
+                    } else if below_sh >= fade_end {
+                        0.0
+                    } else {
+                        1.0 - smootherstep01((below_sh - fade_start) / vert_span)
+                    };
+                    (lat * vert).clamp(0.0, 1.0)
+                })
+                .collect()
+        })
+        .collect();
+
+    let rest_in_body: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, body_deformer, wp))
+        .collect();
+
+    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+    let mut pose_puppet = create_rest_puppet(base_model);
+
+    for kf in 0..keyform_count {
+        reset_puppet_to_defaults(&mut pose_puppet, base_model);
+        let mut rem = kf;
+        for ax in &binding.axes {
+            let len = ax.keys.len().max(1);
+            let ki = rem % len;
+            rem /= len;
+            if let Some(&val) = ax.keys.get(ki) {
+                pose_puppet.set_value(ax.parameter as usize, val);
+            }
+        }
+        pose_puppet.update();
+
+        // Precompute IDW sample deltas in body_deformer local space once per keyform for any IDW side.
+        let idw_deltas: Vec<Option<Vec<(f32, f32)>>> = active_sides
+            .iter()
+            .map(|side| match &side.driver {
+                ShoulderDriver::Deformer { .. } => None,
+                ShoulderDriver::Idw {
+                    samples,
+                    sample_rest_body,
+                    ..
+                } => {
+                    let deltas = samples
+                        .iter()
+                        .zip(sample_rest_body.iter())
+                        .map(|(&(mi, vi), &sr)| {
+                            if let Some(g) = pose_puppet.mesh_geometry(mi)
+                                && let (Some(&px), Some(&py)) =
+                                    (g.positions.get(vi * 2), g.positions.get(vi * 2 + 1))
+                                && px.is_finite()
+                                && py.is_finite()
+                            {
+                                let moved_body =
+                                    to_local_deformer(&pose_puppet, body_deformer, (px, py));
+                                (moved_body.0 - sr.0, moved_body.1 - sr.1)
+                            } else {
+                                (0.0, 0.0)
+                            }
+                        })
+                        .collect();
+                    Some(deltas)
+                }
+            })
+            .collect();
+
+        for (vi, &rest_p) in rest_in_body.iter().enumerate() {
+            let mut out_x = rest_p.0;
+            let mut out_y = rest_p.1;
+            let mut w_sum = 0.0f32;
+            let mut acc_dx = 0.0f32;
+            let mut acc_dy = 0.0f32;
+
+            for (si, side) in active_sides.iter().enumerate() {
+                let w = side_weights
+                    .get(si)
+                    .and_then(|arr| arr.get(vi).copied())
+                    .unwrap_or(0.0);
+                if w <= 1e-4 {
+                    continue;
+                }
+                let (dx, dy) = match &side.driver {
+                    ShoulderDriver::Deformer {
+                        def_idx,
+                        rest_locals,
+                    } => {
+                        if let Some(&loc) = rest_locals.get(vi) {
+                            let moved_world = pose_puppet.deformer_point(*def_idx, loc.0, loc.1);
+                            let moved_body =
+                                to_local_deformer(&pose_puppet, body_deformer, moved_world);
+                            (moved_body.0 - rest_p.0, moved_body.1 - rest_p.1)
+                        } else {
+                            (0.0, 0.0)
+                        }
+                    }
+                    ShoulderDriver::Idw { neighbors, .. } => {
+                        let mut sx = 0.0f32;
+                        let mut sy = 0.0f32;
+                        if let (Some(Some(deltas)), Some(nbrs)) =
+                            (idw_deltas.get(si), neighbors.get(vi))
+                        {
+                            for &(sample_idx, nw) in nbrs {
+                                if let Some(&(sdx, sdy)) = deltas.get(sample_idx) {
+                                    sx += sdx * nw;
+                                    sy += sdy * nw;
+                                }
+                            }
+                        }
+                        (sx, sy)
+                    }
+                };
+                if dx.is_finite() && dy.is_finite() {
+                    w_sum += w;
+                    acc_dx += w * dx;
+                    acc_dy += w * dy;
+                }
+            }
+
+            if w_sum > 1.0 {
+                let inv = 1.0 / w_sum;
+                out_x += acc_dx * inv;
+                out_y += acc_dy * inv;
+            } else {
+                out_x += acc_dx;
+                out_y += acc_dy;
+            }
+            positions_flat.push(out_x);
+            positions_flat.push(out_y);
+        }
+    }
+
+    Some(BakedArmMesh {
+        parent_deformer: body_deformer,
+        binding,
+        positions: positions_flat,
+        opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
+        draw_orders: vec![draw_order.clamp(0.0, 1000.0); keyform_count],
+        sort_axis: None,
+    })
 }
 
 fn try_bake_arm_binding(
@@ -4137,6 +4797,299 @@ fn try_bake_leg_binding(
     })
 }
 
+/// Merges optional base character physics with custom item sway pendulums.
+/// Preserves all original hair/skirt settings intact and synthesizes sensible
+/// gravity/fps defaults if the base model had no `physics3.json`.
+pub fn merge_physics_rig(
+    base_rig: Option<&PhysicsRig>,
+    custom_groups: &[PhysicsGroup],
+) -> Option<PhysicsRig> {
+    if custom_groups.is_empty() {
+        return base_rig.cloned();
+    }
+    let mut rig = base_rig.cloned().unwrap_or(PhysicsRig {
+        fps: 60.0,
+        gravity_x: 0.0,
+        gravity_y: -1.0,
+        wind_x: 0.0,
+        wind_y: 0.0,
+        groups: Vec::new(),
+    });
+    if rig.fps <= 0.0 {
+        rig.fps = 60.0;
+    }
+    if rig.gravity_x.abs() < 1e-4 && rig.gravity_y.abs() < 1e-4 {
+        rig.gravity_y = -1.0;
+    }
+    rig.groups.extend(custom_groups.iter().cloned());
+    Some(rig)
+}
+
+fn resolve_sway_inputs(model: &Model, target: &AttachTarget) -> Vec<PhysicsInput> {
+    let preferred: &[(&str, PhysicsIo)] = match target {
+        AttachTarget::Head => &[
+            ("paramanglex", PhysicsIo::X),
+            ("paramanglez", PhysicsIo::Angle),
+            ("parambodyanglez", PhysicsIo::Angle),
+            ("parambodyanglex", PhysicsIo::X),
+        ],
+        AttachTarget::ArmR | AttachTarget::HandR => &[
+            ("paramshoulderr", PhysicsIo::Angle),
+            ("paramarmr", PhysicsIo::Angle),
+            ("parambodyanglez", PhysicsIo::Angle),
+            ("parambodyanglex", PhysicsIo::X),
+        ],
+        AttachTarget::ArmL | AttachTarget::HandL => &[
+            ("paramshoulderl", PhysicsIo::Angle),
+            ("paramarml", PhysicsIo::Angle),
+            ("parambodyanglez", PhysicsIo::Angle),
+            ("parambodyanglex", PhysicsIo::X),
+        ],
+        _ => &[
+            ("parambodyanglex", PhysicsIo::X),
+            ("parambodyanglez", PhysicsIo::Angle),
+            ("paramanglez", PhysicsIo::Angle),
+            ("parambreath", PhysicsIo::X),
+        ],
+    };
+
+    let mut matched: Vec<(String, PhysicsIo)> = Vec::new();
+    for &(tok, kind) in preferred {
+        if matched.len() >= 2 {
+            break;
+        }
+        if let Some(p) = model.parameters.iter().find(|p| {
+            !p.blend_shape
+                && (p.max - p.min).abs() > 1e-4
+                && normalize_id(&p.id).contains(tok)
+                && !matched.iter().any(|(existing, _)| existing == &p.id)
+        }) {
+            matched.push((p.id.clone(), kind));
+        }
+    }
+
+    if matched.is_empty()
+        && let Some(fallback) = model
+            .parameters
+            .iter()
+            .find(|p| !p.blend_shape && (p.max - p.min).abs() > 1e-4)
+    {
+        matched.push((fallback.id.clone(), PhysicsIo::Angle));
+    }
+
+    match matched.as_slice() {
+        [(id0, k0), (id1, k1)] => vec![
+            PhysicsInput {
+                param: id0.clone(),
+                weight: 60.0,
+                kind: *k0,
+                reflect: false,
+            },
+            PhysicsInput {
+                param: id1.clone(),
+                weight: 40.0,
+                kind: *k1,
+                reflect: false,
+            },
+        ],
+        [(id0, k0)] => vec![PhysicsInput {
+            param: id0.clone(),
+            weight: 100.0,
+            kind: *k0,
+            reflect: false,
+        }],
+        _ => Vec::new(),
+    }
+}
+
+fn free_param_id(model: &Model, base: &str) -> String {
+    if !model.parameters.iter().any(|p| p.id == base) {
+        return base.to_string();
+    }
+    let mut n = 2usize;
+    loop {
+        let cand = format!("{base}_{n}");
+        if !model.parameters.iter().any(|p| p.id == cand) {
+            return cand;
+        }
+        n += 1;
+    }
+}
+
+fn apply_physics_sway(
+    model: &mut Model,
+    rest_puppet: &Puppet,
+    mesh_idx: usize,
+    item: &CostumeItem,
+) -> Option<PhysicsGroup> {
+    let (max_angle_deg, mobility, acceleration, out_scale) = match item.physics_sway {
+        PhysicsSwayPreset::None => return None,
+        PhysicsSwayPreset::Light => (8.0f32, 0.88f32, 0.90f32, 100.0f32),
+        PhysicsSwayPreset::Medium => (15.0f32, 0.92f32, 1.15f32, 140.0f32),
+        PhysicsSwayPreset::Strong => (24.0f32, 0.95f32, 1.40f32, 180.0f32),
+    };
+
+    let inputs = resolve_sway_inputs(model, &item.attach_target);
+    if inputs.is_empty() {
+        return None;
+    }
+
+    let (old_kf, vc, parent_def) = {
+        let mesh = model.art_meshes.get(mesh_idx)?;
+        (
+            mesh.binding.keyform_count().max(1),
+            mesh.vertex_count as usize,
+            mesh.parent_deformer.map(|d| d as usize),
+        )
+    };
+    if vc == 0 {
+        return None;
+    }
+
+    let sway_keys: &[f32] = if old_kf == 1 {
+        &[-30.0, -15.0, 0.0, 15.0, 30.0]
+    } else if old_kf.saturating_mul(3) <= MAX_HIDE_MOTION_KEYFORMS {
+        &[-30.0, 0.0, 30.0]
+    } else {
+        return None;
+    };
+
+    let sanitized: String = item
+        .id
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
+    let param_id = free_param_id(model, &format!("PARAM_SWAY_{sanitized}"));
+    let param_idx = model.parameters.len() as u32;
+    model.parameters.push(Parameter {
+        id: param_id.clone(),
+        min: -30.0,
+        max: 30.0,
+        default: 0.0,
+        repeat: false,
+        decimals: 1,
+        blend_shape: false,
+    });
+
+    // If the mesh was reparented onto a newly cloned no-fade deformer, evaluate against a puppet built from `model`.
+    let needs_fresh_puppet =
+        parent_def.is_some_and(|pd| pd >= rest_puppet.model().deformers.len());
+    let fresh_puppet = needs_fresh_puppet.then(|| create_rest_puppet(model));
+    let eval_puppet = fresh_puppet.as_ref().unwrap_or(rest_puppet);
+
+    let pivot_world = (item.transform.center_x, item.transform.center_y);
+    let pivot_in_parent = to_local_deformer(eval_puppet, parent_def, pivot_world);
+    let pivot_world_check = match parent_def {
+        Some(pd) => eval_puppet.deformer_point(pd, pivot_in_parent.0, pivot_in_parent.1),
+        None => pivot_in_parent,
+    };
+    let effective_pivot_w = if pivot_world_check.0.is_finite() && pivot_world_check.1.is_finite() {
+        pivot_world_check
+    } else {
+        pivot_world
+    };
+
+    let mesh = model.art_meshes.get_mut(mesh_idx)?;
+    let old_positions = mesh.positions.clone();
+    let old_opacities = mesh.opacities.clone();
+    let old_draw_orders = mesh.draw_orders.clone();
+    let stride = vc * 2;
+    if old_positions.len() < old_kf * stride {
+        return None;
+    }
+
+    let mut new_positions = Vec::with_capacity(sway_keys.len() * old_kf * stride);
+    let mut new_opacities = Vec::with_capacity(sway_keys.len() * old_kf);
+    let mut new_draw_orders = Vec::with_capacity(sway_keys.len() * old_kf);
+
+    for &sk in sway_keys {
+        let angle_rad = (max_angle_deg * (sk / 30.0)).to_radians();
+        let (sin_a, cos_a) = angle_rad.sin_cos();
+        let is_zero = angle_rad.abs() < 1e-6;
+
+        for kf in 0..old_kf {
+            let base_off = kf * stride;
+            for vi in 0..vc {
+                let lx = old_positions.get(base_off + vi * 2).copied().unwrap_or(0.0);
+                let ly = old_positions
+                    .get(base_off + vi * 2 + 1)
+                    .copied()
+                    .unwrap_or(0.0);
+                if is_zero {
+                    new_positions.push(lx);
+                    new_positions.push(ly);
+                } else {
+                    let wp = match parent_def {
+                        Some(pd) => eval_puppet.deformer_point(pd, lx, ly),
+                        None => (lx, ly),
+                    };
+                    let dx = wp.0 - effective_pivot_w.0;
+                    let dy = wp.1 - effective_pivot_w.1;
+                    let rot_w = (
+                        effective_pivot_w.0 + dx * cos_a - dy * sin_a,
+                        effective_pivot_w.1 + dx * sin_a + dy * cos_a,
+                    );
+                    let loc = to_local_deformer(eval_puppet, parent_def, rot_w);
+                    new_positions.push(loc.0);
+                    new_positions.push(loc.1);
+                }
+            }
+            new_opacities.push(old_opacities.get(kf).copied().unwrap_or(1.0));
+            new_draw_orders.push(old_draw_orders.get(kf).copied().unwrap_or(500.0));
+        }
+    }
+
+    mesh.binding.axes.push(BindingAxis {
+        parameter: param_idx,
+        keys: sway_keys.to_vec(),
+    });
+    mesh.positions = new_positions;
+    mesh.opacities = new_opacities;
+    mesh.draw_orders = new_draw_orders;
+
+    Some(PhysicsGroup {
+        id: format!("PhysicsSway_{sanitized}"),
+        name: format!("Ayunan {}", item.name),
+        inputs,
+        outputs: vec![PhysicsOutput {
+            param: param_id,
+            vertex: 1,
+            scale: out_scale,
+            weight: 100.0,
+            kind: PhysicsIo::Angle,
+            reflect: false,
+        }],
+        nodes: vec![
+            PhysicsNode {
+                x: 0.0,
+                y: 0.0,
+                mobility: 0.95,
+                delay: 0.95,
+                acceleration: 1.0,
+                radius: 0.0,
+            },
+            PhysicsNode {
+                x: 0.0,
+                y: 10.0,
+                mobility,
+                delay: 0.90,
+                acceleration,
+                radius: 10.0,
+            },
+        ],
+        norm_position: PhysicsRange {
+            min: -10.0,
+            default: 0.0,
+            max: 10.0,
+        },
+        norm_angle: PhysicsRange {
+            min: -10.0,
+            default: 0.0,
+            max: 10.0,
+        },
+    })
+}
+
 pub fn build_modified_model(
     base_moc3: &[u8],
     base_texture_count: usize,
@@ -4163,6 +5116,7 @@ pub fn build_modified_model(
             model,
             base_texture_count: inferred_base_tex,
             atlas_pages_png: Vec::new(),
+            custom_physics_groups: Vec::new(),
             warnings,
         });
     }
@@ -4200,6 +5154,7 @@ pub fn build_modified_model(
 
     let mut custom_rest_orders: HashMap<usize, i32> = HashMap::new();
     let mut no_fade_def_cache: HashMap<usize, usize> = HashMap::new();
+    let mut custom_physics_groups: Vec<PhysicsGroup> = Vec::new();
 
     for (order_idx, (item, placement)) in
         active_items.iter().zip(packed.placements.iter()).enumerate()
@@ -4238,13 +5193,18 @@ pub fn build_modified_model(
         let (sin_r, cos_r) = rad.sin_cos();
         let half_w = *w as f32 * 0.5;
         let half_h = *h as f32 * 0.5;
+        let piv_x = item.transform.pivot_x.clamp(0.0, 1.0);
+        let piv_y = item.transform.pivot_y.clamp(0.0, 1.0);
+        let shift_x = (0.5 - piv_x) * (*w as f32) * item.transform.scale_x / ppu;
+        let shift_y = (piv_y - 0.5) * (*h as f32) * item.transform.scale_y / ppu;
 
         for (px, py) in points {
             let mut lx = (px - half_w) * item.transform.scale_x / ppu;
             if item.mirror_x {
                 lx = -lx;
             }
-            let ly = (py - half_h) * item.transform.scale_y / ppu;
+            lx += shift_x;
+            let ly = (py - half_h) * item.transform.scale_y / ppu + shift_y;
             let mx = item.transform.center_x + lx * cos_r - ly * sin_r;
             let my = item.transform.center_y + lx * sin_r + ly * cos_r;
             positions.push(mx);
@@ -4301,6 +5261,12 @@ pub fn build_modified_model(
             .as_deref()
             .is_none_or(|s| s.trim().is_empty());
 
+        let is_auto_body_with_arms = matches!(item.attach_target, AttachTarget::BodyWithArms)
+            && item
+                .target_deformer_id
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty());
+
         let baked_arm = if let Some(orig) = orig_model.as_ref() {
             if is_auto_arm {
                 try_bake_arm_binding(
@@ -4314,6 +5280,13 @@ pub fn build_modified_model(
                 try_bake_leg_binding(
                     orig,
                     &item.attach_target,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_body_with_arms {
+                try_bake_body_with_arms_binding(
+                    orig,
                     &world_points,
                     item.opacity,
                     draw_order,
@@ -4511,6 +5484,10 @@ pub fn build_modified_model(
             }
         }
 
+        if let Some(group) = apply_physics_sway(&mut model, &rest_puppet, new_mesh_idx, item) {
+            custom_physics_groups.push(group);
+        }
+
         custom_rest_orders.insert(new_mesh_idx, effective_rest_order.round() as i32);
 
         if let Some(m) = model.art_meshes.get(new_mesh_idx) {
@@ -4529,6 +5506,7 @@ pub fn build_modified_model(
         model,
         base_texture_count: inferred_base_tex,
         atlas_pages_png: packed.pages_png,
+        custom_physics_groups,
         warnings,
     })
 }
@@ -4671,16 +5649,28 @@ pub fn export_costume_zip(
         fr.insert("Moc".to_string(), serde_json::Value::String("Character.moc3".to_string()));
     }
 
-    // 2. Copy base physics3.json if present
+    // 2. Copy base physics3.json verbatim or merge custom item sway pendulums
     let physics_rel = model3_json
         .get("FileReferences")
         .and_then(|fr| fr.get("Physics"))
         .and_then(|v| v.as_str())
         .map(ToString::to_string);
-    if let Some(phys_rel) = physics_rel
-        && let Ok(phys_path) = resolve_safe_rel_path(base_dir, &phys_rel)
-    {
-        let phys_bytes = fs::read(phys_path)?;
+    let base_phys_bytes: Option<Vec<u8>> = physics_rel
+        .as_deref()
+        .and_then(|rel| resolve_safe_rel_path(base_dir, rel).ok())
+        .and_then(|p| fs::read(p).ok());
+
+    let exported_phys_bytes: Option<Vec<u8>> = if !modified.custom_physics_groups.is_empty() {
+        let base_rig = base_phys_bytes
+            .as_deref()
+            .and_then(|b| from_physics3(b).ok());
+        merge_physics_rig(base_rig.as_ref(), &modified.custom_physics_groups)
+            .map(|merged| to_physics3(&merged))
+    } else {
+        base_phys_bytes
+    };
+
+    if let Some(phys_bytes) = exported_phys_bytes {
         zip.start_file("Character.physics3.json", opts)?;
         zip.write_all(&phys_bytes)?;
         if let Some(fr) = model3_json.get_mut("FileReferences").and_then(|v| v.as_object_mut()) {

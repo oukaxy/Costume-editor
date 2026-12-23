@@ -5,9 +5,12 @@ use serde::{Deserialize, Serialize};
 pub enum AttachTarget {
     Head,
     Body,
+    BodyWithArms,
     Neck,
     ArmL,
     ArmR,
+    HandL,
+    HandR,
     Leg,
     LegL,
     LegR,
@@ -87,6 +90,10 @@ fn default_draw_order() -> f32 {
     500.0
 }
 
+fn default_half() -> f32 {
+    0.5
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ItemTransform {
@@ -100,6 +107,10 @@ pub struct ItemTransform {
     pub scale_y: f32,
     #[serde(default)]
     pub rotation_deg: f32,
+    #[serde(default = "default_half")]
+    pub pivot_x: f32,
+    #[serde(default = "default_half")]
+    pub pivot_y: f32,
 }
 
 impl Default for ItemTransform {
@@ -110,6 +121,8 @@ impl Default for ItemTransform {
             scale_x: 1.0,
             scale_y: 1.0,
             rotation_deg: 0.0,
+            pivot_x: 0.5,
+            pivot_y: 0.5,
         }
     }
 }
@@ -124,6 +137,21 @@ fn default_true() -> bool {
 
 fn default_atlas_max() -> u32 {
     2048
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum PhysicsSwayPreset {
+    None,
+    Light,
+    Medium,
+    Strong,
+}
+
+impl Default for PhysicsSwayPreset {
+    fn default() -> Self {
+        Self::None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -158,6 +186,8 @@ pub struct CostumeItem {
     pub hide_on_motion_param_ids: Vec<String>,
     #[serde(default = "default_hide_motion_threshold")]
     pub hide_on_motion_threshold: f32,
+    #[serde(default)]
+    pub physics_sway: PhysicsSwayPreset,
 }
 
 fn default_hide_motion_threshold() -> f32 {

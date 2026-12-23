@@ -31,6 +31,8 @@ import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.RotateLeft
@@ -78,6 +80,7 @@ import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.DeformerInfo
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
+import com.ecosystemku.costumestudio.model.ItemBlendMode
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.ParamInfo
@@ -202,7 +205,12 @@ fun ItemTab(
     onPastePlacement: (String) -> Unit,
     onFitToPart: (String) -> Unit,
     onRemoveItem: (String) -> Unit,
-    onResetTransform: () -> Unit
+    onResetTransform: () -> Unit,
+    onSetScaleLive: (String, Float) -> Unit = { _, _ -> },
+    onScaleGestureEnd: () -> Unit = {},
+    onToggleLock: (String) -> Unit = {},
+    onSetOpacityLive: (String, Float) -> Unit = { _, _ -> },
+    onSetPivot: (String, Float, Float) -> Unit = { _, _, _ -> }
 ) {
     var pendingImageTargetId by remember { mutableStateOf<String?>(null) }
     var pendingReplaceExisting by remember { mutableStateOf(false) }
@@ -320,6 +328,13 @@ fun ItemTab(
                                 )
                             }
                         },
+                        onSetScaleLive = { newScale -> onSetScaleLive(item.id, newScale) },
+                        onScaleGestureEnd = onScaleGestureEnd,
+                        onToggleLock = { onToggleLock(item.id) },
+                        onSetOpacityLive = { newOpacity -> onSetOpacityLive(item.id, newOpacity) },
+                        onSetBlendMode = { mode -> onUpdateItem(item.id) { it.copy(blendMode = mode) } },
+                        onSetPivot = { px, py -> onSetPivot(item.id, px, py) },
+                        onSetPhysicsSway = { preset -> onUpdateItem(item.id) { it.copy(physicsSway = preset) } },
                         onRotateStep = { deltaDeg ->
                             onUpdateItem(item.id) { cur ->
                                 val t = cur.transform
@@ -1223,6 +1238,13 @@ private fun ItemRowCard(
     onOpenHideOnMotionPicker: () -> Unit,
     hasMotionParams: Boolean,
     onScaleStep: (Float) -> Unit,
+    onSetScaleLive: (Float) -> Unit,
+    onScaleGestureEnd: () -> Unit,
+    onToggleLock: () -> Unit,
+    onSetOpacityLive: (Float) -> Unit,
+    onSetBlendMode: (ItemBlendMode) -> Unit,
+    onSetPivot: (Float, Float) -> Unit,
+    onSetPhysicsSway: (com.ecosystemku.costumestudio.model.PhysicsSwayPreset) -> Unit,
     onRotateStep: (Float) -> Unit,
     onMirror: () -> Unit,
     onDuplicateInPlace: () -> Unit,
@@ -1237,6 +1259,7 @@ private fun ItemRowCard(
     onDelete: () -> Unit
 ) {
     var copyMenuExpanded by remember { mutableStateOf(false) }
+    val isLocked = item.locked
 
     val matchedPreset = presets.firstOrNull {
         it.anchor.side == item.drawOrderAnchor.side &&
@@ -1267,6 +1290,13 @@ private fun ItemRowCard(
                         contentDescription = "Toggle Tampil"
                     )
                 }
+                IconButton(onClick = onToggleLock) {
+                    Icon(
+                        if (isLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                        contentDescription = if (isLocked) "Buka Kunci Item" else "Kunci Posisi Item",
+                        tint = if (isLocked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Text(
                     item.name,
                     style = MaterialTheme.typography.titleSmall,
@@ -1281,7 +1311,7 @@ private fun ItemRowCard(
                 IconButton(onClick = onMoveDown) {
                     Icon(Icons.Default.ArrowDownward, contentDescription = "Geser ke Bawah")
                 }
-                IconButton(onClick = onMirror) {
+                IconButton(onClick = onMirror, enabled = !isLocked) {
                     Icon(Icons.Default.Flip, contentDescription = "Balik Kiri-Kanan")
                 }
                 Box {
@@ -1338,6 +1368,7 @@ private fun ItemRowCard(
                         if (copiedPlacement != null) {
                             DropdownMenuItem(
                                 text = { Text("Tempel Posisi (${copiedPlacement.sourceName})") },
+                                enabled = !isLocked,
                                 onClick = {
                                     copyMenuExpanded = false
                                     onPastePlacement()
@@ -1346,6 +1377,7 @@ private fun ItemRowCard(
                         }
                         DropdownMenuItem(
                             text = { Text("Paskan ke Ukuran Bagian Target") },
+                            enabled = !isLocked,
                             onClick = {
                                 copyMenuExpanded = false
                                 onFitToPart()
@@ -1354,11 +1386,11 @@ private fun ItemRowCard(
                     }
                 }
                 if (isSelected) {
-                    IconButton(onClick = onResetTransform) {
+                    IconButton(onClick = onResetTransform, enabled = !isLocked) {
                         Icon(Icons.Default.RestartAlt, contentDescription = "Kembalikan Ukuran Awal")
                     }
                 }
-                IconButton(onClick = onDelete) {
+                IconButton(onClick = onDelete, enabled = !isLocked) {
                     Icon(Icons.Default.Delete, contentDescription = "Hapus Item")
                 }
             }
@@ -1378,10 +1410,13 @@ private fun ItemRowCard(
             ) {
                 listOf(
                     AttachTarget.BODY to "Badan",
+                    AttachTarget.BODY_WITH_ARMS to "Badan + Bahu",
                     AttachTarget.HEAD to "Kepala",
                     AttachTarget.NECK to "Leher",
                     AttachTarget.ARM_R to "Lgn Kiri Layar",
                     AttachTarget.ARM_L to "Lgn Kanan Layar",
+                    AttachTarget.HAND_R to "Tangan Kiri (Kaku)",
+                    AttachTarget.HAND_L to "Tangan Kanan (Kaku)",
                     AttachTarget.LEG_R to "Kaki Kiri Layar",
                     AttachTarget.LEG_L to "Kaki Kanan Layar",
                     AttachTarget.LEG to "Kedua Kaki",
@@ -1552,18 +1587,175 @@ private fun ItemRowCard(
                         }
                     )
                 }
-                if (isSelected) {
-                    IconButton(onClick = { onScaleStep(0.9f) }) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "Perkecil")
+            }
+            if (isSelected) {
+                val curScale = ((item.transform.scaleX + item.transform.scaleY) * 0.5f).coerceIn(0.1f, 8f)
+                val pct = (curScale * 100f).roundToInt()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                ) {
+                    Text(
+                        "Ukuran $pct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(68.dp)
+                    )
+                    IconButton(
+                        onClick = { onScaleStep(0.92f) },
+                        enabled = !isLocked,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ZoomOut,
+                            contentDescription = "Perkecil",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    IconButton(onClick = { onScaleStep(1.1f) }) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Perbesar")
+                    Slider(
+                        value = curScale.coerceIn(0.1f, 4f),
+                        onValueChange = { onSetScaleLive(it) },
+                        onValueChangeFinished = { onScaleGestureEnd() },
+                        enabled = !isLocked,
+                        valueRange = 0.1f..4f,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { onScaleStep(1.08f) },
+                        enabled = !isLocked,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.ZoomIn,
+                            contentDescription = "Perbesar",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    IconButton(onClick = { onRotateStep(-10f) }) {
-                        Icon(Icons.Default.RotateLeft, contentDescription = "Putar Kiri")
+                    IconButton(
+                        onClick = { onRotateStep(-10f) },
+                        enabled = !isLocked,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.RotateLeft,
+                            contentDescription = "Putar Kiri",
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
-                    IconButton(onClick = { onRotateStep(10f) }) {
-                        Icon(Icons.Default.RotateRight, contentDescription = "Putar Kanan")
+                    IconButton(
+                        onClick = { onRotateStep(10f) },
+                        enabled = !isLocked,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            Icons.Default.RotateRight,
+                            contentDescription = "Putar Kanan",
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                // Transparansi (Opacity) + Mode Warna (Blend Mode)
+                val opacityPct = (item.opacity.coerceIn(0f, 1f) * 100f).roundToInt()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "Jelas $opacityPct%",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(68.dp)
+                    )
+                    Slider(
+                        value = item.opacity.coerceIn(0f, 1f),
+                        onValueChange = { onSetOpacityLive(it) },
+                        onValueChangeFinished = { onScaleGestureEnd() },
+                        valueRange = 0f..1f,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        "Mode Warna:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(
+                        ItemBlendMode.NORMAL to "Normal",
+                        ItemBlendMode.ADD to "Terang (Add)",
+                        ItemBlendMode.MULTIPLY to "Gelap (Multiply)"
+                    ).forEach { (mode, label) ->
+                        FilterChip(
+                            selected = item.blendMode == mode,
+                            onClick = { onSetBlendMode(mode) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        "Titik Putar:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(
+                        Triple("Tengah", 0.5f, 0.5f),
+                        Triple("Atas", 0.5f, 0.08f),
+                        Triple("Bawah", 0.5f, 0.92f),
+                        Triple("Kiri", 0.08f, 0.5f),
+                        Triple("Kanan", 0.92f, 0.5f)
+                    ).forEach { (label, px, py) ->
+                        val isSelectedPivot =
+                            kotlin.math.abs(item.transform.pivotX - px) < 0.05f &&
+                                kotlin.math.abs(item.transform.pivotY - py) < 0.05f
+                        FilterChip(
+                            selected = isSelectedPivot,
+                            enabled = !isLocked,
+                            onClick = { onSetPivot(px, py) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        "Ayunan Fisika:",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    listOf(
+                        com.ecosystemku.costumestudio.model.PhysicsSwayPreset.NONE to "Mati",
+                        com.ecosystemku.costumestudio.model.PhysicsSwayPreset.LIGHT to "Ringan",
+                        com.ecosystemku.costumestudio.model.PhysicsSwayPreset.MEDIUM to "Sedang",
+                        com.ecosystemku.costumestudio.model.PhysicsSwayPreset.STRONG to "Kuat"
+                    ).forEach { (preset, label) ->
+                        FilterChip(
+                            selected = item.physicsSway == preset,
+                            onClick = { onSetPhysicsSway(preset) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
                     }
                 }
             }
