@@ -1155,12 +1155,12 @@ class ProjectRepositoryTest {
         val summary = com.ecosystemku.costumestudio.model.ModelSummary(
             canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
             parts = listOf(
-                com.ecosystemku.costumestudio.model.PartInfo(0, "PartBackHair", true, 2, 100f, 150f),
-                com.ecosystemku.costumestudio.model.PartInfo(1, "PartShadow", true, 1, 120f, 130f),
-                com.ecosystemku.costumestudio.model.PartInfo(2, "PartArmR", true, 2, 210f, 520f),
-                com.ecosystemku.costumestudio.model.PartInfo(3, "PartFootR", true, 1, 290f, 310f),
-                com.ecosystemku.costumestudio.model.PartInfo(4, "PartLowerBody", true, 2, 340f, 420f),
-                com.ecosystemku.costumestudio.model.PartInfo(5, "PartUpperBody", true, 2, 400f, 450f)
+                com.ecosystemku.costumestudio.model.PartInfo(index = 0, id = "PartBackHair", visible = true, meshCount = 2, minDrawOrder = 100f, maxDrawOrder = 150f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 1, id = "PartShadow", visible = true, meshCount = 1, minDrawOrder = 120f, maxDrawOrder = 130f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 2, id = "PartArmR", visible = true, meshCount = 2, minDrawOrder = 210f, maxDrawOrder = 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 3, id = "PartFootR", visible = true, meshCount = 1, minDrawOrder = 290f, maxDrawOrder = 310f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 4, id = "PartLowerBody", visible = true, meshCount = 2, minDrawOrder = 340f, maxDrawOrder = 420f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 5, id = "PartUpperBody", visible = true, meshCount = 2, minDrawOrder = 400f, maxDrawOrder = 450f)
             ),
             meshes = emptyList(),
             deformers = emptyList(),
@@ -1306,8 +1306,8 @@ class ProjectRepositoryTest {
         val summary = com.ecosystemku.costumestudio.model.ModelSummary(
             canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
             parts = listOf(
-                com.ecosystemku.costumestudio.model.PartInfo(0, "PartArmR", true, 2, 460f, 520f),
-                com.ecosystemku.costumestudio.model.PartInfo(1, "PartArmL", true, 2, 460f, 520f)
+                com.ecosystemku.costumestudio.model.PartInfo(index = 0, id = "PartArmR", visible = true, meshCount = 2, minDrawOrder = 460f, maxDrawOrder = 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(index = 1, id = "PartArmL", visible = true, meshCount = 2, minDrawOrder = 460f, maxDrawOrder = 520f)
             ),
             meshes = emptyList(),
             deformers = emptyList(),
