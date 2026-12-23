@@ -1255,6 +1255,40 @@ class ProjectRepositoryTest {
     }
 
     @Test
+    fun headWithBodyTargetRoundtripsJsonAndResolvesHeadPart() {
+        val hijab = CostumeItem(
+            id = "hijab",
+            name = "Kerudung Panjang",
+            sourcePngPath = "/tmp/hijab.png",
+            attachTarget = AttachTarget.HEAD_WITH_BODY,
+            drawOrderAnchor = DrawOrderAnchor(DrawAnchorSide.AFTER, "PartUpperBody", 450f)
+        )
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val encoded = json.encodeToString(CostumeItem.serializer(), hijab)
+        assertTrue(encoded.contains("\"HEAD_WITH_BODY\""))
+        val decoded = json.decodeFromString(CostumeItem.serializer(), encoded)
+        assertEquals(AttachTarget.HEAD_WITH_BODY, decoded.attachTarget)
+
+        val headPart = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 0, id = "PartHead", visible = true, meshCount = 2, minDrawOrder = 550f, maxDrawOrder = 600f
+        )
+        val upperBody = com.ecosystemku.costumestudio.model.PartInfo(
+            index = 1, id = "PartUpperBody", visible = true, meshCount = 2, minDrawOrder = 400f, maxDrawOrder = 440f
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = listOf(headPart, upperBody),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList(),
+            resolvedAnchors = emptyMap()
+        )
+        assertEquals("PartHead", com.ecosystemku.costumestudio.ui.resolveTargetPartForItem(hijab, summary)?.id)
+        val mirrored = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(hijab, summary, "hijab_2")
+        assertEquals(AttachTarget.HEAD_WITH_BODY, mirrored.attachTarget)
+    }
+
+    @Test
     fun itemLockOpacityAndBlendModeRoundtripJson() {
         val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
         val legacyJson = """{"id":"old","name":"Old Bag","sourcePngPath":"/tmp/bag.png"}"""

@@ -5127,5 +5127,289 @@ fn physics_sway_swings_item_and_exports_physics3_json() {
     assert!(max_top_disp < max_bottom_disp * 0.5, "pivot top handle stays more anchored than bottom: top={max_top_disp} bottom={max_bottom_disp}");
 }
 
+#[test]
+fn head_with_body_anchors_chest_and_turns_upper_head() {
+    use ayatsuri_format::model::{
+        ArtMesh, Binding, BindingAxis, Blend, Canvas, Deformer, DeformerKind, Model, Parameter,
+        Part, RotationData, WarpData,
+    };
+    use ayatsuri_import::from_moc3;
+    use costume_core::pipeline::build_modified_model;
+    use costume_core::project::{
+        AttachTarget, CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor,
+        ItemBlendMode, ItemTransform, MeshPreset,
+    };
 
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        width: 1000.0,
+        height: 1000.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        pixels_per_unit: 1.0,
+    };
 
+    let p_body_z = 0u32;
+    let p_head_z = 1u32;
+    let p_head_x = 2u32;
+    for (id, min, max) in [
+        ("PARAM_BODY_ANGLE_Z", -30.0, 30.0),
+        ("PARAM_ANGLE_Z", -30.0, 30.0),
+        ("PARAM_ANGLE_X", -30.0, 30.0),
+    ] {
+        model.parameters.push(Parameter {
+            id: id.into(),
+            min,
+            max,
+            default: 0.0,
+            repeat: false,
+            decimals: 1,
+            blend_shape: false,
+        });
+    }
+
+    let make_rot = |id: &str, parent: Option<u32>, ox: f32, oy: f32, param: u32, max_deg: f32| {
+        let keys = vec![-30.0, 0.0, 30.0];
+        let angles = vec![-max_deg, 0.0, max_deg];
+        Deformer {
+            id: id.into(),
+            parent_deformer: parent,
+            parent_part: None,
+            visible: true,
+            enabled: true,
+            binding: Binding {
+                axes: vec![BindingAxis {
+                    parameter: param,
+                    keys,
+                }],
+                curves: Vec::new(),
+            },
+            kind: DeformerKind::Rotation(RotationData {
+                base_angle: 0.0,
+                opacities: vec![1.0; 3],
+                angles,
+                origins_x: vec![ox; 3],
+                origins_y: vec![oy; 3],
+                scales: vec![1.0; 3],
+                reflect_x: vec![false; 3],
+                reflect_y: vec![false; 3],
+            }),
+            multiply: Vec::new(),
+            screen: Vec::new(),
+            blend_shapes: Vec::new(),
+        }
+    };
+
+    // Deformer 0: BODY (origin at lower chest)
+    model
+        .deformers
+        .push(make_rot("D_BODY", None, 0.0, -80.0, p_body_z, 20.0));
+    // Deformer 1: HEAD rotation Z (child of BODY, origin at neck y = 90 world -> 170 relative to D_BODY)
+    model
+        .deformers
+        .push(make_rot("D_HEAD_Z", Some(0), 0.0, 170.0, p_head_z, 25.0));
+    // Deformer 2: HEAD warp X (child of HEAD_Z, shifts upper head horizontally on PARAM_ANGLE_X)
+    model.deformers.push(Deformer {
+        id: "D_HEAD_WARP".into(),
+        parent_deformer: Some(1),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: p_head_x,
+                keys: vec![-30.0, 0.0, 30.0],
+            }],
+            curves: Vec::new(),
+        },
+        kind: DeformerKind::Warp(WarpData {
+            rows: 1,
+            cols: 1,
+            quad: true,
+            opacities: vec![1.0; 3],
+            // 3 keyforms × 4 corners (x0,y0, x1,y0, x0,y1, x1,y1) in parent D_HEAD_Z local coords
+            positions: vec![
+                // X = -30 (shifted left by -40)
+                -140.0, 0.0, 60.0, 0.0, -140.0, 180.0, 60.0, 180.0,
+                // X = 0 (rest: world x = -100..100, world y = 90..270)
+                -100.0, 0.0, 100.0, 0.0, -100.0, 180.0, 100.0, 180.0,
+                // X = +30 (shifted right by +40)
+                -60.0, 0.0, 140.0, 0.0, -60.0, 180.0, 140.0, 180.0,
+            ],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+
+    model.parts.push(Part {
+        id: "PartUpperBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![400.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.parts.push(Part {
+        id: "PartHead".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![600.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+
+    let simple_mesh = |id: &str, part: u32, def: u32, order: f32, pts: Vec<f32>| ArtMesh {
+        id: id.into(),
+        parent_part: Some(part),
+        parent_deformer: Some(def),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: (pts.len() / 2) as u32,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![order],
+        positions: pts,
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    };
+
+    // Body mesh in D_BODY local coords (world y = -100..60)
+    model.art_meshes.push(simple_mesh(
+        "ArtMeshBody",
+        0,
+        0,
+        400.0,
+        vec![-80.0, 140.0, 80.0, 140.0, 0.0, -20.0],
+    ));
+    // Head mesh in D_HEAD_WARP normalized [0,1]x[0,1] domain (world y = 90..270)
+    model.art_meshes.push(simple_mesh(
+        "ArtMeshHead",
+        1,
+        2,
+        600.0,
+        vec![0.1, 0.0, 0.9, 0.0, 0.5, 1.0],
+    ));
+
+    let base_moc =
+        ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02).expect("base moc3");
+    let mut rgba_map = std::collections::HashMap::new();
+    // Hijab / kerudung image spanning head down to chest (center_y = 110, height = 340 -> y = -60..280)
+    rgba_map.insert("hijab".into(), (180u32, 340u32, vec![255u8; 180 * 340 * 4]));
+
+    let project = CostumeProject {
+        id: "head_body_test".into(),
+        name: "Head With Body Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![CostumeItem {
+            id: "hijab".into(),
+            name: "Kerudung Panjang".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: 110.0,
+                scale_x: 1.0,
+                scale_y: 1.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
+            },
+            attach_target: AttachTarget::HeadWithBody,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Dense,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartUpperBody".into()),
+                value: 450.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
+        }],
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        build_modified_model(&base_moc, 1, &project, &rgba_map).expect("build HeadWithBody model");
+    let out_moc = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("roundtrip moc3");
+    let parsed_model = from_moc3(&out_moc).expect("parse roundtrip moc3");
+    let hijab_idx = parsed_model
+        .art_meshes
+        .iter()
+        .position(|m| m.id.contains("hijab"))
+        .expect("hijab mesh exists");
+    assert_eq!(parsed_model.art_meshes[hijab_idx].parent_deformer, Some(0));
+
+    let eval_mesh = |head_x: f32, head_z: f32, body_z: f32| -> Vec<(f32, f32)> {
+        let mut puppet = ayatsuri_core::Puppet::new(parsed_model.clone());
+        puppet.set_value(p_body_z as usize, body_z);
+        puppet.set_value(p_head_z as usize, head_z);
+        puppet.set_value(p_head_x as usize, head_x);
+        puppet.update();
+        let geom = puppet.mesh_geometry(hijab_idx).expect("hijab geom");
+        geom.positions.chunks_exact(2).map(|c| (c[0], c[1])).collect()
+    };
+
+    let rest = eval_mesh(0.0, 0.0, 0.0);
+    let turn_x = eval_mesh(30.0, 0.0, 0.0);
+    let tilt_z = eval_mesh(0.0, 20.0, 0.0);
+    let move_body = eval_mesh(0.0, 0.0, 15.0);
+
+    let max_disp = |a: &[(f32, f32)], b: &[(f32, f32)], pred: &dyn Fn((f32, f32)) -> bool| -> f32 {
+        a.iter()
+            .zip(b.iter())
+            .filter(|(p, _)| pred(**p))
+            .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
+            .fold(0.0f32, f32::max)
+    };
+
+    let is_crown = |p: (f32, f32)| p.1 > 200.0;
+    let is_chest = |p: (f32, f32)| p.1 < 0.0;
+    let is_neck = |p: (f32, f32)| p.1 > 65.0 && p.1 < 95.0;
+
+    let crown_x = max_disp(&rest, &turn_x, &is_crown);
+    let chest_x = max_disp(&rest, &turn_x, &is_chest);
+    let neck_x = max_disp(&rest, &turn_x, &is_neck);
+    assert!(crown_x > 25.0, "upper hijab follows HEAD Angle X: got {crown_x}");
+    assert!(chest_x < 1.0, "lower hijab chest stays anchored on HEAD Angle X: got {chest_x}");
+    assert!(
+        neck_x > chest_x && neck_x < crown_x,
+        "neck smoothly blends between chest ({chest_x}) and crown ({crown_x}): got {neck_x}"
+    );
+    assert!(
+        max_disp(&rest, &tilt_z, &is_crown) > 15.0,
+        "upper hijab follows HEAD Angle Z"
+    );
+    assert!(
+        max_disp(&rest, &tilt_z, &is_chest) < 1.0,
+        "lower hijab chest stays anchored on HEAD Angle Z"
+    );
+    assert!(
+        max_disp(&rest, &move_body, &is_crown) > 10.0,
+        "hijab inherits BODY rotation"
+    );
+}

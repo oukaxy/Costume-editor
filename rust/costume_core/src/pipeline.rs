@@ -2907,6 +2907,345 @@ fn try_bake_body_with_arms_binding(
     })
 }
 
+/// Hybrid head + torso binding (`AttachTarget::HeadWithBody`):
+/// Parents the mesh under the BODY deformer (inheriting body angle/breath/sway for free),
+/// then bakes smooth residual vertex deformations driven by the HEAD axes (e.g. Angle X/Y/Z).
+/// Upper face/crown follows HEAD while lower neck/collar/chest stays anchored to BODY.
+fn try_bake_head_with_body_binding(
+    base_model: &Model,
+    world_points: &[(f32, f32)],
+    opacity: f32,
+    draw_order: f32,
+) -> Option<BakedArmMesh> {
+    if world_points.is_empty() || base_model.parameters.is_empty() {
+        return None;
+    }
+
+    let body_deformer = resolve_anchor_with_custom(base_model, &AttachTarget::Body, None);
+    let head_deformer = resolve_anchor_with_custom(base_model, &AttachTarget::Head, None)?;
+    if Some(head_deformer) == body_deformer {
+        return None;
+    }
+
+    let body_ancestor_params = collect_body_ancestor_params(base_model, body_deformer);
+    let rest_puppet = create_rest_puppet(base_model);
+
+    // Collect candidate head motion parameters along head_deformer -> root (stopping at body_deformer).
+    let mut head_chain: Vec<usize> = Vec::new();
+    let mut cur = Some(head_deformer);
+    let mut hops = 0usize;
+    while let Some(di) = cur
+        && hops < base_model.deformers.len()
+    {
+        if Some(di) == body_deformer {
+            break;
+        }
+        head_chain.push(di);
+        cur = base_model
+            .deformers
+            .get(di)
+            .and_then(|d| d.parent_deformer.map(|p| p as usize));
+        hops += 1;
+    }
+
+    let is_face_detail_param = |id: &str| -> bool {
+        let low = id.to_ascii_lowercase();
+        [
+            "eye", "brow", "mouth", "cheek", "tear", "blush", "smile", "open", "form", "lip",
+            "pupil", "ball",
+        ]
+        .iter()
+        .any(|tok| low.contains(tok))
+    };
+    let head_axis_priority = |id: &str| -> u8 {
+        let low = id.to_ascii_lowercase().replace('_', "");
+        if low.contains("anglex") {
+            0
+        } else if low.contains("angley") {
+            1
+        } else if low.contains("anglez") {
+            2
+        } else if low.contains("head") {
+            3
+        } else {
+            4
+        }
+    };
+
+    let mut param_extra_keys: HashMap<usize, Vec<f32>> = HashMap::new();
+    let mut candidate_order: Vec<(u8, usize, usize)> = Vec::new(); // (priority, param_idx, def_idx)
+    let mut seen_params: HashSet<usize> = HashSet::new();
+
+    for &di in &head_chain {
+        let Some(def) = base_model.deformers.get(di) else {
+            continue;
+        };
+        for ax in &def.binding.axes {
+            let pi = ax.parameter as usize;
+            if body_ancestor_params.contains(&pi) {
+                continue;
+            }
+            let Some(param) = base_model.parameters.get(pi) else {
+                continue;
+            };
+            if param.blend_shape
+                || (param.max - param.min).abs() <= 1e-4
+                || is_face_detail_param(&param.id)
+            {
+                continue;
+            }
+            param_extra_keys
+                .entry(pi)
+                .or_default()
+                .extend_from_slice(&ax.keys);
+            if seen_params.insert(pi) {
+                candidate_order.push((head_axis_priority(&param.id), pi, di));
+            }
+        }
+    }
+
+    if candidate_order.is_empty() {
+        return None;
+    }
+
+    // Probe actual world-space motion of head_deformer for each candidate parameter.
+    let mut probe_puppet = create_rest_puppet(base_model);
+    let mut moving: Vec<(u8, usize, f32)> = Vec::new();
+    let is_warp = matches!(
+        base_model.deformers.get(head_deformer).map(|d| &d.kind),
+        Some(DeformerKind::Warp(_))
+    );
+    let rest_p0 = joint_rest_world(&rest_puppet, base_model, head_deformer);
+    let rest_px = if is_warp {
+        rest_puppet.deformer_point(head_deformer, 1.0, 0.5)
+    } else {
+        rest_puppet.deformer_point(head_deformer, 100.0, 0.0)
+    };
+    let rest_py = if is_warp {
+        rest_puppet.deformer_point(head_deformer, 0.5, 1.0)
+    } else {
+        rest_puppet.deformer_point(head_deformer, 0.0, 100.0)
+    };
+
+    for (prio, pi, _di) in candidate_order {
+        let Some(param) = base_model.parameters.get(pi) else {
+            continue;
+        };
+        let mut max_disp = 0.0f32;
+        for test_val in [param.min, param.max] {
+            reset_puppet_to_defaults(&mut probe_puppet, base_model);
+            probe_puppet.set_value(pi, test_val);
+            probe_puppet.update();
+            let pose_p0 = joint_rest_world(&probe_puppet, base_model, head_deformer);
+            let pose_px = if is_warp {
+                probe_puppet.deformer_point(head_deformer, 1.0, 0.5)
+            } else {
+                probe_puppet.deformer_point(head_deformer, 100.0, 0.0)
+            };
+            let pose_py = if is_warp {
+                probe_puppet.deformer_point(head_deformer, 0.5, 1.0)
+            } else {
+                probe_puppet.deformer_point(head_deformer, 0.0, 100.0)
+            };
+            for (r, p) in [(rest_p0, pose_p0), (rest_px, pose_px), (rest_py, pose_py)] {
+                let d = ((p.0 - r.0).powi(2) + (p.1 - r.1).powi(2)).sqrt();
+                if d.is_finite() && d > max_disp {
+                    max_disp = d;
+                }
+            }
+        }
+        if max_disp > 0.5 {
+            moving.push((prio, pi, max_disp));
+        }
+    }
+
+    if moving.is_empty() {
+        return None;
+    }
+
+    moving.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| b.2.total_cmp(&a.2)));
+    moving.truncate(3);
+
+    let axis_count = moving.len();
+    let mut axes: Vec<BindingAxis> = Vec::with_capacity(axis_count);
+    for (idx, &(_, pi, _)) in moving.iter().enumerate() {
+        let Some(param) = base_model.parameters.get(pi) else {
+            return None;
+        };
+        let cap = match (axis_count, idx) {
+            (1, _) => 9,
+            (2, _) => 5,
+            (_, 0) => 5,
+            _ => 3,
+        };
+        let extras = param_extra_keys.get(&pi).map(Vec::as_slice).unwrap_or(&[]);
+        let keys = build_axis_keys(param.min, param.default, param.max, extras, cap);
+        axes.push(BindingAxis {
+            parameter: pi as u32,
+            keys,
+        });
+    }
+
+    let binding = Binding {
+        axes,
+        curves: Vec::new(),
+    };
+    let keyform_count = binding.keyform_count();
+    if keyform_count <= 1 {
+        return None;
+    }
+
+    // Helper: check if a deformer descends from `ancestor`.
+    let descends_from = |start: Option<usize>, ancestor: usize| -> bool {
+        let mut c = start;
+        let mut h = 0usize;
+        while let Some(di) = c
+            && h < base_model.deformers.len()
+        {
+            if di == ancestor {
+                return true;
+            }
+            c = base_model
+                .deformers
+                .get(di)
+                .and_then(|d| d.parent_deformer.map(|p| p as usize));
+            h += 1;
+        }
+        false
+    };
+
+    // Estimate head and body vertical bounds to place the neck transition accurately.
+    let mut head_min_y = f32::INFINITY;
+    let mut head_max_y = f32::NEG_INFINITY;
+    let mut body_sum_y = 0.0f32;
+    let mut body_cnt = 0usize;
+    for (mi, mesh) in base_model.art_meshes.iter().enumerate() {
+        let pdef = mesh.parent_deformer.map(|d| d as usize);
+        let in_head = descends_from(pdef, head_deformer);
+        let in_body = body_deformer.is_some_and(|bd| descends_from(pdef, bd));
+        if !in_head && !in_body {
+            continue;
+        }
+        let Some(geom) = rest_puppet.mesh_geometry(mi) else {
+            continue;
+        };
+        for pair in geom.positions.chunks_exact(2) {
+            let py = pair.get(1).copied().unwrap_or(0.0);
+            if !py.is_finite() {
+                continue;
+            }
+            if in_head {
+                if py < head_min_y {
+                    head_min_y = py;
+                }
+                if py > head_max_y {
+                    head_max_y = py;
+                }
+            } else if in_body {
+                body_sum_y += py;
+                body_cnt += 1;
+            }
+        }
+    }
+
+    let up_sign = if head_min_y <= head_max_y && body_cnt > 0 {
+        let head_mid_y = (head_min_y + head_max_y) * 0.5;
+        let body_mid_y = body_sum_y / body_cnt as f32;
+        if head_mid_y < body_mid_y {
+            -1.0
+        } else {
+            1.0
+        }
+    } else {
+        1.0
+    };
+
+    let (u_neck_bottom, u_chin_top) = if head_min_y.is_finite()
+        && head_max_y.is_finite()
+        && (head_max_y - head_min_y) > 10.0
+    {
+        let h_min_u = (head_min_y * up_sign).min(head_max_y * up_sign);
+        let h_max_u = (head_min_y * up_sign).max(head_max_y * up_sign);
+        let span = (h_max_u - h_min_u).max(20.0);
+        (h_min_u - span * 0.35, h_min_u + span * 0.18)
+    } else {
+        let mut min_u = f32::INFINITY;
+        let mut max_u = f32::NEG_INFINITY;
+        for &(_, wy) in world_points {
+            let u = wy * up_sign;
+            if u < min_u {
+                min_u = u;
+            }
+            if u > max_u {
+                max_u = u;
+            }
+        }
+        let span = (max_u - min_u).max(20.0);
+        (min_u + span * 0.05, min_u + span * 0.50)
+    };
+    let trans_span = (u_chin_top - u_neck_bottom).max(1.0);
+
+    let head_weights: Vec<f32> = world_points
+        .iter()
+        .map(|&(_, wy)| smootherstep01((wy * up_sign - u_neck_bottom) / trans_span))
+        .collect();
+
+    let rest_in_body: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, body_deformer, wp))
+        .collect();
+    let rest_in_head: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, Some(head_deformer), wp))
+        .collect();
+
+    let mut positions_flat = Vec::with_capacity(keyform_count * world_points.len() * 2);
+    let mut pose_puppet = create_rest_puppet(base_model);
+
+    for kf in 0..keyform_count {
+        reset_puppet_to_defaults(&mut pose_puppet, base_model);
+        let mut rem = kf;
+        for ax in &binding.axes {
+            let len = ax.keys.len().max(1);
+            let ki = rem % len;
+            rem /= len;
+            if let Some(&val) = ax.keys.get(ki) {
+                pose_puppet.set_value(ax.parameter as usize, val);
+            }
+        }
+        pose_puppet.update();
+
+        for (vi, &rest_p) in rest_in_body.iter().enumerate() {
+            let w = head_weights.get(vi).copied().unwrap_or(0.0);
+            let mut out_x = rest_p.0;
+            let mut out_y = rest_p.1;
+            if w > 1e-4
+                && let Some(&loc) = rest_in_head.get(vi)
+            {
+                let moved_world = pose_puppet.deformer_point(head_deformer, loc.0, loc.1);
+                let moved_body = to_local_deformer(&pose_puppet, body_deformer, moved_world);
+                let dx = moved_body.0 - rest_p.0;
+                let dy = moved_body.1 - rest_p.1;
+                if dx.is_finite() && dy.is_finite() {
+                    out_x += w * dx;
+                    out_y += w * dy;
+                }
+            }
+            positions_flat.push(out_x);
+            positions_flat.push(out_y);
+        }
+    }
+
+    Some(BakedArmMesh {
+        parent_deformer: body_deformer,
+        binding,
+        positions: positions_flat,
+        opacities: vec![opacity.clamp(0.0, 1.0); keyform_count],
+        draw_orders: vec![draw_order.clamp(0.0, 1000.0); keyform_count],
+        sort_axis: None,
+    })
+}
+
 fn try_bake_arm_binding(
     base_model: &Model,
     target: &AttachTarget,
@@ -5267,6 +5606,12 @@ pub fn build_modified_model(
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty());
 
+        let is_auto_head_with_body = matches!(item.attach_target, AttachTarget::HeadWithBody)
+            && item
+                .target_deformer_id
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty());
+
         let baked_arm = if let Some(orig) = orig_model.as_ref() {
             if is_auto_arm {
                 try_bake_arm_binding(
@@ -5286,6 +5631,13 @@ pub fn build_modified_model(
                 )
             } else if is_auto_body_with_arms {
                 try_bake_body_with_arms_binding(
+                    orig,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_head_with_body {
+                try_bake_head_with_body_binding(
                     orig,
                     &world_points,
                     item.opacity,

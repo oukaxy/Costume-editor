@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 @Serializable
 enum class AttachTarget {
     HEAD,
+    HEAD_WITH_BODY,
     BODY,
     BODY_WITH_ARMS,
     NECK,

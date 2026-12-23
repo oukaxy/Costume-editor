@@ -323,6 +323,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
     let mut resolved_anchors = HashMap::new();
     for (key, target) in [
         ("HEAD", AttachTarget::Head),
+        ("HEAD_WITH_BODY", AttachTarget::HeadWithBody),
         ("BODY", AttachTarget::Body),
         ("BODY_WITH_ARMS", AttachTarget::BodyWithArms),
         ("NECK", AttachTarget::Neck),
@@ -390,7 +391,7 @@ pub fn resolve_anchor_with_custom(
     match target {
         AttachTarget::Root => None,
         AttachTarget::Custom => None,
-        AttachTarget::Head => find_best_deformer_opts(
+        AttachTarget::Head | AttachTarget::HeadWithBody => find_best_deformer_opts(
             model,
             &FindDeformerOpts {
                 param_tokens: &["paramanglex", "paramangley", "paramanglez"],

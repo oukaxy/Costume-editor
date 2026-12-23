@@ -1412,6 +1412,7 @@ private fun ItemRowCard(
                     AttachTarget.BODY to "Badan",
                     AttachTarget.BODY_WITH_ARMS to "Badan + Bahu",
                     AttachTarget.HEAD to "Kepala",
+                    AttachTarget.HEAD_WITH_BODY to "Kepala + Badan",
                     AttachTarget.NECK to "Leher",
                     AttachTarget.ARM_R to "Lgn Kiri Layar",
                     AttachTarget.ARM_L to "Lgn Kanan Layar",
