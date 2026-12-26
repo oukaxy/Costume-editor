@@ -284,3 +284,41 @@ fn brow_offset_persists_across_motion_parameter_and_swapped_brow_png_follows_bro
     let cy_high = mp.mesh_geometry(custom_idx).unwrap().positions[1];
     assert!((cy_high - cy_low) > 20.0, "swapped brow PNG must track PARAM_BROW_R_Y motion, delta={}", cy_high - cy_low);
 }
+
+use costume_core::template::{
+    compute_canonical_template_frame, compute_head_only_template_frame,
+};
+
+#[test]
+fn head_only_template_frame_zooms_tightly_around_head_and_neck() {
+    let mut m = Model::new();
+    m.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 200.0,
+        origin_y: 400.0,
+        width: 400.0,
+        height: 800.0,
+    };
+    let p_head = add_part(&mut m, "PartHead", None);
+    let p_hair = add_part(&mut m, "PartFrontHair", Some(p_head));
+    let p_neck = add_part(&mut m, "PartNeck", None);
+    let p_body = add_part(&mut m, "PartUpperBody", None);
+    let p_legs = add_part(&mut m, "PartLowerBody", None);
+
+    add_quad(&mut m, "face_mesh", p_head, -60.0, -340.0, 60.0, -200.0);
+    add_quad(&mut m, "hair_mesh", p_hair, -80.0, -370.0, 80.0, -170.0);
+    add_quad(&mut m, "neck_mesh", p_neck, -25.0, -200.0, 25.0, -150.0);
+    add_quad(&mut m, "torso_mesh", p_body, -90.0, -150.0, 90.0, 120.0);
+    add_quad(&mut m, "legs_mesh", p_legs, -80.0, 120.0, 80.0, 380.0);
+
+    let full = compute_canonical_template_frame(&m, 512, 768);
+    let head = compute_head_only_template_frame(&m, 512, 512);
+
+    let full_h = full.frame_max_y - full.frame_min_y;
+    let head_h = head.frame_max_y - head.frame_min_y;
+    assert!(
+        head_h < full_h * 0.55,
+        "head-only frame height ({head_h}) must zoom tightly compared to full body ({full_h})"
+    );
+    assert!(head.frame_min_y <= -370.0 && head.frame_max_y >= -150.0);
+}

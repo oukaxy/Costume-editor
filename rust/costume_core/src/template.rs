@@ -499,6 +499,100 @@ pub fn compute_canonical_template_frame(
     compute_canonical_template_frame_with_params(model, &[], out_width, out_height)
 }
 
+pub fn compute_head_only_template_frame(
+    model: &Model,
+    out_width: u32,
+    out_height: u32,
+) -> CanonicalTemplateFrame {
+    let safe_w = out_width.max(64);
+    let safe_h = out_height.max(64);
+    let ppu = if model.canvas.pixels_per_unit > 1e-4 {
+        model.canvas.pixels_per_unit
+    } else {
+        1.0
+    };
+    let mut puppet = Puppet::new(model.clone());
+    puppet.update();
+
+    let head_tokens = [
+        "head", "face", "eye", "brow", "ear", "hair", "kami", "bang", "poni", "ahoge", "neck",
+        "cheek", "mouth", "nose", "mimi", "mayu",
+    ];
+    let mut min_x = f32::MAX;
+    let mut min_y = f32::MAX;
+    let mut max_x = f32::MIN;
+    let mut max_y = f32::MIN;
+    let mut found_any = false;
+
+    for d in puppet.drawables() {
+        if d.opacity <= 0.001 {
+            continue;
+        }
+        let Some(mesh) = model.art_meshes.get(d.mesh) else {
+            continue;
+        };
+        let mn = normalize_id(&mesh.id);
+        let part_hit = mesh
+            .parent_part
+            .and_then(|pi| model.parts.get(pi as usize))
+            .is_some_and(|p| {
+                let pn = normalize_id(&p.id);
+                head_tokens.iter().any(|t| pn.contains(t))
+            });
+        let mesh_hit = head_tokens.iter().any(|t| mn.contains(t));
+        if !part_hit && !mesh_hit {
+            continue;
+        }
+        let Some(geom) = puppet.mesh_geometry(d.mesh) else {
+            continue;
+        };
+        if geom.indices.is_empty() {
+            continue;
+        }
+        for pair in geom.positions.chunks_exact(2) {
+            if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                min_x = min_x.min(x);
+                min_y = min_y.min(y);
+                max_x = max_x.max(x);
+                max_y = max_y.max(y);
+                found_any = true;
+            }
+        }
+    }
+
+    if !found_any || min_x >= max_x || min_y >= max_y {
+        return compute_canonical_template_frame(model, out_width, out_height);
+    }
+
+    let bw = (max_x - min_x).max(1e-3);
+    let bh = (max_y - min_y).max(1e-3);
+    let cx = (min_x + max_x) * 0.5;
+    let cy = (min_y + max_y) * 0.5;
+
+    // Leave ~14% horizontal and ~10% vertical padding for tall hats, elf ears, and hair buns.
+    let scale_x = (safe_w as f32 * 0.72) / bw;
+    let scale_y = (safe_h as f32 * 0.80) / bh;
+    let scale = scale_x.min(scale_y).max(1e-4);
+    let frame_w = safe_w as f32 / scale;
+    let frame_h = safe_h as f32 / scale;
+
+    CanonicalTemplateFrame {
+        image_width: safe_w,
+        image_height: safe_h,
+        frame_min_x: cx - frame_w * 0.5,
+        frame_min_y: cy - frame_h * 0.5,
+        frame_max_x: cx + frame_w * 0.5,
+        frame_max_y: cy + frame_h * 0.5,
+        model_center_x: cx,
+        model_min_y: min_y,
+        model_max_y: max_y,
+        pixels_per_unit: ppu,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClassifiedZone {
     Fixed(u8),
@@ -946,8 +1040,40 @@ pub fn render_reference_template_with_overrides(
     use_a_pose: bool,
     base_texture_overrides: Option<&HashMap<usize, (u32, u32, Vec<u8>)>>,
 ) -> Result<RenderedReferenceTemplate, CoreError> {
+    render_reference_template_with_mode(
+        base_moc3,
+        base_texture_paths,
+        hidden_part_ids,
+        hidden_mesh_ids,
+        out_width,
+        out_height,
+        zone_width,
+        zone_height,
+        solid_white_bg,
+        use_a_pose,
+        false,
+        base_texture_overrides,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_reference_template_with_mode(
+    base_moc3: &[u8],
+    base_texture_paths: &[String],
+    hidden_part_ids: &[String],
+    hidden_mesh_ids: &[String],
+    out_width: u32,
+    out_height: u32,
+    zone_width: u32,
+    zone_height: u32,
+    solid_white_bg: bool,
+    use_a_pose: bool,
+    head_only: bool,
+    base_texture_overrides: Option<&HashMap<usize, (u32, u32, Vec<u8>)>>,
+) -> Result<RenderedReferenceTemplate, CoreError> {
     let base_model = from_moc3(base_moc3)?;
-    let a_pose_plan = if use_a_pose {
+    let effective_a_pose = use_a_pose && !head_only;
+    let a_pose_plan = if effective_a_pose {
         compute_a_pose_plan(&base_model)
     } else {
         APosePlan {
@@ -956,19 +1082,23 @@ pub fn render_reference_template_with_overrides(
             arm_l_unrotate: None,
         }
     };
-    let a_pose_supported = if use_a_pose {
+    let a_pose_supported = if effective_a_pose {
         a_pose_plan.arm_r_unrotate.is_some() || a_pose_plan.arm_l_unrotate.is_some()
     } else {
         resolve_arm_chain(&base_model, &AttachTarget::ArmR).top_deformer.is_some()
             || resolve_arm_chain(&base_model, &AttachTarget::ArmL).top_deformer.is_some()
     };
 
-    let frame = compute_canonical_template_frame_with_params(
-        &base_model,
-        &a_pose_plan.param_overrides,
-        out_width,
-        out_height,
-    );
+    let frame = if head_only {
+        compute_head_only_template_frame(&base_model, out_width, out_height)
+    } else {
+        compute_canonical_template_frame_with_params(
+            &base_model,
+            &a_pose_plan.param_overrides,
+            out_width,
+            out_height,
+        )
+    };
     let safe_w = frame.image_width;
     let safe_h = frame.image_height;
     let safe_zw = zone_width.clamp(64, 512);

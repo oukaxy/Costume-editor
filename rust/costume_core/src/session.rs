@@ -265,6 +265,32 @@ impl PreviewSession {
         solid_white_bg: bool,
         use_a_pose: bool,
     ) -> Result<crate::template::RenderedReferenceTemplate, CoreError> {
+        self.render_reference_template_with_mode(
+            hidden_part_ids,
+            hidden_mesh_ids,
+            out_width,
+            out_height,
+            zone_width,
+            zone_height,
+            solid_white_bg,
+            use_a_pose,
+            false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_reference_template_with_mode(
+        &mut self,
+        hidden_part_ids: &[String],
+        hidden_mesh_ids: &[String],
+        out_width: u32,
+        out_height: u32,
+        zone_width: u32,
+        zone_height: u32,
+        solid_white_bg: bool,
+        use_a_pose: bool,
+        head_only: bool,
+    ) -> Result<crate::template::RenderedReferenceTemplate, CoreError> {
         let full_recolor_overrides = if let Some(proj) = self.last_recolor_project.clone()
             && proj.recolor_rules.iter().any(|r| r.enabled)
         {
@@ -277,8 +303,20 @@ impl PreviewSession {
         } else {
             None
         };
-        crate::template::render_reference_template_with_overrides(
-            &self.base_moc3,
+        let guide_moc_bytes: Vec<u8> = if let Some(adj) = self
+            .last_recolor_project
+            .as_ref()
+            .and_then(|p| p.head_shape.as_ref())
+        {
+            let mut m = from_moc3(&self.base_moc3)?;
+            crate::head_shape::apply_ear_deformation(&mut m, adj);
+            crate::head_shape::apply_brow_vertex_offsets(&mut m, adj);
+            ayatsuri_import::to_moc3(&m, ayatsuri_import::ExportVersion::V4_02)?
+        } else {
+            self.base_moc3.clone()
+        };
+        crate::template::render_reference_template_with_mode(
+            &guide_moc_bytes,
             &self.base_texture_paths,
             hidden_part_ids,
             hidden_mesh_ids,
@@ -288,6 +326,7 @@ impl PreviewSession {
             zone_height,
             solid_white_bg,
             use_a_pose,
+            head_only,
             full_recolor_overrides.as_ref(),
         )
     }

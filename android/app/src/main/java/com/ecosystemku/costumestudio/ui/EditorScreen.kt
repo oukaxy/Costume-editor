@@ -398,11 +398,12 @@ fun EditorScreen(
         ReferenceGuideDialog(
             projectName = project.name,
             guide = state.pendingReferenceGuide,
-            onUpdateOptions = { applyHidden, solidWhite, useAPose ->
+            onUpdateOptions = { applyHidden, solidWhite, useAPose, headOnly ->
                 viewModel.openReferenceGuide(
                     applyHiddenParts = applyHidden,
                     solidWhiteBg = solidWhite,
-                    useAPose = useAPose
+                    useAPose = useAPose,
+                    headOnly = headOnly
                 )
             },
             onSaveToUri = viewModel::saveReferenceGuideToUri,

@@ -182,6 +182,20 @@ object CostumeCoreBridge {
         solidWhiteBg: Boolean,
         useAPose: Boolean
     ): String
+    private external fun nativeRenderReferenceTemplateWithHeadOnly(
+        handle: Long,
+        hiddenPartsJson: String,
+        hiddenMeshesJson: String,
+        outGuidePngPath: String,
+        outZoneMapPath: String,
+        outWidth: Int,
+        outHeight: Int,
+        zoneWidth: Int,
+        zoneHeight: Int,
+        solidWhiteBg: Boolean,
+        useAPose: Boolean,
+        headOnly: Boolean
+    ): String
 
     private fun <T> decodeEnvelope(raw: String, serializer: KSerializer<T>): Result<T> {
         return runCatching {
@@ -295,13 +309,29 @@ object CostumeCoreBridge {
         zoneWidth: Int = 256,
         zoneHeight: Int = 384,
         solidWhiteBg: Boolean = false,
-        useAPose: Boolean = false
+        useAPose: Boolean = false,
+        headOnly: Boolean = false
     ): Result<TemplateRenderMeta> {
         if (handle == 0L) return Result.failure(IllegalStateException("Sesi karakter belum aktif"))
         ensureLoaded()
         val partsJson = json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), hiddenPartIds)
         val meshesJson = json.encodeToString(ListSerializer(kotlinx.serialization.serializer<String>()), hiddenMeshIds)
-        return decodeEnvelope(
+        val raw = if (headOnly) {
+            nativeRenderReferenceTemplateWithHeadOnly(
+                handle = handle,
+                hiddenPartsJson = partsJson,
+                hiddenMeshesJson = meshesJson,
+                outGuidePngPath = outGuidePngPath,
+                outZoneMapPath = outZoneMapPath,
+                outWidth = outWidth,
+                outHeight = outHeight,
+                zoneWidth = zoneWidth,
+                zoneHeight = zoneHeight,
+                solidWhiteBg = solidWhiteBg,
+                useAPose = false,
+                headOnly = true
+            )
+        } else {
             nativeRenderReferenceTemplate(
                 handle = handle,
                 hiddenPartsJson = partsJson,
@@ -314,9 +344,9 @@ object CostumeCoreBridge {
                 zoneHeight = zoneHeight,
                 solidWhiteBg = solidWhiteBg,
                 useAPose = useAPose
-            ),
-            TemplateRenderMeta.serializer()
-        )
+            )
+        }
+        return decodeEnvelope(raw, TemplateRenderMeta.serializer())
     }
 
     fun evaluateFrame(

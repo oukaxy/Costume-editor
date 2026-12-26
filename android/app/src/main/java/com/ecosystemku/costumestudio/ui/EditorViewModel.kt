@@ -1605,16 +1605,29 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun openReferenceGuide(
         applyHiddenParts: Boolean = false,
         solidWhiteBg: Boolean = true,
-        useAPose: Boolean = preferredGuideAPose
+        useAPose: Boolean = preferredGuideAPose,
+        headOnly: Boolean = false
     ) {
         val proj = _uiState.value.activeProject ?: return
         val handle = sessionHandle
         if (handle == 0L) return
-        preferredGuideAPose = useAPose
+        val effectiveAPose = if (headOnly) false else useAPose
+        if (!headOnly) {
+            preferredGuideAPose = useAPose
+        }
         val oldGuidePath = _uiState.value.pendingReferenceGuide?.guidePngPath
 
         viewModelScope.launch {
-            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan gambar panduan karakter...") }
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = if (headOnly) {
+                        "Menyiapkan panduan close-up kepala..."
+                    } else {
+                        "Menyiapkan gambar panduan karakter..."
+                    }
+                )
+            }
             val res = withContext(Dispatchers.IO) {
                 if (oldGuidePath != null) File(oldGuidePath).delete()
                 val uid = UUID.randomUUID().toString().take(8)
@@ -1632,11 +1645,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     outGuidePngPath = guideFile.absolutePath,
                     outZoneMapPath = zoneFile.absolutePath,
                     outWidth = 1664,
-                    outHeight = 2496,
+                    outHeight = if (headOnly) 1664 else 2496,
                     zoneWidth = 256,
-                    zoneHeight = 384,
+                    zoneHeight = if (headOnly) 256 else 384,
                     solidWhiteBg = solidWhiteBg,
-                    useAPose = useAPose
+                    useAPose = effectiveAPose,
+                    headOnly = headOnly
                 )
                 zoneFile.delete()
 
@@ -1655,7 +1669,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         applyHiddenParts = applyHiddenParts,
                         solidWhiteBg = solidWhiteBg,
                         useAPose = meta.useAPose,
-                        aPoseSupported = meta.aPoseSupported
+                        aPoseSupported = meta.aPoseSupported,
+                        headOnly = headOnly
                     )
                 }
             }

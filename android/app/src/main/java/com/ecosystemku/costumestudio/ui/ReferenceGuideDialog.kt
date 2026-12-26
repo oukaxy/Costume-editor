@@ -52,6 +52,7 @@ data class PendingReferenceGuide(
     val solidWhiteBg: Boolean,
     val useAPose: Boolean = false,
     val aPoseSupported: Boolean = true,
+    val headOnly: Boolean = false,
     val savedMessage: String? = null
 )
 
@@ -59,7 +60,7 @@ data class PendingReferenceGuide(
 fun ReferenceGuideDialog(
     projectName: String,
     guide: PendingReferenceGuide,
-    onUpdateOptions: (applyHiddenParts: Boolean, solidWhiteBg: Boolean, useAPose: Boolean) -> Unit,
+    onUpdateOptions: (applyHiddenParts: Boolean, solidWhiteBg: Boolean, useAPose: Boolean, headOnly: Boolean) -> Unit,
     onSaveToUri: (Uri) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -91,12 +92,16 @@ fun ReferenceGuideDialog(
                     .padding(14.dp)
             ) {
                 Text(
-                    "Simpan Panduan Full Karakter",
+                    if (guide.headOnly) "Simpan Panduan Fokus Kepala" else "Simpan Panduan Full Karakter",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    "Ukuran gambar terkunci (${guide.imageWidth} × ${guide.imageHeight} px). Pakai gambar ini sebagai acuan di AI agar ukuran & pose kostum pas, lalu impor hasilnya lewat tombol Pecah Full Kostum.",
+                    if (guide.headOnly) {
+                        "Close-up kepala (${guide.imageWidth} × ${guide.imageHeight} px) untuk menggambar gaya rambut, telinga, atau alis baru dengan presisi tinggi."
+                    } else {
+                        "Ukuran gambar terkunci (${guide.imageWidth} × ${guide.imageHeight} px). Pakai gambar ini sebagai acuan di AI agar ukuran & pose kostum pas, lalu impor hasilnya lewat tombol Pecah Full Kostum."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -106,27 +111,53 @@ fun ReferenceGuideDialog(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     FilterChip(
-                        selected = !guide.useAPose,
+                        selected = !guide.headOnly,
                         onClick = {
-                            if (guide.useAPose) {
-                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, false)
+                            if (guide.headOnly) {
+                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, guide.useAPose, false)
                             }
                         },
-                        label = { Text("Pose Normal", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Full Karakter", style = MaterialTheme.typography.labelSmall) }
                     )
                     FilterChip(
-                        selected = guide.useAPose,
-                        enabled = guide.aPoseSupported || guide.useAPose,
+                        selected = guide.headOnly,
                         onClick = {
-                            if (!guide.useAPose) {
-                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, true)
+                            if (!guide.headOnly) {
+                                onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, false, true)
                             }
                         },
-                        label = { Text("A-Pose (Lengan Terbuka)", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Fokus Kepala (Rambut/Telinga)", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
 
-                if (guide.useAPose) {
+                if (!guide.headOnly) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        FilterChip(
+                            selected = !guide.useAPose,
+                            onClick = {
+                                if (guide.useAPose) {
+                                    onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, false, false)
+                                }
+                            },
+                            label = { Text("Pose Normal", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = guide.useAPose,
+                            enabled = guide.aPoseSupported || guide.useAPose,
+                            onClick = {
+                                if (!guide.useAPose) {
+                                    onUpdateOptions(guide.applyHiddenParts, guide.solidWhiteBg, true, false)
+                                }
+                            },
+                            label = { Text("A-Pose (Lengan Terbuka)", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (guide.useAPose && !guide.headOnly) {
                     Text(
                         "A-Pose membuka lengan agar baju lengan tidak menabrak rok. Saat impor lewat Pecah Full Kostum, lengan otomatis diputar balik ke pose normal.",
                         style = MaterialTheme.typography.labelSmall,
@@ -142,7 +173,7 @@ fun ReferenceGuideDialog(
                         selected = !guide.applyHiddenParts,
                         onClick = {
                             if (guide.applyHiddenParts) {
-                                onUpdateOptions(false, guide.solidWhiteBg, guide.useAPose)
+                                onUpdateOptions(false, guide.solidWhiteBg, guide.useAPose, guide.headOnly)
                             }
                         },
                         label = { Text("Karakter Utuh", style = MaterialTheme.typography.labelSmall) }
@@ -151,7 +182,7 @@ fun ReferenceGuideDialog(
                         selected = guide.applyHiddenParts,
                         onClick = {
                             if (!guide.applyHiddenParts) {
-                                onUpdateOptions(true, guide.solidWhiteBg, guide.useAPose)
+                                onUpdateOptions(true, guide.solidWhiteBg, guide.useAPose, guide.headOnly)
                             }
                         },
                         label = { Text("Sesuai Bagian Asli", style = MaterialTheme.typography.labelSmall) }
@@ -166,7 +197,7 @@ fun ReferenceGuideDialog(
                         selected = guide.solidWhiteBg,
                         onClick = {
                             if (!guide.solidWhiteBg) {
-                                onUpdateOptions(guide.applyHiddenParts, true, guide.useAPose)
+                                onUpdateOptions(guide.applyHiddenParts, true, guide.useAPose, guide.headOnly)
                             }
                         },
                         label = { Text("Latar Putih Polos (Cocok AI)", style = MaterialTheme.typography.labelSmall) }
@@ -175,7 +206,7 @@ fun ReferenceGuideDialog(
                         selected = !guide.solidWhiteBg,
                         onClick = {
                             if (guide.solidWhiteBg) {
-                                onUpdateOptions(guide.applyHiddenParts, false, guide.useAPose)
+                                onUpdateOptions(guide.applyHiddenParts, false, guide.useAPose, guide.headOnly)
                             }
                         },
                         label = { Text("Latar Transparan", style = MaterialTheme.typography.labelSmall) }
@@ -249,7 +280,11 @@ fun ReferenceGuideDialog(
                     Spacer(Modifier.width(8.dp))
                     Button(
                         onClick = {
-                            val suffix = if (guide.useAPose) "_apose" else ""
+                            val suffix = when {
+                                guide.headOnly -> "_head"
+                                guide.useAPose -> "_apose"
+                                else -> ""
+                            }
                             saveLauncher.launch("panduan_${safeName}${suffix}.png")
                         }
                     ) {

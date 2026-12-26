@@ -516,5 +516,83 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
     })
 }
 
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeRenderReferenceTemplateWithHeadOnly(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    hidden_parts_json: JString<'_>,
+    hidden_meshes_json: JString<'_>,
+    out_guide_png_path: JString<'_>,
+    out_zone_map_path: JString<'_>,
+    out_width: jint,
+    out_height: jint,
+    zone_width: jint,
+    zone_height: jint,
+    solid_white_bg: jboolean,
+    use_a_pose: jboolean,
+    head_only: jboolean,
+) -> jstring {
+    guarded_json(&mut env, |env| {
+        if handle == 0 {
+            return Err("Invalid session handle".into());
+        }
+        let hidden_parts_raw = jstr_to_string(env, &hidden_parts_json)?;
+        let hidden_meshes_raw = jstr_to_string(env, &hidden_meshes_json)?;
+        let guide_path = jstr_to_string(env, &out_guide_png_path)?;
+        let zone_path = jstr_to_string(env, &out_zone_map_path)?;
+
+        let hidden_parts: Vec<String> = serde_json::from_str(&hidden_parts_raw).unwrap_or_default();
+        let hidden_meshes: Vec<String> =
+            serde_json::from_str(&hidden_meshes_raw).unwrap_or_default();
+
+        let h = unsafe { &*(handle as *const SessionHandle) };
+        let mut guard = h.session.lock().map_err(|_| "Session lock poisoned".to_string())?;
+        let rendered = guard
+            .render_reference_template_with_mode(
+                &hidden_parts,
+                &hidden_meshes,
+                out_width.max(64) as u32,
+                out_height.max(64) as u32,
+                zone_width.max(64) as u32,
+                zone_height.max(64) as u32,
+                solid_white_bg != 0,
+                use_a_pose != 0,
+                head_only != 0,
+            )
+            .map_err(|e| e.to_string())?;
+
+        if let Some(parent) = Path::new(&guide_path).parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        if let Some(parent) = Path::new(&zone_path).parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&guide_path, &rendered.guide_png_bytes)
+            .map_err(|e| format!("Failed writing guide PNG: {e}"))?;
+        fs::write(&zone_path, &rendered.zone_map)
+            .map_err(|e| format!("Failed writing zone map: {e}"))?;
+
+        Ok(ok_json(TemplateRenderMeta {
+            image_width: rendered.frame.image_width,
+            image_height: rendered.frame.image_height,
+            zone_width: rendered.zone_width,
+            zone_height: rendered.zone_height,
+            frame_min_x: rendered.frame.frame_min_x,
+            frame_min_y: rendered.frame.frame_min_y,
+            frame_max_x: rendered.frame.frame_max_x,
+            frame_max_y: rendered.frame.frame_max_y,
+            pixels_per_unit: rendered.frame.pixels_per_unit,
+            guide_png_path: guide_path,
+            zone_map_path: zone_path,
+            use_a_pose: rendered.use_a_pose,
+            a_pose_supported: rendered.a_pose_supported,
+            arm_r_unrotate: rendered.arm_r_unrotate,
+            arm_l_unrotate: rendered.arm_l_unrotate,
+        }))
+    })
+}
+
 #[allow(dead_code)]
 fn _unused_keep(_: JObjectArray<'_>) {}
