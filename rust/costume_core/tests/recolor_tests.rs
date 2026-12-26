@@ -818,3 +818,39 @@ fn skin_suggest_includes_part_head_and_ears_without_nested_eyes_or_gear() {
         assert!(rs.skin.mesh_ids.iter().all(|id| !rs.brows.mesh_ids.contains(id)));
     }
 }
+
+#[test]
+fn eyes_suggest_excludes_part_eyebrow_and_eyelash_even_with_numeric_mesh_ids() {
+    let mut model = Model::new();
+    let p_head = add_part(&mut model, "PartHead", None);
+    let p_eye_r = add_part(&mut model, "PartEyeR", Some(p_head));
+    let p_eye_l = add_part(&mut model, "PartEyeL", Some(p_head));
+    let p_brow = add_part(&mut model, "PartEyebrow", Some(p_head));
+    let p_lash = add_part(&mut model, "PartEyelash", Some(p_head));
+
+    add_uv_quad(&mut model, "ArtMesh41", p_eye_r, 0, (-20.0, -5.0, -8.0, 5.0), (0.0, 0.0, 0.1, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMesh76", p_eye_l, 0, (8.0, -5.0, 20.0, 5.0), (0.1, 0.0, 0.2, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMesh68", p_brow, 0, (-22.0, -14.0, -6.0, -10.0), (0.2, 0.0, 0.3, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMesh99", p_lash, 0, (-22.0, -8.0, -6.0, -5.0), (0.3, 0.0, 0.4, 0.1), vec![1.0]);
+
+    let s = suggest_recolor_targets(&model);
+    assert!(s.eyes_both.mesh_ids.contains(&"ArtMesh41".to_string()));
+    assert!(s.eyes_both.mesh_ids.contains(&"ArtMesh76".to_string()));
+    assert!(!s.eyes_both.mesh_ids.contains(&"ArtMesh68".to_string()), "PartEyebrow mesh must NOT match eyes");
+    assert!(!s.eyes_both.mesh_ids.contains(&"ArtMesh99".to_string()), "PartEyelash mesh must NOT match eyes");
+    assert!(s.brows.mesh_ids.contains(&"ArtMesh68".to_string()));
+
+    let rem_moc = std::path::Path::new(
+        "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3",
+    );
+    if rem_moc.exists() {
+        let bytes = std::fs::read(rem_moc).unwrap();
+        let rem = ayatsuri_import::from_moc3(&bytes).unwrap();
+        let rs = suggest_recolor_targets(&rem);
+        assert!(
+            rs.eyes_both.mesh_ids.iter().all(|id| !rs.brows.mesh_ids.contains(id)),
+            "rem_swimsuit eyes_both must not include any PartEyebrow meshes"
+        );
+        assert_eq!(rs.eyes_both.mesh_ids.len(), 42);
+    }
+}

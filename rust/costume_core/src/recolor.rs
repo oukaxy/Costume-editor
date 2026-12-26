@@ -232,7 +232,36 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
     let hair_exc_substr = ["ribbon", "ornament", "flower", "hairpin", "hairclip", "hairband"];
     let hair_exc_tokens = ["pin", "clip", "band", "acc", "hat", "star", "bow"];
     let eye_mesh_inc = ["iris", "pupil", "eyeball", "hitomi", "doukou"];
-    let eye_part_inc = ["eyer", "eyel", "eye"];
+    let eye_part_inc_tokens = [
+        "eye", "eyes", "eyer", "eyel", "lefteye", "righteye", "eyeball", "iris", "pupil", "hitomi",
+    ];
+    let eye_part_exc_tokens = [
+        "brow",
+        "brows",
+        "eyebrow",
+        "eyebrows",
+        "mayu",
+        "lash",
+        "lashes",
+        "eyelash",
+        "eyelashes",
+        "matsuge",
+        "white",
+        "sclera",
+        "shirome",
+        "highlight",
+        "kira",
+        "shine",
+        "glint",
+        "eyewear",
+        "lid",
+        "eyelid",
+        "mabuta",
+        "tear",
+        "eyetear",
+        "namida",
+        "eyeshadow",
+    ];
     let eye_exc = [
         "white",
         "sclera",
@@ -302,7 +331,9 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
         }
 
         // EYES (iris/pupil only, excluding sclera, lashes, highlights, shadows, brows)
-        let matches_eye = has_any(&mn, &eye_mesh_inc) || in_part(&eye_part_inc);
+        let matches_eye = (has_any(&mn, &eye_mesh_inc)
+            || has_any_token(&chain_tokens, &eye_part_inc_tokens))
+            && !has_any_token(&chain_tokens, &eye_part_exc_tokens);
         if matches_eye && !has_any(&mn, &eye_exc) {
             out.eyes_both.mesh_ids.push(mesh.id.clone());
             let side_by_name = detect_side_token(&mesh.id).or_else(|| {
