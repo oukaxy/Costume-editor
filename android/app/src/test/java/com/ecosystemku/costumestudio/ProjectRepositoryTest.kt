@@ -1487,7 +1487,88 @@ class ProjectRepositoryTest {
         assertEquals(50f / 100f, cCx, 0.005f)
         assertEquals(90f / 100f, cBot, 0.005f)
     }
+
+    @Test
+    fun legacyProjectJsonWithoutRecolorRulesDecodesAndRoundtrips() {
+        val json = kotlinx.serialization.json.Json { encodeDefaults = true; ignoreUnknownKeys = true }
+        val legacyJson = """{"id":"legacy_r","name":"Legacy","baseModelDir":"/tmp/m"}"""
+        val legacy = json.decodeFromString(CostumeProject.serializer(), legacyJson)
+        assertTrue(legacy.recolorRules.isEmpty())
+
+        val rule = com.ecosystemku.costumestudio.model.RecolorRule(
+            id = "eye_l",
+            label = "Mata Kiri Layar",
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.EYE_LEFT_SCREEN,
+            targetMeshIds = listOf("eye_iris_combined"),
+            sideFilter = com.ecosystemku.costumestudio.model.ScreenSide.LEFT_SCREEN,
+            mode = com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE,
+            targetHueDeg = 120f,
+            targetSaturation = 0.7f,
+            minSaturation = 0.14f,
+            minLightness = 0.06f,
+            maxLightness = 0.92f,
+            linkedToRuleId = "hair_1"
+        )
+        val project = legacy.copy(recolorRules = listOf(rule))
+        val encoded = json.encodeToString(CostumeProject.serializer(), project)
+        assertTrue(encoded.contains("\"EYE_LEFT_SCREEN\""))
+        assertTrue(encoded.contains("\"LEFT_SCREEN\""))
+        assertTrue(encoded.contains("\"linkedToRuleId\":\"hair_1\""))
+        val decoded = json.decodeFromString(CostumeProject.serializer(), encoded)
+        assertEquals(listOf(rule), decoded.recolorRules)
+    }
+
+    @Test
+    fun duplicateProjectPreservesRecolorRules() {
+        val root = createTempDir(prefix = "recolor_dup")
+        try {
+            val repo = ProjectRepository(root)
+            val rule = com.ecosystemku.costumestudio.model.RecolorRule(
+                id = "hair",
+                label = "Rambut",
+                presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.HAIR,
+                targetMeshIds = listOf("hair_front"),
+                mode = com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE,
+                targetHueDeg = 32f,
+                targetSaturation = 0.65f,
+                minSaturation = 0.05f,
+                minLightness = 0.08f,
+                maxLightness = 0.94f
+            )
+            val src = repo.saveProject(
+                CostumeProject(
+                    id = "src1",
+                    name = "Asal",
+                    baseModelDir = File(root, "src1/base_model").absolutePath,
+                    recolorRules = listOf(rule)
+                )
+            )
+            val dup = repo.duplicateProject(src.id, "Salinan")
+            assertTrue(dup != null)
+            assertEquals(listOf(rule), dup!!.recolorRules)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun parseRecolorRgbaPacketDecodesLittleEndianHeaderAndRejectsTruncated() {
+        val buf = java.nio.ByteBuffer.allocate(8 + 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(2)
+        buf.putInt(1)
+        buf.put(byteArrayOf(10, 20, 30, 255.toByte(), 40, 50, 60, 255.toByte()))
+        val parsed = com.ecosystemku.costumestudio.core.RecolorRgbaDecoder.parse(buf.array())
+        assertTrue(parsed != null)
+        assertEquals(2, parsed!!.width)
+        assertEquals(1, parsed.height)
+        assertEquals(8, parsed.rgba.size)
+        assertEquals(10.toByte(), parsed.rgba[0])
+        assertEquals(60.toByte(), parsed.rgba[6])
+
+        assertEquals(null, com.ecosystemku.costumestudio.core.RecolorRgbaDecoder.parse(buf.array().copyOf(12)))
+    }
 }
+
 
 
 

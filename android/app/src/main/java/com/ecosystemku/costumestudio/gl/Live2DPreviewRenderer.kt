@@ -6,6 +6,7 @@ import android.opengl.GLES30
 import android.opengl.GLSurfaceView
 import com.ecosystemku.costumestudio.core.FrameDrawable
 import com.ecosystemku.costumestudio.core.FramePacket
+import com.ecosystemku.costumestudio.core.RecolorTextureFrame
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
@@ -47,6 +48,10 @@ class Live2DPreviewRenderer(
     private val latestCustomPngs = AtomicReference<List<ByteArray>>(emptyList())
     private val pendingBasePaths = AtomicReference<List<String>?>(null)
     private val pendingCustomPngs = AtomicReference<List<ByteArray>?>(null)
+    private val recolorLock = Any()
+    private val latestRecoloredBase = mutableMapOf<Int, RecolorTextureFrame>()
+    private val pendingRecolorUpdates = mutableMapOf<Int, RecolorTextureFrame?>()
+    private val activeRecoloredSlots = mutableSetOf<Int>()
     @Volatile
     private var baseTextureCount = 1
 
@@ -66,6 +71,19 @@ class Live2DPreviewRenderer(
         baseTextureCount = max(1, paths.size)
         latestBasePaths.set(paths)
         pendingBasePaths.set(paths)
+    }
+
+    fun setRecoloredBaseTextures(frames: Map<Int, RecolorTextureFrame?>) {
+        synchronized(recolorLock) {
+            frames.forEach { (slot, frame) ->
+                if (frame != null) {
+                    latestRecoloredBase[slot] = frame
+                } else {
+                    latestRecoloredBase.remove(slot)
+                }
+                pendingRecolorUpdates[slot] = frame
+            }
+        }
     }
 
     fun setCustomAtlasPages(pngPages: List<ByteArray>) {
@@ -88,10 +106,14 @@ class Live2DPreviewRenderer(
         uInvertMaskLoc = GLES30.glGetUniformLocation(program, "uInvertMask")
         uMaskPassLoc = GLES30.glGetUniformLocation(program, "uMaskPass")
         textureIds.clear()
+        activeRecoloredSlots.clear()
         maskFbo = 0
         maskTex = 0
         // Re-upload cached textures whenever EGL context is recreated (e.g. after returning from picker).
         latestBasePaths.get().takeIf { it.isNotEmpty() }?.let { pendingBasePaths.set(it) }
+        synchronized(recolorLock) {
+            latestRecoloredBase.forEach { (slot, frame) -> pendingRecolorUpdates[slot] = frame }
+        }
         latestCustomPngs.get().takeIf { it.isNotEmpty() }?.let { pendingCustomPngs.set(it) }
         lastFrameNs = System.nanoTime()
     }
@@ -259,6 +281,31 @@ class Live2DPreviewRenderer(
                 }
             }
         }
+        val recolorBatch = synchronized(recolorLock) {
+            if (pendingRecolorUpdates.isEmpty()) {
+                emptyMap()
+            } else {
+                val copy = pendingRecolorUpdates.toMap()
+                pendingRecolorUpdates.clear()
+                copy
+            }
+        }
+        if (recolorBatch.isNotEmpty()) {
+            val basePaths = latestBasePaths.get()
+            recolorBatch.forEach { (slot, frame) ->
+                if (frame != null) {
+                    uploadRgbaToSlot(slot, frame.width, frame.height, frame.rgba)
+                    activeRecoloredSlots.add(slot)
+                } else if (activeRecoloredSlots.remove(slot)) {
+                    basePaths.getOrNull(slot)?.let { path ->
+                        BitmapFactory.decodeFile(path, opts)?.let { bmp ->
+                            uploadBitmapToSlot(slot, bmp)
+                            bmp.recycle()
+                        }
+                    }
+                }
+            }
+        }
         pendingCustomPngs.getAndSet(null)?.let { pages ->
             // Clear stale custom slots above baseTextureCount
             val staleKeys = textureIds.keys.filter { it >= baseTextureCount + pages.size }
@@ -272,6 +319,38 @@ class Live2DPreviewRenderer(
                 }
             }
         }
+    }
+
+    private fun uploadRgbaToSlot(slot: Int, width: Int, height: Int, rgba: ByteArray) {
+        val existing = textureIds[slot]
+        val texId = if (existing != null) {
+            existing
+        } else {
+            val arr = IntArray(1)
+            GLES30.glGenTextures(1, arr, 0)
+            textureIds[slot] = arr[0]
+            arr[0]
+        }
+        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texId)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
+        GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
+        val pixelBuf = ByteBuffer.allocateDirect(rgba.size)
+        pixelBuf.put(rgba)
+        pixelBuf.position(0)
+        GLES30.glPixelStorei(GLES30.GL_UNPACK_ALIGNMENT, 1)
+        GLES30.glTexImage2D(
+            GLES30.GL_TEXTURE_2D,
+            0,
+            GLES30.GL_RGBA,
+            width,
+            height,
+            0,
+            GLES30.GL_RGBA,
+            GLES30.GL_UNSIGNED_BYTE,
+            pixelBuf
+        )
     }
 
     private fun uploadBitmapToSlot(slot: Int, bitmap: Bitmap) {

@@ -178,6 +178,54 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeUpdateProjectOnSessionWithPreviewCap(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    project_json: JString<'_>,
+    preview_max_side: jint,
+) -> jstring {
+    guarded_json(&mut env, |env| {
+        if handle == 0 {
+            return Err("Invalid session handle".into());
+        }
+        let raw = jstr_to_string(env, &project_json)?;
+        let project: CostumeProject =
+            serde_json::from_str(&raw).map_err(|e| format!("Invalid project JSON: {e}"))?;
+        let cap = (preview_max_side > 0).then_some(preview_max_side as u32);
+        let h = unsafe { &*(handle as *const SessionHandle) };
+        let mut guard = h.session.lock().map_err(|_| "Session lock poisoned".to_string())?;
+        guard
+            .apply_project_with_preview_cap(&project, cap)
+            .map_err(|e| e.to_string())?;
+        Ok(ok_json(guard.custom_atlas_pngs().len()))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeGetRecoloredBaseTextureRgba(
+    env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    slot: jint,
+) -> jbyteArray {
+    if handle == 0 || slot < 0 {
+        return std::ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let h = unsafe { &*(handle as *const SessionHandle) };
+        let guard = h.session.lock().ok()?;
+        let (w, h_px, rgba) = guard.recolored_base_rgba(slot as usize)?;
+        let mut packet = Vec::with_capacity(8 + rgba.len());
+        packet.extend_from_slice(&w.to_le_bytes());
+        packet.extend_from_slice(&h_px.to_le_bytes());
+        packet.extend_from_slice(rgba);
+        env.byte_array_from_slice(&packet).ok().map(|b| b.into_raw())
+    }));
+    res.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeGetBaseTexturePaths(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,
@@ -399,7 +447,7 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
             serde_json::from_str(&hidden_meshes_raw).unwrap_or_default();
 
         let h = unsafe { &*(handle as *const SessionHandle) };
-        let guard = h.session.lock().map_err(|_| "Session lock poisoned".to_string())?;
+        let mut guard = h.session.lock().map_err(|_| "Session lock poisoned".to_string())?;
         let rendered = guard
             .render_reference_template(
                 &hidden_parts,

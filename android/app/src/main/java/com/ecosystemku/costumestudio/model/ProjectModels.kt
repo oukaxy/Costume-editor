@@ -90,6 +90,70 @@ data class CostumeItem(
 )
 
 @Serializable
+enum class RecolorPresetKind {
+    HAIR,
+    EYES_BOTH,
+    EYE_LEFT_SCREEN,
+    EYE_RIGHT_SCREEN,
+    BROWS,
+    SKIN,
+    CUSTOM
+}
+
+@Serializable
+enum class RecolorMode {
+    SHIFT,
+    COLORIZE
+}
+
+@Serializable
+enum class ScreenSide {
+    LEFT_SCREEN,
+    RIGHT_SCREEN
+}
+
+@Serializable
+data class RecolorRule(
+    val id: String,
+    val label: String,
+    val presetKind: RecolorPresetKind = RecolorPresetKind.CUSTOM,
+    val enabled: Boolean = true,
+    val targetPartIds: List<String> = emptyList(),
+    val targetMeshIds: List<String> = emptyList(),
+    val excludedMeshIds: List<String> = emptyList(),
+    val sideFilter: ScreenSide? = null,
+    val mode: RecolorMode = RecolorMode.SHIFT,
+    val hueShiftDeg: Float = 0f,
+    val targetHueDeg: Float = 0f,
+    val targetSaturation: Float = 0.5f,
+    val saturationScale: Float = 1f,
+    val lightnessShift: Float = 0f,
+    val minSaturation: Float = 0f,
+    val minLightness: Float = 0f,
+    val maxLightness: Float = 1f,
+    val edgeExpandPx: Int = 1,
+    val protectSharedUv: Boolean = true,
+    val linkedToRuleId: String? = null
+)
+
+@Serializable
+data class RecolorTargetSuggestion(
+    val partIds: List<String> = emptyList(),
+    val meshIds: List<String> = emptyList(),
+    val sideFilter: ScreenSide? = null
+)
+
+@Serializable
+data class RecolorSuggestions(
+    val hair: RecolorTargetSuggestion = RecolorTargetSuggestion(),
+    val eyesBoth: RecolorTargetSuggestion = RecolorTargetSuggestion(),
+    val eyeLeftScreen: RecolorTargetSuggestion = RecolorTargetSuggestion(),
+    val eyeRightScreen: RecolorTargetSuggestion = RecolorTargetSuggestion(),
+    val brows: RecolorTargetSuggestion = RecolorTargetSuggestion(),
+    val skin: RecolorTargetSuggestion = RecolorTargetSuggestion()
+)
+
+@Serializable
 data class CostumeProject(
     val id: String,
     val name: String,
@@ -98,7 +162,8 @@ data class CostumeProject(
     val hiddenMeshIds: List<String> = emptyList(),
     val customItems: List<CostumeItem> = emptyList(),
     val maxAtlasSize: Int = 2048,
-    val updatedAtEpochMs: Long = 0L
+    val updatedAtEpochMs: Long = 0L,
+    val recolorRules: List<RecolorRule> = emptyList()
 )
 
 @Serializable
@@ -161,7 +226,8 @@ data class ModelSummary(
     val meshes: List<ArtMeshInfo> = emptyList(),
     val deformers: List<DeformerInfo>,
     val parameters: List<ParamInfo>,
-    val resolvedAnchors: Map<String, Int?> = emptyMap()
+    val resolvedAnchors: Map<String, Int?> = emptyMap(),
+    val recolorSuggestions: RecolorSuggestions = RecolorSuggestions()
 )
 
 @Serializable

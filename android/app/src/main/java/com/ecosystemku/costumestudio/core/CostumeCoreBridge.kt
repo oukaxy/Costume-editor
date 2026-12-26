@@ -88,6 +88,27 @@ object FramePacketDecoder {
     }
 }
 
+data class RecolorTextureFrame(
+    val width: Int,
+    val height: Int,
+    val rgba: ByteArray
+)
+
+object RecolorRgbaDecoder {
+    fun parse(bytes: ByteArray): RecolorTextureFrame? {
+        if (bytes.size < 8) return null
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val width = buf.int
+        val height = buf.int
+        if (width <= 0 || height <= 0) return null
+        val expected = width.toLong() * height.toLong() * 4L
+        if ((bytes.size - 8).toLong() != expected) return null
+        val rgba = ByteArray(expected.toInt())
+        buf.get(rgba)
+        return RecolorTextureFrame(width = width, height = height, rgba = rgba)
+    }
+}
+
 object CostumeCoreBridge {
     @Volatile
     private var loaded = false
@@ -113,6 +134,12 @@ object CostumeCoreBridge {
     private external fun nativeDestroySession(handle: Long)
     private external fun nativeGetSessionSummary(handle: Long): String
     private external fun nativeUpdateProjectOnSession(handle: Long, projectJson: String): String
+    private external fun nativeUpdateProjectOnSessionWithPreviewCap(
+        handle: Long,
+        projectJson: String,
+        previewMaxSide: Int
+    ): String
+    private external fun nativeGetRecoloredBaseTextureRgba(handle: Long, slot: Int): ByteArray?
     private external fun nativeGetBaseTexturePaths(handle: Long): Array<String>?
     private external fun nativeGetCustomAtlasPages(handle: Long): Array<ByteArray>?
     private external fun nativeEvaluateFrame(handle: Long, paramsJson: String, dtSeconds: Float): ByteArray?
@@ -174,13 +201,25 @@ object CostumeCoreBridge {
         return decodeEnvelope(nativeGetSessionSummary(handle), ModelSummary.serializer())
     }
 
-    fun updateProjectOnSession(handle: Long, project: CostumeProject): Result<Int> {
+    fun updateProjectOnSession(
+        handle: Long,
+        project: CostumeProject,
+        previewMaxSide: Int = 0
+    ): Result<Int> {
         ensureLoaded()
         val rawProj = json.encodeToString(CostumeProject.serializer(), project)
-        return decodeEnvelope(
-            nativeUpdateProjectOnSession(handle, rawProj),
-            kotlinx.serialization.serializer<Int>()
-        )
+        val response = if (previewMaxSide > 0) {
+            nativeUpdateProjectOnSessionWithPreviewCap(handle, rawProj, previewMaxSide)
+        } else {
+            nativeUpdateProjectOnSession(handle, rawProj)
+        }
+        return decodeEnvelope(response, kotlinx.serialization.serializer<Int>())
+    }
+
+    fun getRecoloredBaseTextureRgba(handle: Long, slot: Int): RecolorTextureFrame? {
+        ensureLoaded()
+        val bytes = nativeGetRecoloredBaseTextureRgba(handle, slot) ?: return null
+        return RecolorRgbaDecoder.parse(bytes)
     }
 
     fun getBaseTexturePaths(handle: Long): List<String> {
