@@ -493,3 +493,157 @@ fn recolor_cache_signature_ignores_custom_items_and_changes_on_hidden_or_rules()
 
     assert_ne!(recolor_cache_signature(&p, None), sig_base);
 }
+
+use ayatsuri_import::{ExportVersion, to_moc3};
+use costume_core::atlas::encode_rgba_to_png;
+use costume_core::pipeline::export_costume_zip;
+use costume_core::session::PreviewSession;
+use std::io::Read;
+use zip::ZipArchive;
+
+fn write_temp_two_tex_model(dir: &std::path::Path) -> (Vec<u8>, Vec<u8>) {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 64.0,
+        origin_y: 64.0,
+        width: 128.0,
+        height: 128.0,
+    };
+    let p_hair = add_part(&mut model, "PartFrontHair", None);
+    let p_body = add_part(&mut model, "PartUpperBody", None);
+    let u = |px: u32| px as f32 / 127.0;
+    add_uv_quad(
+        &mut model,
+        "hair_bangs",
+        p_hair,
+        0,
+        (-40.0, -50.0, 40.0, 10.0),
+        (u(10), u(10), u(110), u(110)),
+        vec![1.0],
+    );
+    add_uv_quad(
+        &mut model,
+        "body_shirt",
+        p_body,
+        1,
+        (-40.0, 10.0, 40.0, 60.0),
+        (u(10), u(10), u(110), u(110)),
+        vec![1.0],
+    );
+    let moc_bytes = to_moc3(&model, ExportVersion::V4_02).unwrap();
+
+    let w = 128u32;
+    let mut tex0 = vec![0u8; (w * w * 4) as usize];
+    fill_rect_px(&mut tex0, w, 10, 10, 110, 110, [40, 120, 240, 255]);
+    let tex0_png = encode_rgba_to_png(w, w, &tex0).unwrap();
+
+    let mut tex1 = vec![0u8; (w * w * 4) as usize];
+    fill_rect_px(&mut tex1, w, 10, 10, 110, 110, [220, 60, 60, 255]);
+    let tex1_png = encode_rgba_to_png(w, w, &tex1).unwrap();
+
+    std::fs::create_dir_all(dir.join("textures")).unwrap();
+    std::fs::write(dir.join("Character.moc3"), &moc_bytes).unwrap();
+    std::fs::write(dir.join("textures/texture_00.png"), &tex0_png).unwrap();
+    std::fs::write(dir.join("textures/texture_01.png"), &tex1_png).unwrap();
+    std::fs::write(
+        dir.join("Character.model3.json"),
+        r#"{
+            "Version": 3,
+            "FileReferences": {
+                "Moc": "Character.moc3",
+                "Textures": ["textures/texture_00.png", "textures/texture_01.png"]
+            }
+        }"#,
+    )
+    .unwrap();
+    (tex0_png, tex1_png)
+}
+
+fn read_zip_entry(zip_path: &std::path::Path, name: &str) -> Vec<u8> {
+    let f = std::fs::File::open(zip_path).unwrap();
+    let mut archive = ZipArchive::new(f).unwrap();
+    let mut entry = archive.by_name(name).unwrap();
+    let mut out = Vec::new();
+    entry.read_to_end(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn export_costume_zip_recolors_targeted_slot_and_copies_untouched_slot_verbatim() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model_dir = tmp.path().join("model");
+    let (orig_t0, orig_t1) = write_temp_two_tex_model(&model_dir);
+
+    // Without rules: both textures copied verbatim
+    let out_none = tmp.path().join("none.zip");
+    export_costume_zip(&model_dir, &empty_project(vec![]), &out_none).unwrap();
+    assert_eq!(read_zip_entry(&out_none, "textures/texture_00.png"), orig_t0);
+    assert_eq!(read_zip_entry(&out_none, "textures/texture_01.png"), orig_t1);
+
+    // With hair rule (slot 0 only): slot 0 changed, slot 1 byte-identical
+    let mut hair = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair.target_mesh_ids = vec!["hair_bangs".into()];
+    hair.mode = RecolorMode::Colorize;
+    hair.target_hue_deg = 120.0;
+    hair.target_saturation = 0.8;
+
+    let out_recolored = tmp.path().join("recolored.zip");
+    export_costume_zip(&model_dir, &empty_project(vec![hair]), &out_recolored).unwrap();
+    let z0 = read_zip_entry(&out_recolored, "textures/texture_00.png");
+    let z1 = read_zip_entry(&out_recolored, "textures/texture_01.png");
+    assert_ne!(z0, orig_t0, "targeted texture_00 must be recolored");
+    assert_eq!(z1, orig_t1, "untouched texture_01 must remain byte-identical");
+
+    let decoded = image::load_from_memory(&z0).unwrap().to_rgba8();
+    let px = decoded.get_pixel(60, 60).0;
+    let (h, _, _) = rgb_to_hsl(px[0] as f32 / 255.0, px[1] as f32 / 255.0, px[2] as f32 / 255.0);
+    assert!(hue_dist(h, 120.0) < 4.0, "exported hair must be green, got {px:?}");
+}
+
+#[test]
+fn session_lazy_recolor_proxy_and_reference_template_reflect_active_color() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model_dir = tmp.path().join("model");
+    write_temp_two_tex_model(&model_dir);
+
+    let mut session = PreviewSession::open(&model_dir).unwrap();
+    assert_eq!(session.base_texture_count(), 2);
+    assert!(session.recolored_base_rgba(0).is_none());
+
+    let mut hair = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair.target_mesh_ids = vec!["hair_bangs".into()];
+    hair.mode = RecolorMode::Colorize;
+    hair.target_hue_deg = 120.0;
+    hair.target_saturation = 0.8;
+    let proj = empty_project(vec![hair]);
+
+    // Proxy preview cap
+    session.apply_project_with_preview_cap(&proj, Some(64)).unwrap();
+    let (pw, ph, _) = session.recolored_base_rgba(0).expect("slot 0 proxy must exist");
+    assert!(*pw <= 64 && *ph <= 64);
+    assert!(session.recolored_base_rgba(1).is_none());
+
+    // Reference template must reflect full-res recolor even right after proxy drag
+    let rendered = session
+        .render_reference_template(&[], &[], 256, 256, 64, 64, false, false)
+        .unwrap();
+    let guide_img = image::load_from_memory(&rendered.guide_png_bytes).unwrap().to_rgba8();
+    let found_green = guide_img.pixels().any(|p| {
+        if p.0[3] < 200 {
+            return false;
+        }
+        let (h, s, _) = rgb_to_hsl(p.0[0] as f32 / 255.0, p.0[1] as f32 / 255.0, p.0[2] as f32 / 255.0);
+        s > 0.3 && hue_dist(h, 120.0) < 12.0
+    });
+    assert!(found_green, "reference guide must render recolored green hair");
+
+    // Full-res commit
+    session.apply_project_with_preview_cap(&proj, None).unwrap();
+    let (fw, fh, _) = session.recolored_base_rgba(0).expect("slot 0 full-res must exist");
+    assert_eq!((*fw, *fh), (128, 128));
+
+    // Clearing rules reverts to None
+    session.apply_project_with_preview_cap(&empty_project(vec![]), None).unwrap();
+    assert!(session.recolored_base_rgba(0).is_none());
+}

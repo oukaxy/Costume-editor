@@ -6176,11 +6176,38 @@ pub fn export_costume_zip(
         }
     }
 
-    // 3. Copy original textures verbatim + write new atlas pages
+    // 3. Copy original textures verbatim (or write recolored PNGs for targeted slots) + write new atlas pages
+    let mut base_tex_bytes_list: Vec<Vec<u8>> = Vec::with_capacity(base_tex_rels.len());
+    for tex_rel in &base_tex_rels {
+        let src_tex = resolve_safe_rel_path(base_dir, tex_rel)?;
+        base_tex_bytes_list.push(fs::read(&src_tex)?);
+    }
+
+    let recolored_pngs: HashMap<usize, Vec<u8>> =
+        if project.recolor_rules.iter().any(|r| r.enabled) && !base_tex_bytes_list.is_empty() {
+            let base_model = from_moc3(&base_moc_bytes)?;
+            let mut decoded_map: HashMap<usize, (u32, u32, Vec<u8>)> = HashMap::new();
+            for (idx, bytes) in base_tex_bytes_list.iter().enumerate() {
+                let img = image::load_from_memory(bytes)?.to_rgba8();
+                let (w, h) = img.dimensions();
+                decoded_map.insert(idx, (w, h, img.into_raw()));
+            }
+            let recolored_rgba =
+                crate::recolor::recolor_textures_rgba(&base_model, project, &decoded_map);
+            crate::recolor::encode_recolored_pngs(&recolored_rgba)?
+        } else {
+            HashMap::new()
+        };
+
     let mut out_textures: Vec<String> = Vec::new();
     for (idx, tex_rel) in base_tex_rels.iter().enumerate() {
-        let src_tex = resolve_safe_rel_path(base_dir, tex_rel)?;
-        let tex_bytes = fs::read(&src_tex)?;
+        let Some(orig_bytes) = base_tex_bytes_list.get(idx) else {
+            continue;
+        };
+        let tex_bytes = recolored_pngs
+            .get(&idx)
+            .map(Vec::as_slice)
+            .unwrap_or(orig_bytes.as_slice());
         let file_name = Path::new(tex_rel)
             .file_name()
             .and_then(|n| n.to_str())
@@ -6188,7 +6215,7 @@ pub fn export_costume_zip(
             .unwrap_or_else(|| format!("texture_{idx:02}.png"));
         let zip_rel = format!("textures/{file_name}");
         zip.start_file(&zip_rel, stored_opts)?;
-        zip.write_all(&tex_bytes)?;
+        zip.write_all(tex_bytes)?;
         out_textures.push(zip_rel);
     }
 

@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 
 use ayatsuri_core::Puppet;
@@ -917,6 +917,35 @@ pub fn render_reference_template(
     solid_white_bg: bool,
     use_a_pose: bool,
 ) -> Result<RenderedReferenceTemplate, CoreError> {
+    render_reference_template_with_overrides(
+        base_moc3,
+        base_texture_paths,
+        hidden_part_ids,
+        hidden_mesh_ids,
+        out_width,
+        out_height,
+        zone_width,
+        zone_height,
+        solid_white_bg,
+        use_a_pose,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_reference_template_with_overrides(
+    base_moc3: &[u8],
+    base_texture_paths: &[String],
+    hidden_part_ids: &[String],
+    hidden_mesh_ids: &[String],
+    out_width: u32,
+    out_height: u32,
+    zone_width: u32,
+    zone_height: u32,
+    solid_white_bg: bool,
+    use_a_pose: bool,
+    base_texture_overrides: Option<&HashMap<usize, (u32, u32, Vec<u8>)>>,
+) -> Result<RenderedReferenceTemplate, CoreError> {
     let base_model = from_moc3(base_moc3)?;
     let a_pose_plan = if use_a_pose {
         compute_a_pose_plan(&base_model)
@@ -945,7 +974,31 @@ pub fn render_reference_template(
     let safe_zw = zone_width.clamp(64, 512);
     let safe_zh = zone_height.clamp(64, 512);
 
-    let textures = load_textures(base_texture_paths);
+    let textures: Vec<Option<LoadedTexture>> = match base_texture_overrides {
+        Some(overrides) => base_texture_paths
+            .iter()
+            .enumerate()
+            .map(|(slot, p)| {
+                if let Some((w, h, raw)) = overrides.get(&slot) {
+                    Some(LoadedTexture {
+                        width: *w,
+                        height: *h,
+                        rgba: raw.clone(),
+                    })
+                } else {
+                    let bytes = fs::read(p).ok()?;
+                    let img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+                    let (w, h) = img.dimensions();
+                    Some(LoadedTexture {
+                        width: w,
+                        height: h,
+                        rgba: img.into_raw(),
+                    })
+                }
+            })
+            .collect(),
+        None => load_textures(base_texture_paths),
+    };
 
     // 1. Render visual reference guide PNG (optionally applying user's hidden parts/meshes and A-pose)
     let mut display_model = base_model.clone();

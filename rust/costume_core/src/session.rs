@@ -50,6 +50,11 @@ pub struct PreviewSession {
     base_moc3: Vec<u8>,
     physics_rig: Option<PhysicsRig>,
     base_texture_paths: Vec<String>,
+    base_rgba_full_cache: HashMap<usize, (u32, u32, Vec<u8>)>,
+    base_rgba_proxy_cache: HashMap<(usize, u32), (u32, u32, Vec<u8>)>,
+    recolored_base_cache: HashMap<usize, (u32, u32, Vec<u8>)>,
+    last_recolor_sig: Option<u64>,
+    last_recolor_project: Option<CostumeProject>,
     puppet: Puppet,
     param_index: HashMap<String, usize>,
     custom_atlas_pngs: Vec<Vec<u8>>,
@@ -112,6 +117,11 @@ impl PreviewSession {
             base_moc3: moc_bytes,
             physics_rig,
             base_texture_paths,
+            base_rgba_full_cache: HashMap::new(),
+            base_rgba_proxy_cache: HashMap::new(),
+            recolored_base_cache: HashMap::new(),
+            last_recolor_sig: None,
+            last_recolor_project: None,
             puppet,
             param_index,
             custom_atlas_pngs: Vec::new(),
@@ -135,13 +145,94 @@ impl PreviewSession {
         &self.base_texture_paths
     }
 
+    pub fn base_texture_count(&self) -> usize {
+        self.base_texture_paths.len()
+    }
+
+    pub fn recolored_base_rgba(&self, slot: usize) -> Option<&(u32, u32, Vec<u8>)> {
+        self.recolored_base_cache.get(&slot)
+    }
+
     pub fn custom_atlas_pngs(&self) -> &[Vec<u8>] {
         &self.custom_atlas_pngs
     }
 
+    fn ensure_base_rgba_map(
+        &mut self,
+        preview_max_side: Option<u32>,
+    ) -> Result<HashMap<usize, (u32, u32, Vec<u8>)>, CoreError> {
+        let mut out = HashMap::with_capacity(self.base_texture_paths.len());
+        for (slot, path) in self.base_texture_paths.iter().enumerate() {
+            if !self.base_rgba_full_cache.contains_key(&slot) {
+                let bytes = fs::read(path)?;
+                let img = image::load_from_memory(&bytes)?.to_rgba8();
+                let (w, h) = img.dimensions();
+                self.base_rgba_full_cache
+                    .insert(slot, (w, h, img.into_raw()));
+            }
+            if let Some(max_side) = preview_max_side.filter(|&m| m > 0) {
+                let key = (slot, max_side);
+                if !self.base_rgba_proxy_cache.contains_key(&key)
+                    && let Some((w, h, raw)) = self.base_rgba_full_cache.get(&slot)
+                {
+                    if *w > max_side || *h > max_side {
+                        if let Some(img) = image::RgbaImage::from_raw(*w, *h, raw.clone()) {
+                            let scale =
+                                (max_side as f32 / *w as f32).min(max_side as f32 / *h as f32);
+                            let nw = ((*w as f32 * scale).round() as u32).max(1);
+                            let nh = ((*h as f32 * scale).round() as u32).max(1);
+                            let resized = image::imageops::resize(
+                                &img,
+                                nw,
+                                nh,
+                                image::imageops::FilterType::Lanczos3,
+                            );
+                            self.base_rgba_proxy_cache
+                                .insert(key, (nw, nh, resized.into_raw()));
+                        }
+                    } else {
+                        self.base_rgba_proxy_cache
+                            .insert(key, (*w, *h, raw.clone()));
+                    }
+                }
+                if let Some(buf) = self.base_rgba_proxy_cache.get(&key) {
+                    out.insert(slot, buf.clone());
+                }
+            } else if let Some(buf) = self.base_rgba_full_cache.get(&slot) {
+                out.insert(slot, buf.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    fn refresh_recolor_cache(
+        &mut self,
+        project: &CostumeProject,
+        preview_max_side: Option<u32>,
+    ) -> Result<(), CoreError> {
+        let has_enabled = project.recolor_rules.iter().any(|r| r.enabled);
+        let sig = crate::recolor::recolor_cache_signature(project, preview_max_side);
+        if self.last_recolor_sig == Some(sig) {
+            return Ok(());
+        }
+        if !has_enabled {
+            self.recolored_base_cache.clear();
+            self.last_recolor_sig = Some(sig);
+            self.last_recolor_project = Some(project.clone());
+            return Ok(());
+        }
+        let base_map = self.ensure_base_rgba_map(preview_max_side)?;
+        let base_model = from_moc3(&self.base_moc3)?;
+        self.recolored_base_cache =
+            crate::recolor::recolor_textures_rgba(&base_model, project, &base_map);
+        self.last_recolor_sig = Some(sig);
+        self.last_recolor_project = Some(project.clone());
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_reference_template(
-        &self,
+        &mut self,
         hidden_part_ids: &[String],
         hidden_mesh_ids: &[String],
         out_width: u32,
@@ -151,7 +242,17 @@ impl PreviewSession {
         solid_white_bg: bool,
         use_a_pose: bool,
     ) -> Result<crate::template::RenderedReferenceTemplate, CoreError> {
-        crate::template::render_reference_template(
+        let full_recolor_overrides = if let Some(proj) = self.last_recolor_project.clone()
+            && proj.recolor_rules.iter().any(|r| r.enabled)
+        {
+            let full_map = self.ensure_base_rgba_map(None)?;
+            let base_model = from_moc3(&self.base_moc3)?;
+            let recolored = crate::recolor::recolor_textures_rgba(&base_model, &proj, &full_map);
+            (!recolored.is_empty()).then_some(recolored)
+        } else {
+            None
+        };
+        crate::template::render_reference_template_with_overrides(
             &self.base_moc3,
             &self.base_texture_paths,
             hidden_part_ids,
@@ -162,10 +263,20 @@ impl PreviewSession {
             zone_height,
             solid_white_bg,
             use_a_pose,
+            full_recolor_overrides.as_ref(),
         )
     }
 
     pub fn apply_project(&mut self, project: &CostumeProject) -> Result<(), CoreError> {
+        self.apply_project_with_preview_cap(project, None)
+    }
+
+    pub fn apply_project_with_preview_cap(
+        &mut self,
+        project: &CostumeProject,
+        preview_max_side: Option<u32>,
+    ) -> Result<(), CoreError> {
+        self.refresh_recolor_cache(project, preview_max_side)?;
         let item_rgba = load_project_items_rgba(project)?;
         let mut modified = build_modified_model(
             &self.base_moc3,
