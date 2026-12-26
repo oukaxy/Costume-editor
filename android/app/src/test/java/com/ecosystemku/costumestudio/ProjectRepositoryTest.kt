@@ -1873,6 +1873,32 @@ class ProjectRepositoryTest {
             )
         )
     }
+
+    @Test
+    fun headSwapPartFilterAndNormalizedBrowRangeWorkCorrectly() {
+        assertTrue(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartFrontHair"))
+        assertTrue(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartEyebrow"))
+        assertTrue(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartEarR"))
+        assertFalse(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartFootwear"))
+        assertFalse(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartEarring"))
+        assertFalse(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartTear"))
+        assertFalse(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartHeart"))
+        assertFalse(com.ecosystemku.costumestudio.ui.isHeadSwapPartId("PartHeadgear"))
+
+        val normSummary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(2f, 2f, 1f, 1f, 1000f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartHead", null, true, 1, 500f, 520f, 0f, 0f, 0.4f, 0.4f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList()
+        )
+        val maxNorm = com.ecosystemku.costumestudio.ui.computeMaxBrowOffsetY(normSummary)
+        assertTrue("Expected small range on normalized Cubism model, got $maxNorm", maxNorm < 0.2f && maxNorm >= 0.05f)
+        assertEquals("Tinggi Alis: +0.05", com.ecosystemku.costumestudio.ui.formatBrowOffsetLabel(0.05f, maxNorm))
+        assertEquals("Tinggi Alis: +12", com.ecosystemku.costumestudio.ui.formatBrowOffsetLabel(12f, 60f))
+    }
 }
 
 

@@ -23,7 +23,7 @@ pub struct HeadShapeCapabilities {
     pub supports_brow_offset: bool,
 }
 
-fn split_tokens(raw: &str) -> Vec<String> {
+pub(crate) fn split_tokens(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut prev_lower_or_digit = false;
@@ -49,7 +49,7 @@ fn split_tokens(raw: &str) -> Vec<String> {
     out
 }
 
-fn has_token(tokens: &[String], needles: &[&str]) -> bool {
+pub(crate) fn has_token(tokens: &[String], needles: &[&str]) -> bool {
     tokens.iter().any(|t| needles.contains(&t.as_str()))
 }
 
@@ -186,7 +186,7 @@ pub fn detect_head_shape_capabilities(model: &Model) -> HeadShapeCapabilities {
         // Brows
         let brow_match = has_token(&mt, &["brow", "brows", "eyebrow", "eyebrows", "browr", "browl", "mayu"])
             || has_token(&pt, &["brow", "brows", "eyebrow", "eyebrows", "mayu"]);
-        let brow_exc = has_token(&mt, &["lash", "eye", "iris", "pupil", "white", "hair", "face"]);
+        let brow_exc = has_token(&mt, &["lash", "iris", "pupil", "white", "hair", "face"]);
         if brow_match && !brow_exc {
             match detect_side_is_left_rig(&mt, &pt, &puppet, mi, head_cx) {
                 Some(true) => caps.brow_l_mesh_ids.push(mesh.id.clone()),
@@ -214,6 +214,53 @@ pub fn detect_head_shape_capabilities(model: &Model) -> HeadShapeCapabilities {
     caps
 }
 
+/// Returns `true` for Y-down models (smaller Y = screen UP, matching Konofan & Live2DPreviewRenderer)
+/// and `false` for Y-up models (larger Y = screen UP, standard Cubism orientation).
+/// Defaults to `true` when body/leg geometry is unavailable.
+fn detect_y_down(model: &Model, puppet: &Puppet) -> bool {
+    let mut head_sum = 0.0f64;
+    let mut head_cnt = 0usize;
+    let mut body_sum = 0.0f64;
+    let mut body_cnt = 0usize;
+
+    for (mi, mesh) in model.art_meshes.iter().enumerate() {
+        if !is_active_mesh(mesh) {
+            continue;
+        }
+        let mt = split_tokens(&mesh.id);
+        let pt = part_tokens(model, mesh.parent_part);
+        let is_head = has_token(&mt, &["head", "face", "eye", "brow", "eyebrow", "ear", "hair"])
+            || has_token(&pt, &["head", "face", "eye", "brow", "eyebrow", "ear", "hair"]);
+        let is_body = has_token(&mt, &["body", "upperbody", "lowerbody", "torso", "skirt", "leg", "foot", "hip"])
+            || has_token(&pt, &["body", "upperbody", "lowerbody", "torso", "skirt", "leg", "foot", "hip"]);
+        if !is_head && !is_body {
+            continue;
+        }
+        if let Some(geom) = puppet.mesh_geometry(mi) {
+            for pair in geom.positions.chunks_exact(2) {
+                if let Some(&y) = pair.get(1)
+                    && y.is_finite()
+                {
+                    if is_head && !is_body {
+                        head_sum += y as f64;
+                        head_cnt += 1;
+                    } else if is_body && !is_head {
+                        body_sum += y as f64;
+                        body_cnt += 1;
+                    }
+                }
+            }
+        }
+    }
+    if head_cnt > 0 && body_cnt > 0 {
+        let head_y = head_sum / head_cnt as f64;
+        let body_y = body_sum / body_cnt as f64;
+        body_y >= head_y
+    } else {
+        true
+    }
+}
+
 #[inline]
 fn smoothstep(t: f32) -> f32 {
     let x = t.clamp(0.0, 1.0);
@@ -222,18 +269,28 @@ fn smoothstep(t: f32) -> f32 {
 
 /// Deforms only separate ear ArtMeshes (all keyforms) anchored around each ear's inner base.
 pub fn apply_ear_deformation(model: &mut Model, adj: &HeadShapeAdjustments) {
+    let caps = detect_head_shape_capabilities(model);
+    apply_ear_deformation_with_caps(model, adj, &caps);
+}
+
+pub fn apply_ear_deformation_with_caps(
+    model: &mut Model,
+    adj: &HeadShapeAdjustments,
+    caps: &HeadShapeCapabilities,
+) {
     let is_identity = adj.ear_preset == EarShapePreset::None
         && (adj.ear_scale_x - 1.0).abs() <= 1e-4
         && (adj.ear_scale_y - 1.0).abs() <= 1e-4
         && adj.ear_tip_pull.abs() <= 1e-4
         && adj.ear_angle_deg.abs() <= 1e-4;
-    if is_identity {
+    if is_identity || !caps.supports_ear_deform {
         return;
     }
-    let caps = detect_head_shape_capabilities(model);
-    if !caps.supports_ear_deform {
-        return;
-    }
+
+    let mut puppet = Puppet::new(model.clone());
+    puppet.update();
+    let y_down = detect_y_down(model, &puppet);
+    let y_up_sign = if y_down { -1.0f32 } else { 1.0f32 };
 
     let (preset_sx, preset_sy, preset_tip, preset_angle_deg) = match adj.ear_preset {
         EarShapePreset::None => (1.0f32, 1.0f32, 0.0f32, 0.0f32),
@@ -248,7 +305,8 @@ pub fn apply_ear_deformation(model: &mut Model, adj: &HeadShapeAdjustments) {
 
     let deform_side = |model: &mut Model, mesh_ids: &[String], is_left_rig: bool| {
         let out_dir = if is_left_rig { 1.0f32 } else { -1.0f32 };
-        let rad = (eff_angle_deg * out_dir).to_radians();
+        // Keep elf upward tilt pointing upward in both Y-down and Y-up coordinate frames.
+        let rad = (eff_angle_deg * out_dir * (-y_up_sign)).to_radians();
         let (sin_a, cos_a) = rad.sin_cos();
 
         for mesh in &mut model.art_meshes {
@@ -296,9 +354,13 @@ pub fn apply_ear_deformation(model: &mut Model, adj: &HeadShapeAdjustments) {
                     let dy = py - anchor_y;
                     let outer_t = ((px - anchor_x) * out_dir) / span_x;
                     let base_w = smoothstep(outer_t);
-                    // In Live2D Y-up or canvas Y-down, weight tip extension smoothly toward the upper-outer ear edge.
-                    let y_norm = (max_y - py) / span_y;
-                    let tip_w = base_w * smoothstep(y_norm.max(0.25));
+                    // y_norm == 1 at the upper ear tip, 0 at the bottom earlobe.
+                    let y_norm = if y_down {
+                        (max_y - py) / span_y
+                    } else {
+                        (py - min_y) / span_y
+                    };
+                    let tip_w = base_w * smoothstep(y_norm);
 
                     let sx = dx * eff_sx;
                     let sy = dy * eff_sy;
@@ -310,7 +372,7 @@ pub fn apply_ear_deformation(model: &mut Model, adj: &HeadShapeAdjustments) {
                     let by = dy + (ry - dy) * base_w;
 
                     let tx = bx + out_dir * tip_w * eff_tip * span_x * 0.85;
-                    let ty = by - tip_w * eff_tip * span_y * 0.35;
+                    let ty = by + y_up_sign * tip_w * eff_tip * span_y * 0.35;
                     pair.copy_from_slice(&[anchor_x + tx, anchor_y + ty]);
                 }
             }
@@ -324,16 +386,30 @@ pub fn apply_ear_deformation(model: &mut Model, adj: &HeadShapeAdjustments) {
 /// Bakes eyebrow vertical offset, tilt angle, and thickness scale directly into ALL keyforms
 /// so `.motion3.json` clips keying `PARAM_BROW_*` never overwrite the user's customization.
 pub fn apply_brow_vertex_offsets(model: &mut Model, adj: &HeadShapeAdjustments) {
+    let caps = detect_head_shape_capabilities(model);
+    apply_brow_vertex_offsets_with_caps(model, adj, &caps);
+}
+
+pub fn apply_brow_vertex_offsets_with_caps(
+    model: &mut Model,
+    adj: &HeadShapeAdjustments,
+    caps: &HeadShapeCapabilities,
+) {
     let is_identity = adj.brow_offset_y.abs() <= 1e-4
         && adj.brow_angle_deg.abs() <= 1e-4
         && (adj.brow_thickness_scale - 1.0).abs() <= 1e-4;
-    if is_identity {
+    if is_identity || !caps.supports_brow_offset {
         return;
     }
-    let caps = detect_head_shape_capabilities(model);
-    if !caps.supports_brow_offset {
-        return;
-    }
+
+    let mut puppet = Puppet::new(model.clone());
+    puppet.update();
+    let y_up_sign = if detect_y_down(model, &puppet) {
+        -1.0f32
+    } else {
+        1.0f32
+    };
+
     let thick = adj.brow_thickness_scale.clamp(0.4, 2.5);
     let offset_side = |model: &mut Model, mesh_ids: &[String], is_left_rig: bool| {
         // Mirror angle symmetrically across screen-left (R) and screen-right (L).
@@ -380,7 +456,7 @@ pub fn apply_brow_vertex_offsets(model: &mut Model, adj: &HeadShapeAdjustments) 
                     let dy = (py - cy) * thick;
                     let rx = dx * cos_a - dy * sin_a;
                     let ry = dx * sin_a + dy * cos_a;
-                    pair.copy_from_slice(&[cx + rx, cy + ry + adj.brow_offset_y]);
+                    pair.copy_from_slice(&[cx + rx, cy + ry + y_up_sign * adj.brow_offset_y]);
                 }
             }
         }

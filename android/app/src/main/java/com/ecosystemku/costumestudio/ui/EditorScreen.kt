@@ -42,11 +42,15 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,7 +75,26 @@ fun EditorScreen(
     val summary = state.modelSummary
     var selectedTab by remember { mutableIntStateOf(0) }
     var showExportSheet by remember { mutableStateOf(false) }
-    var showHeadShapeSheet by remember { mutableStateOf(false) }
+    var showHeadShapeSheet by rememberSaveable { mutableStateOf(false) }
+    var pendingHeadSwapSlotName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingHeadSwapAutoHide by rememberSaveable { mutableStateOf(true) }
+    val headSwapPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val slot = pendingHeadSwapSlotName?.let { name ->
+            runCatching { HeadSwapSlot.valueOf(name) }.getOrNull()
+        }
+        val autoHide = pendingHeadSwapAutoHide
+        pendingHeadSwapSlotName = null
+        if (uri != null && slot != null) {
+            showHeadShapeSheet = false
+            viewModel.openPngCropper(
+                uri = uri,
+                headSwapSlot = slot,
+                headSwapAutoHide = autoHide
+            )
+        }
+    }
 
     val selectedItem = project.customItems.find { it.id == state.selectedItemId }
 
@@ -448,13 +471,10 @@ fun EditorScreen(
                 showHeadShapeSheet = false
                 viewModel.openReferenceGuide(headOnly = true)
             },
-            onImportHeadSwapPng = { uri, slot, autoHide ->
-                showHeadShapeSheet = false
-                viewModel.openPngCropper(
-                    uri = uri,
-                    headSwapSlot = slot,
-                    headSwapAutoHide = autoHide
-                )
+            onRequestPickHeadSwapPng = { slot, autoHide ->
+                pendingHeadSwapSlotName = slot.name
+                pendingHeadSwapAutoHide = autoHide
+                headSwapPicker.launch("image/*")
             },
             onDismiss = { showHeadShapeSheet = false }
         )

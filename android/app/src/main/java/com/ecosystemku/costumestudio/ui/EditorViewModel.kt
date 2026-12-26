@@ -47,6 +47,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -142,6 +144,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var recolorUndoSnapshot: CostumeProject? = null
     private var recolorModified: Boolean = false
     private var headShapeSyncJob: Job? = null
+    private val sessionUpdateMutex = Mutex()
     @Volatile
     private var pendingHeadShapeProject: CostumeProject? = null
     private var headShapeUndoSnapshot: CostumeProject? = null
@@ -1051,7 +1054,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val hWorld = (if (opts.outHeight > 0) opts.outHeight.toFloat() else 280f) * t.scaleY / ppu
 
         val dxLocal = (px - t.pivotX) * wWorld
-        val dyLocal = (t.pivotY - py) * hWorld
+        val dyLocal = (py - t.pivotY) * hWorld
         val rad = Math.toRadians(t.rotationDeg.toDouble())
         val cosR = cos(rad).toFloat()
         val sinR = sin(rad).toFloat()
@@ -1371,14 +1374,17 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!isActive || version != projectVersion.get()) return@launch
             val h = sessionHandle
             if (h != 0L) {
-                CostumeCoreBridge.updateProjectOnSession(h, saved, previewMaxSide = 0).onSuccess {
-                    if (isActive && version == projectVersion.get()) {
-                        syncRecoloredBaseTextures(h, baseTextureCount)
-                        previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
-                    }
-                }.onFailure { err ->
-                    if (isActive && version == projectVersion.get()) {
-                        _uiState.update { it.copy(errorMessage = err.message) }
+                sessionUpdateMutex.withLock {
+                    if (!isActive || version != projectVersion.get()) return@withLock
+                    CostumeCoreBridge.updateProjectOnSession(h, saved, previewMaxSide = 0).onSuccess {
+                        if (isActive && version == projectVersion.get()) {
+                            syncRecoloredBaseTextures(h, baseTextureCount)
+                            previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                        }
+                    }.onFailure { err ->
+                        if (isActive && version == projectVersion.get()) {
+                            _uiState.update { it.copy(errorMessage = err.message) }
+                        }
                     }
                 }
             }
@@ -1610,10 +1616,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 val h = sessionHandle
                 val runApplyVersion = applyVersion.get()
                 if (h != 0L) {
-                    CostumeCoreBridge.updateProjectOnSession(h, p, previewMaxSide = 1024).onSuccess {
-                        if (isActive && runApplyVersion == applyVersion.get()) {
-                            syncRecoloredBaseTextures(h, baseTextureCount)
-                            previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                    sessionUpdateMutex.withLock {
+                        if (!isActive || runApplyVersion != applyVersion.get()) return@withLock
+                        CostumeCoreBridge.updateProjectOnSession(h, p, previewMaxSide = 0).onSuccess {
+                            if (isActive && runApplyVersion == applyVersion.get()) {
+                                syncRecoloredBaseTextures(h, baseTextureCount)
+                                previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                            }
                         }
                     }
                 }
@@ -1667,10 +1676,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             ).toSet()
         mutateProject { proj ->
             val nextMeshes = proj.hiddenMeshIds.filterNot { it in trackedMeshes }
-            val nextParts = proj.hiddenPartIds.filterNot { pid ->
-                val low = pid.lowercase()
-                low.contains("hair") || low.contains("ear") || low.contains("brow") || low.contains("mayu")
-            }
+            val nextParts = proj.hiddenPartIds.filterNot(::isHeadSwapPartId)
             proj.copy(hiddenMeshIds = nextMeshes, hiddenPartIds = nextParts)
         }
     }
@@ -2924,7 +2930,7 @@ internal fun buildHeadSwapCostumeItem(
         ?: parts.firstOrNull { it.meshCount > 0 }
     val browPart = findPart(listOf("PartEyebrow", "Eyebrow", "Brow", "Mayu")) ?: headPart
     val frontHairPart = findPart(listOf("PartFrontHair", "FrontHair"))
-    val sideHairPart = findPart(listOf("PartSideHair", "SideHair")) ?: frontHairPart
+    val sideHairPart = findPart(listOf("PartSideHair", "SideHair"))
     val backHairPart = findPart(listOf("PartBackHair", "BackHair"))
     val facePart = findPart(listOf("PartFace", "Face")) ?: headPart
 

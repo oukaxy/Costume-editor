@@ -160,8 +160,8 @@ fun Live2DPreviewView(
                 val pivY = t.pivotY.coerceIn(0f, 1f)
                 val left = -pivX * fullW
                 val right = (1f - pivX) * fullW
-                val top = pivY * fullH
-                val bottom = -(1f - pivY) * fullH
+                val top = -pivY * fullH
+                val bottom = (1f - pivY) * fullH
                 val rad = Math.toRadians(t.rotationDeg.toDouble())
                 val cosR = cos(rad).toFloat()
                 val sinR = sin(rad).toFloat()

@@ -5574,6 +5574,7 @@ fn apply_physics_sway(
 
 fn try_bake_brow_swap_binding(
     base_model: &Model,
+    caps: &crate::head_shape::HeadShapeCapabilities,
     is_left_rig: bool,
     world_points: &[(f32, f32)],
     opacity: f32,
@@ -5582,7 +5583,6 @@ fn try_bake_brow_swap_binding(
     if world_points.is_empty() || base_model.parameters.is_empty() {
         return None;
     }
-    let caps = crate::head_shape::detect_head_shape_capabilities(base_model);
     let brow_ids = if is_left_rig {
         &caps.brow_l_mesh_ids
     } else {
@@ -5605,50 +5605,81 @@ fn try_bake_brow_swap_binding(
         .or_else(|| resolve_anchor_with_custom(base_model, &AttachTarget::Head, None));
 
     let rest_puppet = create_rest_puppet(base_model);
-    let sample_points = |p: &Puppet| -> Vec<(f32, f32)> {
+    let sample_indexed = |p: &Puppet| -> Vec<((usize, usize), (f32, f32))> {
         let mut pts = Vec::new();
         for &mi in &brow_indices {
             if let Some(geom) = p.mesh_geometry(mi) {
-                for pair in geom.positions.chunks_exact(2) {
+                for (vi, pair) in geom.positions.chunks_exact(2).enumerate() {
                     if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1))
                         && x.is_finite()
                         && y.is_finite()
                     {
-                        pts.push((x, y));
+                        pts.push(((mi, vi), (x, y)));
                     }
                 }
             }
         }
         pts
     };
-    let rest_pts = sample_points(&rest_puppet);
+    let rest_pts = sample_indexed(&rest_puppet);
     if rest_pts.is_empty() {
         return None;
     }
-    let centroid = |pts: &[(f32, f32)]| -> (f32, f32) {
-        let mut sx = 0.0f64;
-        let mut sy = 0.0f64;
-        for &(x, y) in pts {
-            sx += x as f64;
-            sy += y as f64;
-        }
-        let n = pts.len().max(1) as f64;
-        ((sx / n) as f32, (sy / n) as f32)
-    };
-    let (rcx, rcy) = centroid(&rest_pts);
+    let rest_map: HashMap<(usize, usize), (f32, f32)> = rest_pts.iter().copied().collect();
 
-    // Collect distinct parameter indices bound on the brow meshes themselves.
+    // Scale displacement threshold relative to head/brow span so normalized Cubism rigs (ppu=1000) work too.
+    let mut min_y = f32::MAX;
+    let mut max_y = f32::MIN;
+    let mut min_x = f32::MAX;
+    let mut max_x = f32::MIN;
+    for &(_, (x, y)) in &rest_pts {
+        min_x = min_x.min(x);
+        max_x = max_x.max(x);
+        min_y = min_y.min(y);
+        max_y = max_y.max(y);
+    }
+    let brow_span = (max_x - min_x).max(max_y - min_y).max(1e-4);
+    let min_disp = (brow_span * 0.015).max(1e-4);
+    let idw_sigma = (brow_span * 0.18).max(1e-3);
+    let idw_sigma_sq = idw_sigma * idw_sigma;
+
+    // Collect distinct parameter indices bound on the brow meshes themselves and their ancestor brow deformers.
     let mut param_candidates: Vec<u32> = Vec::new();
     for &mi in &brow_indices {
-        if let Some(mesh) = base_model.art_meshes.get(mi) {
-            for ax in &mesh.binding.axes {
-                if !param_candidates.contains(&ax.parameter) {
-                    param_candidates.push(ax.parameter);
-                }
+        let Some(mesh) = base_model.art_meshes.get(mi) else {
+            continue;
+        };
+        for ax in &mesh.binding.axes {
+            if !param_candidates.contains(&ax.parameter) {
+                param_candidates.push(ax.parameter);
             }
         }
+        let mut cur_def = mesh.parent_deformer.map(|d| d as usize);
+        let mut hops = 0usize;
+        while let Some(di) = cur_def
+            && hops < 8
+        {
+            let Some(def) = base_model.deformers.get(di) else {
+                break;
+            };
+            for ax in &def.binding.axes {
+                if let Some(param) = base_model.parameters.get(ax.parameter as usize) {
+                    let pt = crate::head_shape::split_tokens(&param.id);
+                    let is_brow_param = crate::head_shape::has_token(
+                        &pt,
+                        &["brow", "brows", "eyebrow", "eyebrows", "browr", "browl", "mayu"],
+                    );
+                    if is_brow_param && !param_candidates.contains(&ax.parameter) {
+                        param_candidates.push(ax.parameter);
+                    }
+                }
+            }
+            cur_def = def.parent_deformer.map(|p| p as usize);
+            hops += 1;
+        }
     }
-    // Score parameters by displacement of the brow vertices relative to rest.
+
+    // Score parameters by max per-vertex displacement relative to rest.
     let mut scored: Vec<(f32, u32)> = Vec::new();
     for pid in param_candidates {
         let Some(param) = base_model.parameters.get(pid as usize) else {
@@ -5659,13 +5690,14 @@ fn try_bake_brow_swap_binding(
             let mut p = create_rest_puppet(base_model);
             p.set_value(pid as usize, val);
             p.update();
-            let pts = sample_points(&p);
-            for (a, b) in rest_pts.iter().zip(pts.iter()) {
-                let d = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
-                max_disp = max_disp.max(d);
+            for (key, (bx, by)) in sample_indexed(&p) {
+                if let Some(&(ax, ay)) = rest_map.get(&key) {
+                    let d = (bx - ax).hypot(by - ay);
+                    max_disp = max_disp.max(d);
+                }
             }
         }
-        if max_disp > 0.5 {
+        if max_disp > min_disp {
             scored.push((max_disp, pid));
         }
     }
@@ -5701,8 +5733,17 @@ fn try_bake_brow_swap_binding(
         .iter()
         .map(|a| a.keys.len().max(1))
         .fold(1usize, |acc, n| acc.saturating_mul(n));
-    let mut positions = Vec::with_capacity(kf_count * world_points.len() * 2);
 
+    let local_rest_pts: Vec<(f32, f32)> = rest_pts
+        .iter()
+        .map(|&(_, wp)| to_local_deformer(&rest_puppet, parent_deformer, wp))
+        .collect();
+    let local_world_pts: Vec<(f32, f32)> = world_points
+        .iter()
+        .map(|&wp| to_local_deformer(&rest_puppet, parent_deformer, wp))
+        .collect();
+
+    let mut positions = Vec::with_capacity(kf_count * world_points.len() * 2);
     let mut combo = vec![0usize; binding.axes.len()];
     for _ in 0..kf_count {
         let mut p = create_rest_puppet(base_model);
@@ -5714,19 +5755,37 @@ fn try_bake_brow_swap_binding(
             }
         }
         p.update();
-        let pts = sample_points(&p);
-        let (ccx, ccy) = centroid(&pts);
-        let dx = ccx - rcx;
-        let dy = ccy - rcy;
+        let cur_map: HashMap<(usize, usize), (f32, f32)> = sample_indexed(&p).into_iter().collect();
 
-        // Subtract parent deformer's own displacement cleanly via to_local_deformer.
-        for &(wx, wy) in world_points {
-            let local = to_local_deformer(&p, parent_deformer, (wx + dx, wy + dy));
-            positions.push(local.0);
-            positions.push(local.1);
+        // Compute per-sample residual delta in parent_deformer local space to preserve brow tilt/rotation.
+        let mut sample_deltas: Vec<((f32, f32), (f32, f32))> = Vec::with_capacity(rest_pts.len());
+        for (&(key, _), &l_rest) in rest_pts.iter().zip(local_rest_pts.iter()) {
+            if let Some(&cur_w) = cur_map.get(&key) {
+                let l_cur = to_local_deformer(&p, parent_deformer, cur_w);
+                sample_deltas.push((l_rest, (l_cur.0 - l_rest.0, l_cur.1 - l_rest.1)));
+            }
         }
 
-        // Advance odometer across binding axes.
+        for &lp in &local_world_pts {
+            let mut wsum = 0.0f64;
+            let mut dx_sum = 0.0f64;
+            let mut dy_sum = 0.0f64;
+            for &(sp, (sdx, sdy)) in &sample_deltas {
+                let dist_sq = (lp.0 - sp.0).powi(2) + (lp.1 - sp.1).powi(2);
+                let w = 1.0f64 / (dist_sq as f64 + idw_sigma_sq as f64);
+                wsum += w;
+                dx_sum += w * sdx as f64;
+                dy_sum += w * sdy as f64;
+            }
+            let (dx, dy) = if wsum > 1e-12 {
+                ((dx_sum / wsum) as f32, (dy_sum / wsum) as f32)
+            } else {
+                (0.0, 0.0)
+            };
+            positions.push(lp.0 + dx);
+            positions.push(lp.1 + dy);
+        }
+
         for (ai, ax) in binding.axes.iter().enumerate() {
             if let Some(c) = combo.get_mut(ai) {
                 *c += 1;
@@ -5742,7 +5801,7 @@ fn try_bake_brow_swap_binding(
         parent_deformer,
         binding,
         positions,
-        opacities: vec![opacity; kf_count],
+        opacities: vec![opacity.clamp(0.0, 1.0); kf_count],
         draw_orders: vec![draw_order; kf_count],
         sort_axis: None,
     })
@@ -5755,9 +5814,15 @@ pub fn build_modified_model(
     item_rgba: &HashMap<String, (u32, u32, Vec<u8>)>,
 ) -> Result<ModifiedBundle, CoreError> {
     let mut model = from_moc3(base_moc3)?;
-    if let Some(ref adj) = project.head_shape {
-        crate::head_shape::apply_ear_deformation(&mut model, adj);
-        crate::head_shape::apply_brow_vertex_offsets(&mut model, adj);
+    let has_head_shape = project.head_shape.is_some();
+    let has_brow_swap = project.custom_items.iter().any(|it| {
+        it.visible && matches!(it.attach_target, AttachTarget::BrowL | AttachTarget::BrowR)
+    });
+    let head_caps = (has_head_shape || has_brow_swap)
+        .then(|| crate::head_shape::detect_head_shape_capabilities(&model));
+    if let (Some(adj), Some(caps)) = (project.head_shape.as_ref(), head_caps.as_ref()) {
+        crate::head_shape::apply_ear_deformation_with_caps(&mut model, adj, caps);
+        crate::head_shape::apply_brow_vertex_offsets_with_caps(&mut model, adj, caps);
     }
     let active_items: Vec<&CostumeItem> =
         project.custom_items.iter().filter(|it| it.visible).collect();
@@ -5858,7 +5923,7 @@ pub fn build_modified_model(
         let piv_x = item.transform.pivot_x.clamp(0.0, 1.0);
         let piv_y = item.transform.pivot_y.clamp(0.0, 1.0);
         let shift_x = (0.5 - piv_x) * (*w as f32) * item.transform.scale_x / ppu;
-        let shift_y = (piv_y - 0.5) * (*h as f32) * item.transform.scale_y / ppu;
+        let shift_y = (0.5 - piv_y) * (*h as f32) * item.transform.scale_y / ppu;
 
         for (px, py) in points {
             let mut lx = (px - half_w) * item.transform.scale_x / ppu;
@@ -5973,13 +6038,17 @@ pub fn build_modified_model(
                     draw_order,
                 )
             } else if is_auto_brow {
-                try_bake_brow_swap_binding(
-                    orig,
-                    item.attach_target == AttachTarget::BrowL,
-                    &world_points,
-                    item.opacity,
-                    draw_order,
-                )
+                let caps_ref = head_caps.as_ref();
+                caps_ref.and_then(|caps| {
+                    try_bake_brow_swap_binding(
+                        orig,
+                        caps,
+                        item.attach_target == AttachTarget::BrowL,
+                        &world_points,
+                        item.opacity,
+                        draw_order,
+                    )
+                })
             } else {
                 None
             }

@@ -4965,9 +4965,9 @@ fn hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending() {
     };
 
     let (rest_min_y, rest_max_y, rest_diam) = eval_bounds(0.0, 0.0, 0.0);
-    // Bottom handle sits right at center_y (-200) and umbrella extends UP to ~0
-    assert!((rest_min_y - (-200.0)).abs() < 2.0, "bottom handle at center_y: got {rest_min_y}");
-    assert!((rest_max_y - 0.0).abs() < 2.0, "umbrella canopy extends upward: got {rest_max_y}");
+    // In Y-down coordinates (min_y = UP, max_y = DOWN), bottom handle (pivot_y=1.0) sits at -200 and canopy extends UP to -400
+    assert!((rest_max_y - (-200.0)).abs() < 2.0, "bottom handle at center_y: got {rest_max_y}");
+    assert!((rest_min_y - (-400.0)).abs() < 2.0, "umbrella canopy extends upward: got {rest_min_y}");
 
     // Under extreme combined shoulder+elbow+wrist bend, prop stays 100% rigid (exact same diameter)
     let (_, _, bent_diam) = eval_bounds(30.0, 45.0, 30.0);
@@ -5146,13 +5146,13 @@ fn physics_sway_swings_item_and_exports_physics3_json() {
         let b = rest_pts
             .iter()
             .zip(moved_pts.iter())
-            .filter(|(p, _)| p.1 < -90.0)
+            .filter(|(p, _)| p.1 > 90.0)
             .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
             .fold(0.0f32, f32::max);
         let t = rest_pts
             .iter()
             .zip(moved_pts.iter())
-            .filter(|(p, _)| p.1 > -5.0)
+            .filter(|(p, _)| p.1 < 5.0)
             .map(|(p, q)| (q.0 - p.0).hypot(q.1 - p.1))
             .fold(0.0f32, f32::max);
         max_bottom_disp = max_bottom_disp.max(b);

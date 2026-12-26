@@ -57,6 +57,7 @@ pub struct PreviewSession {
     last_recolor_sig: Option<u64>,
     last_geometry_sig: Option<u64>,
     last_recolor_project: Option<CostumeProject>,
+    last_head_shape: Option<crate::project::HeadShapeAdjustments>,
     puppet: Puppet,
     param_index: HashMap<String, usize>,
     custom_atlas_pngs: Vec<Vec<u8>>,
@@ -126,6 +127,7 @@ impl PreviewSession {
             last_recolor_sig: None,
             last_geometry_sig: None,
             last_recolor_project: None,
+            last_head_shape: None,
             puppet,
             param_index,
             custom_atlas_pngs: Vec::new(),
@@ -303,20 +305,14 @@ impl PreviewSession {
         } else {
             None
         };
-        let guide_moc_bytes: Vec<u8> = if let Some(adj) = self
-            .last_recolor_project
-            .as_ref()
-            .and_then(|p| p.head_shape.as_ref())
-        {
-            let mut m = from_moc3(&self.base_moc3)?;
-            crate::head_shape::apply_ear_deformation(&mut m, adj);
-            crate::head_shape::apply_brow_vertex_offsets(&mut m, adj);
-            ayatsuri_import::to_moc3(&m, ayatsuri_import::ExportVersion::V4_02)?
-        } else {
-            self.base_moc3.clone()
-        };
-        crate::template::render_reference_template_with_mode(
-            &guide_moc_bytes,
+        let mut base_model = from_moc3(&self.base_moc3)?;
+        if let Some(ref adj) = self.last_head_shape {
+            let caps = crate::head_shape::detect_head_shape_capabilities(&base_model);
+            crate::head_shape::apply_ear_deformation_with_caps(&mut base_model, adj, &caps);
+            crate::head_shape::apply_brow_vertex_offsets_with_caps(&mut base_model, adj, &caps);
+        }
+        crate::template::render_reference_template_from_model(
+            base_model,
             &self.base_texture_paths,
             hidden_part_ids,
             hidden_mesh_ids,
@@ -340,6 +336,7 @@ impl PreviewSession {
         project: &CostumeProject,
         preview_max_side: Option<u32>,
     ) -> Result<(), CoreError> {
+        self.last_head_shape = project.head_shape.clone();
         self.refresh_recolor_cache(project, preview_max_side)?;
         let geo_sig = crate::recolor::geometry_cache_signature(project);
         if self.last_geometry_sig == Some(geo_sig) {

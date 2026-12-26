@@ -273,7 +273,7 @@ Tab **`Warna`** memungkinkan kamu mengubah warna bagian bawaan karakter tanpa me
   - **Gaya Rambut (Ganti PNG)**: tombol **`Tambah Poni`**, **`Tambah Samping`**, dan **`Tambah Belakang`** otomatis mengatur urutan lapisan depan/belakang kepala serta ayunan fisika ringan.
   - **Bentuk Telinga**: jika model memiliki potongan telinga terpisah, tersedia pilihan **`Asli`**, **`Elf Lancip`**, **`Elf Panjang`**, **`Bulat Kecil`** beserta slider lebar, panjang, tarikan ujung, dan sudut. Bila telinga menyatu dengan wajah pada model tersebut, aplikasi otomatis mengarahkanmu ke tombol **Ganti PNG Telinga** (titik putar otomatis di pangkal telinga dan mendukung **`Duplikat & Cermin`** di tab `Item`).
   - **Bentuk Alis**: slider tinggi, sudut, dan ketebalan alis ditanam langsung ke seluruh posisi ekspresi sehingga tidak tertimpa saat karakter bergerak; kamu juga bisa memasang PNG alis baru (**`Alis Kiri Layar`** / **`Alis Kanan Layar`**) yang ikut naik-turun mengikuti ekspresi alis asli.
-  - Toggle **`Otomatis sembunyikan bagian asli`** menyembunyikan bagian lama saat kamu memasang PNG baru — dan kapan saja bisa dikembalikan lewat **`Pulihkan Asli`**, tab **`Bagian`**, atau **`Reset Bentuk`**.
+  - Toggle **`Otomatis sembunyikan bagian asli`** menyembunyikan bagian lama saat kamu memasang PNG baru — dan kapan saja bisa dikembalikan lewat **`Pulihkan Asli`** atau tab **`Bagian`** (sedangkan **`Reset Bentuk`** mengembalikan bentuk telinga/alis ke ukuran semula).
 
 ---
 

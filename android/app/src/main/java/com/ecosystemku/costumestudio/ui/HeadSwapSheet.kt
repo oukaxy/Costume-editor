@@ -1,8 +1,5 @@
 package com.ecosystemku.costumestudio.ui
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +50,7 @@ import com.ecosystemku.costumestudio.model.EarShapePreset
 import com.ecosystemku.costumestudio.model.HeadShapeAdjustments
 import com.ecosystemku.costumestudio.model.HeadShapeCapabilities
 import com.ecosystemku.costumestudio.model.ModelSummary
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class HeadSwapSlot(val displayLabel: String) {
@@ -62,6 +61,57 @@ enum class HeadSwapSlot(val displayLabel: String) {
     EAR_RIGHT_SCREEN("Telinga (Kanan)"),
     BROW_LEFT_SCREEN("Alis (Kiri)"),
     BROW_RIGHT_SCREEN("Alis (Kanan)")
+}
+
+private val HEAD_SWAP_PART_TOKENS = setOf(
+    "hair", "fronthair", "sidehair", "backhair", "kami", "bang", "bangs", "poni", "ahoge",
+    "ear", "ears", "earr", "earl", "mimi",
+    "brow", "brows", "eyebrow", "eyebrows", "browr", "browl", "mayu"
+)
+
+private val HEAD_SWAP_PART_EXCLUDES = setOf(
+    "earring", "earrings", "pierce", "tear", "heart", "wear", "footwear", "headgear", "spear",
+    "gear", "ribbon", "pin", "clip", "hat", "acc", "ornament"
+)
+
+internal fun splitIdTokens(raw: String): List<String> {
+    val out = mutableListOf<String>()
+    val cur = StringBuilder()
+    var prevLowerOrDigit = false
+    for (i in raw.indices) {
+        val ch = raw[i]
+        if (!ch.isLetterOrDigit() || ch.code > 127) {
+            if (cur.isNotEmpty()) {
+                out.add(cur.toString())
+                cur.setLength(0)
+            }
+            prevLowerOrDigit = false
+            continue
+        }
+        val nextIsLower = i + 1 < raw.length && raw[i + 1] in 'a'..'z'
+        if (ch in 'A'..'Z' && cur.isNotEmpty() && (prevLowerOrDigit || nextIsLower)) {
+            out.add(cur.toString())
+            cur.setLength(0)
+        }
+        cur.append(ch.lowercaseChar())
+        prevLowerOrDigit = ch in 'a'..'z' || ch in '0'..'9'
+    }
+    if (cur.isNotEmpty()) out.add(cur.toString())
+    return out
+}
+
+internal fun isHeadSwapPartId(partId: String): Boolean {
+    val tokens = splitIdTokens(partId)
+    if (tokens.any { it in HEAD_SWAP_PART_EXCLUDES }) return false
+    return tokens.any { it in HEAD_SWAP_PART_TOKENS }
+}
+
+internal fun formatBrowOffsetLabel(value: Float, maxBrowOffsetY: Float): String {
+    return if (maxBrowOffsetY < 5f) {
+        "Tinggi Alis: ${String.format(Locale.US, "%+.2f", value)}"
+    } else {
+        "Tinggi Alis: ${if (value >= 0f) "+" else ""}${value.roundToInt()}"
+    }
 }
 
 @Composable
@@ -75,34 +125,22 @@ fun HeadSwapSheet(
     onRestoreOriginalHeadMeshes: () -> Unit,
     onToggleHideOriginalHair: (Boolean) -> Unit,
     onOpenHeadGuide: () -> Unit,
-    onImportHeadSwapPng: (Uri, HeadSwapSlot, Boolean) -> Unit,
+    onRequestPickHeadSwapPng: (HeadSwapSlot, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val caps = summary?.headShapeCapabilities ?: HeadShapeCapabilities()
     val adj = project.headShape ?: HeadShapeAdjustments()
     val maxBrowOffsetY = remember(summary) { computeMaxBrowOffsetY(summary) }
-    var autoHideOriginal by remember { mutableStateOf(true) }
-    var pendingSlot by remember { mutableStateOf<HeadSwapSlot?>(null) }
+    var autoHideOriginal by rememberSaveable { mutableStateOf(true) }
 
     val allHairHidden = caps.hairMeshIds.isNotEmpty() && caps.hairMeshIds.all { it in project.hiddenMeshIds }
-    val anyHeadMeshHidden = remember(project.hiddenMeshIds, caps) {
+    val anyHeadHidden = remember(project.hiddenMeshIds, project.hiddenPartIds, caps) {
         val tracked = (caps.hairMeshIds + caps.earRMeshIds + caps.earLMeshIds + caps.browRMeshIds + caps.browLMeshIds).toSet()
-        project.hiddenMeshIds.any { it in tracked }
-    }
-
-    val pngPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent()
-    ) { uri ->
-        val slot = pendingSlot
-        pendingSlot = null
-        if (uri != null && slot != null) {
-            onImportHeadSwapPng(uri, slot, autoHideOriginal)
-        }
+        project.hiddenMeshIds.any { it in tracked } || project.hiddenPartIds.any(::isHeadSwapPartId)
     }
 
     fun launchSlot(slot: HeadSwapSlot) {
-        pendingSlot = slot
-        pngPicker.launch("image/*")
+        onRequestPickHeadSwapPng(slot, autoHideOriginal)
     }
 
     Dialog(
@@ -157,7 +195,7 @@ fun HeadSwapSheet(
                         ) {
                             Text("Panduan Fokus Kepala", maxLines = 1)
                         }
-                        if (anyHeadMeshHidden) {
+                        if (anyHeadHidden) {
                             OutlinedButton(onClick = onRestoreOriginalHeadMeshes) {
                                 Text("Pulihkan Asli", maxLines = 1)
                             }
@@ -190,7 +228,6 @@ fun HeadSwapSheet(
 
                     HorizontalDivider()
 
-                    // 1. RAMBUT
                     SectionHeader("Gaya Rambut (Ganti PNG)")
                     Text(
                         "Lapisan otomatis dipisah (Belakang, Samping, Poni) dengan ayunan fisika ringan agar wajah tetap jelas.",
@@ -221,7 +258,6 @@ fun HeadSwapSheet(
 
                     HorizontalDivider()
 
-                    // 2. TELINGA
                     SectionHeader("Bentuk Telinga")
                     if (caps.supportsEarDeform) {
                         Row(
@@ -303,7 +339,6 @@ fun HeadSwapSheet(
 
                     HorizontalDivider()
 
-                    // 3. ALIS
                     SectionHeader("Bentuk Alis")
                     if (caps.supportsBrowOffset) {
                         Text(
@@ -312,7 +347,7 @@ fun HeadSwapSheet(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         LabeledSlider(
-                            label = "Tinggi Alis: ${if (adj.browOffsetY >= 0f) "+" else ""}${adj.browOffsetY.roundToInt()}",
+                            label = formatBrowOffsetLabel(adj.browOffsetY, maxBrowOffsetY),
                             value = adj.browOffsetY.coerceIn(-maxBrowOffsetY, maxBrowOffsetY),
                             valueRange = -maxBrowOffsetY..maxBrowOffsetY,
                             onValueChange = { v -> onUpdateHeadShapeLive { it.copy(browOffsetY = v) } },
@@ -431,5 +466,5 @@ internal fun computeMaxBrowOffsetY(summary: ModelSummary?): Float {
             ?.height
         ?: summary?.canvas?.height?.times(0.25f)
         ?: 120f
-    return (headHeight * 0.22f).coerceAtLeast(15f)
+    return (headHeight * 0.22f).coerceAtLeast(0.05f)
 }

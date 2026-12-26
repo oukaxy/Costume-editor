@@ -504,8 +504,8 @@ pub fn compute_head_only_template_frame(
     out_width: u32,
     out_height: u32,
 ) -> CanonicalTemplateFrame {
-    let safe_w = out_width.max(64);
-    let safe_h = out_height.max(64);
+    let safe_w = out_width.clamp(64, 4096);
+    let safe_h = out_height.clamp(64, 4096);
     let ppu = if model.canvas.pixels_per_unit > 1e-4 {
         model.canvas.pixels_per_unit
     } else {
@@ -515,8 +515,12 @@ pub fn compute_head_only_template_frame(
     puppet.update();
 
     let head_tokens = [
-        "head", "face", "eye", "brow", "ear", "hair", "kami", "bang", "poni", "ahoge", "neck",
-        "cheek", "mouth", "nose", "mimi", "mayu",
+        "head", "face", "eye", "eyes", "brow", "brows", "eyebrow", "eyebrows", "ear", "ears",
+        "earr", "earl", "hair", "fronthair", "sidehair", "backhair", "kami", "bang", "bangs",
+        "poni", "ahoge", "neck", "cheek", "mouth", "nose", "mimi", "mayu",
+    ];
+    let head_excludes = [
+        "footwear", "heart", "spear", "gear", "wear", "tear", "beard", "eyewear", "necklace",
     ];
     let mut min_x = f32::MAX;
     let mut min_y = f32::MAX;
@@ -531,15 +535,28 @@ pub fn compute_head_only_template_frame(
         let Some(mesh) = model.art_meshes.get(d.mesh) else {
             continue;
         };
-        let mn = normalize_id(&mesh.id);
-        let part_hit = mesh
-            .parent_part
-            .and_then(|pi| model.parts.get(pi as usize))
-            .is_some_and(|p| {
-                let pn = normalize_id(&p.id);
-                head_tokens.iter().any(|t| pn.contains(t))
-            });
-        let mesh_hit = head_tokens.iter().any(|t| mn.contains(t));
+        let mt = crate::head_shape::split_tokens(&mesh.id);
+        let mut pt = Vec::new();
+        let mut cur = mesh.parent_part.map(|p| p as usize);
+        let mut hops = 0usize;
+        while let Some(pi) = cur
+            && hops < 32
+        {
+            if let Some(p) = model.parts.get(pi) {
+                pt.extend(crate::head_shape::split_tokens(&p.id));
+                cur = p.parent_part.map(|v| v as usize);
+            } else {
+                break;
+            }
+            hops += 1;
+        }
+        if crate::head_shape::has_token(&mt, &head_excludes)
+            || crate::head_shape::has_token(&pt, &head_excludes)
+        {
+            continue;
+        }
+        let part_hit = crate::head_shape::has_token(&pt, &head_tokens);
+        let mesh_hit = crate::head_shape::has_token(&mt, &head_tokens);
         if !part_hit && !mesh_hit {
             continue;
         }
@@ -1072,6 +1089,37 @@ pub fn render_reference_template_with_mode(
     base_texture_overrides: Option<&HashMap<usize, (u32, u32, Vec<u8>)>>,
 ) -> Result<RenderedReferenceTemplate, CoreError> {
     let base_model = from_moc3(base_moc3)?;
+    render_reference_template_from_model(
+        base_model,
+        base_texture_paths,
+        hidden_part_ids,
+        hidden_mesh_ids,
+        out_width,
+        out_height,
+        zone_width,
+        zone_height,
+        solid_white_bg,
+        use_a_pose,
+        head_only,
+        base_texture_overrides,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_reference_template_from_model(
+    base_model: Model,
+    base_texture_paths: &[String],
+    hidden_part_ids: &[String],
+    hidden_mesh_ids: &[String],
+    out_width: u32,
+    out_height: u32,
+    zone_width: u32,
+    zone_height: u32,
+    solid_white_bg: bool,
+    use_a_pose: bool,
+    head_only: bool,
+    base_texture_overrides: Option<&HashMap<usize, (u32, u32, Vec<u8>)>>,
+) -> Result<RenderedReferenceTemplate, CoreError> {
     let effective_a_pose = use_a_pose && !head_only;
     let a_pose_plan = if effective_a_pose {
         compute_a_pose_plan(&base_model)
@@ -1468,7 +1516,7 @@ pub fn render_reference_template_with_mode(
         frame,
         zone_width: safe_zw,
         zone_height: safe_zh,
-        use_a_pose: use_a_pose && a_pose_supported,
+        use_a_pose: effective_a_pose && a_pose_supported,
         a_pose_supported,
         arm_r_unrotate: a_pose_plan.arm_r_unrotate,
         arm_l_unrotate: a_pose_plan.arm_l_unrotate,
