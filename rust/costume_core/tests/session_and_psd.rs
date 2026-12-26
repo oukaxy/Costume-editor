@@ -126,6 +126,7 @@ fn preview_session_evaluates_and_hides_parts() {
         hidden_part_ids: vec!["PartUpperBody".into()],
         hidden_mesh_ids: vec![],
         custom_items: vec![],
+        recolor_rules: Vec::new(),
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -279,6 +280,7 @@ fn preview_session_loads_and_preserves_physics_across_project_updates() {
         hidden_part_ids: vec![],
         hidden_mesh_ids: vec![],
         custom_items: vec![],
+        recolor_rules: Vec::new(),
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };

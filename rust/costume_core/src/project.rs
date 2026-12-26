@@ -195,6 +195,143 @@ fn default_hide_motion_threshold() -> f32 {
     0.18
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RecolorPresetKind {
+    Hair,
+    EyesBoth,
+    EyeLeftScreen,
+    EyeRightScreen,
+    Brows,
+    Skin,
+    Custom,
+}
+
+impl Default for RecolorPresetKind {
+    fn default() -> Self {
+        Self::Custom
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum RecolorMode {
+    Shift,
+    Colorize,
+}
+
+impl Default for RecolorMode {
+    fn default() -> Self {
+        Self::Shift
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ScreenSide {
+    LeftScreen,
+    RightScreen,
+}
+
+fn default_one_u32() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecolorRule {
+    pub id: String,
+    pub label: String,
+    #[serde(default)]
+    pub preset_kind: RecolorPresetKind,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub target_part_ids: Vec<String>,
+    #[serde(default)]
+    pub target_mesh_ids: Vec<String>,
+    #[serde(default)]
+    pub excluded_mesh_ids: Vec<String>,
+    #[serde(default)]
+    pub side_filter: Option<ScreenSide>,
+    #[serde(default)]
+    pub mode: RecolorMode,
+    #[serde(default)]
+    pub hue_shift_deg: f32,
+    #[serde(default)]
+    pub target_hue_deg: f32,
+    #[serde(default = "default_half")]
+    pub target_saturation: f32,
+    #[serde(default = "default_one")]
+    pub saturation_scale: f32,
+    #[serde(default)]
+    pub lightness_shift: f32,
+    #[serde(default)]
+    pub min_saturation: f32,
+    #[serde(default)]
+    pub min_lightness: f32,
+    #[serde(default = "default_one")]
+    pub max_lightness: f32,
+    #[serde(default = "default_one_u32")]
+    pub edge_expand_px: u32,
+    #[serde(default = "default_true")]
+    pub protect_shared_uv: bool,
+    #[serde(default)]
+    pub linked_to_rule_id: Option<String>,
+}
+
+impl RecolorRule {
+    pub fn preset_defaults(kind: RecolorPresetKind) -> Self {
+        let (id, label, mode, min_sat, min_light, max_light) = match kind {
+            RecolorPresetKind::Hair => ("hair", "Rambut", RecolorMode::Shift, 0.05, 0.08, 0.94),
+            RecolorPresetKind::EyesBoth => {
+                ("eyes_both", "Mata", RecolorMode::Shift, 0.14, 0.06, 0.92)
+            }
+            RecolorPresetKind::EyeLeftScreen => (
+                "eye_left_screen",
+                "Mata Kiri Layar",
+                RecolorMode::Shift,
+                0.14,
+                0.06,
+                0.92,
+            ),
+            RecolorPresetKind::EyeRightScreen => (
+                "eye_right_screen",
+                "Mata Kanan Layar",
+                RecolorMode::Shift,
+                0.14,
+                0.06,
+                0.92,
+            ),
+            RecolorPresetKind::Brows => ("brows", "Alis", RecolorMode::Colorize, 0.0, 0.0, 0.95),
+            RecolorPresetKind::Skin => ("skin", "Kulit", RecolorMode::Shift, 0.04, 0.12, 0.97),
+            RecolorPresetKind::Custom => ("custom", "Kustom", RecolorMode::Shift, 0.0, 0.0, 1.0),
+        };
+        Self {
+            id: id.to_string(),
+            label: label.to_string(),
+            preset_kind: kind,
+            enabled: true,
+            target_part_ids: Vec::new(),
+            target_mesh_ids: Vec::new(),
+            excluded_mesh_ids: Vec::new(),
+            side_filter: None,
+            mode,
+            hue_shift_deg: 0.0,
+            target_hue_deg: 0.0,
+            target_saturation: 0.5,
+            saturation_scale: 1.0,
+            lightness_shift: 0.0,
+            min_saturation: min_sat,
+            min_lightness: min_light,
+            max_lightness: max_light,
+            edge_expand_px: 1,
+            protect_shared_uv: true,
+            linked_to_rule_id: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostumeProject {
@@ -207,6 +344,8 @@ pub struct CostumeProject {
     pub hidden_mesh_ids: Vec<String>,
     #[serde(default)]
     pub custom_items: Vec<CostumeItem>,
+    #[serde(default)]
+    pub recolor_rules: Vec<RecolorRule>,
     #[serde(default = "default_atlas_max")]
     pub max_atlas_size: u32,
     #[serde(default)]
