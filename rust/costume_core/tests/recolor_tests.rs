@@ -44,3 +44,452 @@ fn recolor_rule_roundtrips_camel_case_and_preset_defaults_match_spec() {
     let back: RecolorRule = serde_json::from_str(&json).unwrap();
     assert_eq!(back, eye_l);
 }
+
+use std::collections::HashMap;
+
+use ayatsuri_format::model::{ArtMesh, Blend, Canvas, Model, Part};
+use costume_core::recolor::{
+    hsl_to_rgb, recolor_cache_signature, recolor_textures_rgba, rgb_to_hsl, suggest_recolor_targets,
+};
+
+fn add_part(model: &mut Model, id: &str, parent_part: Option<u32>) -> u32 {
+    let idx = model.parts.len() as u32;
+    model.parts.push(Part {
+        id: id.into(),
+        parent_part,
+        visible: true,
+        enabled: true,
+        binding: Default::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    idx
+}
+
+#[allow(clippy::too_many_arguments)]
+fn add_uv_quad(
+    model: &mut Model,
+    id: &str,
+    part: u32,
+    texture: u32,
+    world_rect: (f32, f32, f32, f32),
+    uv_rect: (f32, f32, f32, f32),
+    opacities: Vec<f32>,
+) {
+    let (wx0, wy0, wx1, wy1) = world_rect;
+    let (u0, v0, u1, v1) = uv_rect;
+    let kfs = opacities.len().max(1);
+    let mut positions = Vec::with_capacity(kfs * 8);
+    for _ in 0..kfs {
+        positions.extend_from_slice(&[wx0, wy0, wx1, wy0, wx1, wy1, wx0, wy1]);
+    }
+    model.art_meshes.push(ArtMesh {
+        id: id.into(),
+        parent_part: Some(part),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        texture,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 4,
+        uvs: vec![u0, v0, u1, v0, u1, v1, u0, v1],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Default::default(),
+        opacities,
+        draw_orders: vec![500.0; kfs],
+        positions,
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+}
+
+fn empty_project(recolor_rules: Vec<RecolorRule>) -> CostumeProject {
+    CostumeProject {
+        id: "proj_recolor".into(),
+        name: "Recolor Test".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: Vec::new(),
+        hidden_mesh_ids: Vec::new(),
+        custom_items: Vec::new(),
+        recolor_rules,
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    }
+}
+
+fn fill_rect_px(rgba: &mut [u8], w: u32, x0: u32, y0: u32, x1: u32, y1: u32, c: [u8; 4]) {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let off = ((y * w + x) * 4) as usize;
+            rgba[off..off + 4].copy_from_slice(&c);
+        }
+    }
+}
+
+fn get_px(rgba: &[u8], w: u32, x: u32, y: u32) -> [u8; 4] {
+    let off = ((y * w + x) * 4) as usize;
+    [rgba[off], rgba[off + 1], rgba[off + 2], rgba[off + 3]]
+}
+
+fn hue_dist(a: f32, b: f32) -> f32 {
+    let d = (a - b).abs() % 360.0;
+    d.min(360.0 - d)
+}
+
+fn make_synthetic_head_model() -> Model {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 128.0,
+        origin_y: 128.0,
+        width: 256.0,
+        height: 256.0,
+    };
+    let p_head = add_part(&mut model, "PartHead", None);
+    let p_front_hair = add_part(&mut model, "PartFrontHair", Some(p_head));
+    let p_eye_r = add_part(&mut model, "PartEyeR", Some(p_head));
+    let p_eye_l = add_part(&mut model, "PartEyeL", Some(p_head));
+    let p_brow = add_part(&mut model, "PartEyebrow", Some(p_head));
+    let p_face = add_part(&mut model, "PartFace", Some(p_head));
+    let p_upper = add_part(&mut model, "PartUpperBody", None);
+
+    // 64x64 texture layout (uv = px / 63.0):
+    // hair_front: x 0..15, y 0..15
+    // hair_hidden_alt: x 16..31, y 0..15 (rest opacity 0.0, alt keyform 1.0)
+    // hair_ribbon: x 32..47, y 0..15 (must be excluded from hair)
+    // eye_iris_r: x 0..15, y 16..31
+    // eye_white_r: x 16..31, y 16..31
+    // eye_iris_l: x 32..47, y 16..31
+    // eye_highlight_l: x 48..63, y 16..31
+    // brow_r: x 0..15, y 32..47
+    // skin_face: x 16..39, y 32..55
+    // outfit_shirt: overlaps x 28..39, y 32..55 (shared UV overlap test)
+    let u = |px: u32| px as f32 / 63.0;
+    add_uv_quad(&mut model, "hair_front", p_front_hair, 0, (-40.0, -60.0, 40.0, 0.0), (u(0), u(0), u(15), u(15)), vec![1.0]);
+    add_uv_quad(&mut model, "hair_hidden_alt", p_front_hair, 0, (-40.0, -60.0, 40.0, 0.0), (u(16), u(0), u(31), u(15)), vec![0.0, 1.0]);
+    add_uv_quad(&mut model, "hair_ribbon", p_front_hair, 0, (10.0, -60.0, 30.0, -40.0), (u(32), u(0), u(47), u(15)), vec![1.0]);
+    add_uv_quad(&mut model, "eye_iris_r", p_eye_r, 0, (-30.0, -10.0, -10.0, 10.0), (u(0), u(16), u(15), u(31)), vec![1.0]);
+    add_uv_quad(&mut model, "eye_white_r", p_eye_r, 0, (-32.0, -12.0, -8.0, 12.0), (u(16), u(16), u(31), u(31)), vec![1.0]);
+    add_uv_quad(&mut model, "eye_iris_l", p_eye_l, 0, (10.0, -10.0, 30.0, 10.0), (u(32), u(16), u(47), u(31)), vec![1.0]);
+    add_uv_quad(&mut model, "eye_highlight_l", p_eye_l, 0, (14.0, -8.0, 20.0, -2.0), (u(48), u(16), u(63), u(31)), vec![1.0]);
+    add_uv_quad(&mut model, "brow_r", p_brow, 0, (-30.0, -24.0, -10.0, -18.0), (u(0), u(32), u(15), u(47)), vec![1.0]);
+    add_uv_quad(&mut model, "skin_face", p_face, 0, (-40.0, -30.0, 40.0, 40.0), (u(16), u(32), u(39), u(55)), vec![1.0]);
+    add_uv_quad(&mut model, "outfit_shirt", p_upper, 0, (-50.0, 40.0, 50.0, 110.0), (u(28), u(32), u(39), u(55)), vec![1.0]);
+    model
+}
+
+#[test]
+fn hsl_roundtrip_and_vivid_anime_colors_pass_lightness_gate() {
+    for [r, g, b] in [
+        [0u8, 102, 255],
+        [255, 238, 34],
+        [255, 255, 255],
+        [17, 17, 17],
+    ] {
+        let (h, s, l) = rgb_to_hsl(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
+        let (rr, gg, bb) = hsl_to_rgb(h, s, l);
+        assert!((rr - r as f32 / 255.0).abs() < 0.01);
+        assert!((gg - g as f32 / 255.0).abs() < 0.01);
+        assert!((bb - b as f32 / 255.0).abs() < 0.01);
+    }
+
+    let model = make_synthetic_head_model();
+    let w = 64u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    // vivid blue & yellow inside eye_iris_r (x 0..15, y 16..31)
+    fill_rect_px(&mut rgba, w, 0, 16, 7, 23, [0, 102, 255, 255]);
+    fill_rect_px(&mut rgba, w, 8, 16, 15, 23, [255, 238, 34, 255]);
+    // white sclera, soft off-white highlight, near-black pupil
+    fill_rect_px(&mut rgba, w, 0, 24, 5, 31, [255, 255, 255, 255]);
+    fill_rect_px(&mut rgba, w, 6, 24, 10, 31, [242, 244, 248, 255]);
+    fill_rect_px(&mut rgba, w, 11, 24, 15, 31, [5, 5, 5, 255]);
+
+    let mut rule = RecolorRule::preset_defaults(RecolorPresetKind::EyesBoth);
+    rule.target_mesh_ids = vec!["eye_iris_r".into()];
+    rule.mode = RecolorMode::Colorize;
+    rule.target_hue_deg = 120.0;
+    rule.target_saturation = 0.8;
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+    let out = recolor_textures_rgba(&model, &empty_project(vec![rule]), &base);
+    let buf = &out[&0].2;
+
+    let px_blue = get_px(buf, w, 3, 19);
+    let (h_b, _, _) = rgb_to_hsl(px_blue[0] as f32 / 255.0, px_blue[1] as f32 / 255.0, px_blue[2] as f32 / 255.0);
+    assert!(hue_dist(h_b, 120.0) < 4.0, "vivid blue must recolor to green, got {px_blue:?}");
+
+    let px_yellow = get_px(buf, w, 11, 19);
+    let (h_y, _, _) = rgb_to_hsl(px_yellow[0] as f32 / 255.0, px_yellow[1] as f32 / 255.0, px_yellow[2] as f32 / 255.0);
+    assert!(hue_dist(h_y, 120.0) < 4.0, "vivid yellow must recolor to green, got {px_yellow:?}");
+
+    assert_eq!(get_px(buf, w, 2, 28), [255, 255, 255, 255]);
+    assert_eq!(get_px(buf, w, 8, 28), [242, 244, 248, 255]);
+    assert_eq!(get_px(buf, w, 13, 28), [5, 5, 5, 255]);
+}
+
+#[test]
+fn suggest_recolor_targets_excludes_ribbons_sclera_highlights_and_respects_screen_sides() {
+    let model = make_synthetic_head_model();
+    let s = suggest_recolor_targets(&model);
+
+    assert!(s.hair.mesh_ids.contains(&"hair_front".to_string()));
+    assert!(s.hair.mesh_ids.contains(&"hair_hidden_alt".to_string()));
+    assert!(!s.hair.mesh_ids.contains(&"hair_ribbon".to_string()));
+
+    assert!(s.eye_left_screen.mesh_ids.contains(&"eye_iris_r".to_string()));
+    assert!(!s.eye_left_screen.mesh_ids.contains(&"eye_white_r".to_string()));
+    assert!(s.eye_right_screen.mesh_ids.contains(&"eye_iris_l".to_string()));
+    assert!(!s.eye_right_screen.mesh_ids.contains(&"eye_highlight_l".to_string()));
+
+    assert!(s.brows.mesh_ids.contains(&"brow_r".to_string()));
+    assert!(s.skin.mesh_ids.contains(&"skin_face".to_string()));
+    assert!(!s.skin.mesh_ids.contains(&"outfit_shirt".to_string()));
+}
+
+#[test]
+fn non_rest_pose_mesh_is_recolored_and_hidden_outfit_does_not_block_skin() {
+    let model = make_synthetic_head_model();
+    let w = 64u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    // hair_hidden_alt (x 16..31, y 0..15): blue
+    fill_rect_px(&mut rgba, w, 16, 0, 31, 15, [80, 140, 240, 255]);
+    // skin_face (x 16..39, y 32..55), with outfit_shirt overlapping x 28..39
+    fill_rect_px(&mut rgba, w, 16, 32, 39, 55, [245, 205, 180, 255]);
+
+    let mut hair_rule = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair_rule.target_mesh_ids = vec!["hair_hidden_alt".into()];
+    hair_rule.mode = RecolorMode::Colorize;
+    hair_rule.target_hue_deg = 0.0;
+    hair_rule.target_saturation = 0.75;
+
+    let mut skin_rule = RecolorRule::preset_defaults(RecolorPresetKind::Skin);
+    skin_rule.target_mesh_ids = vec!["skin_face".into()];
+    skin_rule.mode = RecolorMode::Colorize;
+    skin_rule.target_hue_deg = 180.0;
+    skin_rule.target_saturation = 0.5;
+    skin_rule.protect_shared_uv = true;
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+
+    // Outfit visible -> overlapping pixels protected
+    let proj_visible = empty_project(vec![hair_rule.clone(), skin_rule.clone()]);
+    let out_v = recolor_textures_rgba(&model, &proj_visible, &base);
+    let buf_v = &out_v[&0].2;
+
+    let alt_px = get_px(buf_v, w, 22, 8);
+    let (h_alt, _, _) = rgb_to_hsl(alt_px[0] as f32 / 255.0, alt_px[1] as f32 / 255.0, alt_px[2] as f32 / 255.0);
+    assert!(hue_dist(h_alt, 0.0) < 4.0, "non-rest-pose hair must be recolored, got {alt_px:?}");
+    assert_eq!(get_px(buf_v, w, 34, 42), [245, 205, 180, 255], "visible outfit must protect shared UV");
+
+    // Outfit hidden -> overlapping pixels become recolorable
+    let mut proj_hidden = empty_project(vec![hair_rule, skin_rule]);
+    proj_hidden.hidden_mesh_ids = vec!["outfit_shirt".into()];
+    let out_h = recolor_textures_rgba(&model, &proj_hidden, &base);
+    let buf_h = &out_h[&0].2;
+    let ov_px = get_px(buf_h, w, 34, 42);
+    let (h_ov, _, _) = rgb_to_hsl(ov_px[0] as f32 / 255.0, ov_px[1] as f32 / 255.0, ov_px[2] as f32 / 255.0);
+    assert!(hue_dist(h_ov, 180.0) < 4.0, "hidden outfit must not block skin UV, got {ov_px:?}");
+}
+
+#[test]
+fn last_rule_wins_without_double_shift_and_edge_expand_respects_protected_pixels() {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 64.0,
+        origin_y: 64.0,
+        width: 128.0,
+        height: 128.0,
+    };
+    let p_hair = add_part(&mut model, "PartHair", None);
+    let p_acc = add_part(&mut model, "PartAcc", None);
+    let u = |px: u32| px as f32 / 63.0;
+    // hair_main: x 10..20, y 10..20; custom_sub: x 14..20, y 10..20; protected_adj: x 21..25, y 10..20
+    add_uv_quad(&mut model, "hair_main", p_hair, 0, (-20.0, -20.0, 20.0, 20.0), (u(10), u(10), u(20), u(20)), vec![1.0]);
+    add_uv_quad(&mut model, "custom_sub", p_hair, 0, (0.0, -20.0, 20.0, 20.0), (u(14), u(10), u(20), u(20)), vec![1.0]);
+    add_uv_quad(&mut model, "protected_adj", p_acc, 0, (30.0, -20.0, 50.0, 20.0), (u(21), u(10), u(25), u(20)), vec![1.0]);
+
+    let w = 64u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    // Include 2px empty-owner border at x 8..9 (alpha 255) for dilation check
+    fill_rect_px(&mut rgba, w, 8, 10, 25, 20, [60, 120, 240, 255]);
+
+    let mut r_hair = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    r_hair.target_mesh_ids = vec!["hair_main".into()];
+    r_hair.mode = RecolorMode::Shift;
+    r_hair.hue_shift_deg = 90.0;
+    r_hair.edge_expand_px = 2;
+
+    let mut r_custom = RecolorRule::preset_defaults(RecolorPresetKind::Custom);
+    r_custom.target_mesh_ids = vec!["custom_sub".into()];
+    r_custom.mode = RecolorMode::Colorize;
+    r_custom.target_hue_deg = 12.0;
+    r_custom.target_saturation = 0.8;
+    r_custom.edge_expand_px = 0;
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+    let out = recolor_textures_rgba(&model, &empty_project(vec![r_hair, r_custom]), &base);
+    let buf = &out[&0].2;
+
+    let ov = get_px(buf, w, 17, 15);
+    let (h_ov, _, _) = rgb_to_hsl(ov[0] as f32 / 255.0, ov[1] as f32 / 255.0, ov[2] as f32 / 255.0);
+    assert!(hue_dist(h_ov, 12.0) < 4.0, "last rule must win cleanly without double shift, got h={h_ov}");
+
+    let expanded = get_px(buf, w, 9, 15);
+    assert_ne!(expanded, [60, 120, 240, 255], "edge_expand_px=2 must paint adjacent unowned pixel");
+
+    let prot = get_px(buf, w, 21, 15);
+    assert_eq!(prot, [60, 120, 240, 255], "edge_expand must never overwrite OWNER_PROTECTED pixel");
+}
+
+#[test]
+fn linked_brows_follow_hair_in_colorize_and_shift_modes_and_ignore_cycles() {
+    let model = make_synthetic_head_model();
+    let w = 64u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    // hair_front blue (~216 deg)
+    fill_rect_px(&mut rgba, w, 0, 0, 15, 15, [40, 115, 225, 255]);
+    // brow_r dark neutral gray + pure black lineart pixel
+    fill_rect_px(&mut rgba, w, 0, 32, 10, 47, [85, 85, 85, 255]);
+    fill_rect_px(&mut rgba, w, 11, 32, 15, 47, [5, 5, 5, 255]);
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+
+    // Case 1: COLORIZE parent + lightness_shift protection on pure black brow lineart
+    let mut hair_c = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair_c.target_mesh_ids = vec!["hair_front".into()];
+    hair_c.mode = RecolorMode::Colorize;
+    hair_c.target_hue_deg = 30.0;
+    hair_c.target_saturation = 0.7;
+
+    let mut brow_c = RecolorRule::preset_defaults(RecolorPresetKind::Brows);
+    brow_c.target_mesh_ids = vec!["brow_r".into()];
+    brow_c.linked_to_rule_id = Some("hair".into());
+    brow_c.lightness_shift = 0.25;
+
+    let out_c = recolor_textures_rgba(&model, &empty_project(vec![hair_c, brow_c]), &base);
+    let bpx = get_px(&out_c[&0].2, w, 5, 40);
+    let (h_b, _, _) = rgb_to_hsl(bpx[0] as f32 / 255.0, bpx[1] as f32 / 255.0, bpx[2] as f32 / 255.0);
+    assert!(hue_dist(h_b, 30.0) < 5.0, "linked brow must follow colorize hair hue 30, got {h_b}");
+    let line_px = get_px(&out_c[&0].2, w, 13, 40);
+    assert!(line_px[0] < 30 && line_px[1] < 30 && line_px[2] < 30, "pure black brow lineart must stay dark, got {line_px:?}");
+
+    // Case 2: SHIFT parent (216 + 120 = 336 deg)
+    let mut hair_s = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair_s.target_mesh_ids = vec!["hair_front".into()];
+    hair_s.mode = RecolorMode::Shift;
+    hair_s.hue_shift_deg = 120.0;
+
+    let mut brow_s = RecolorRule::preset_defaults(RecolorPresetKind::Brows);
+    brow_s.target_mesh_ids = vec!["brow_r".into()];
+    brow_s.linked_to_rule_id = Some("hair".into());
+
+    let out_s = recolor_textures_rgba(&model, &empty_project(vec![hair_s, brow_s]), &base);
+    let bpx_s = get_px(&out_s[&0].2, w, 5, 40);
+    let (h_bs, _, _) = rgb_to_hsl(bpx_s[0] as f32 / 255.0, bpx_s[1] as f32 / 255.0, bpx_s[2] as f32 / 255.0);
+    assert!(hue_dist(h_bs, 336.0) < 8.0, "linked brow must follow shifted dominant hair hue ~336, got {h_bs}");
+
+    // Case 3: cycle & dangling link must not panic or hang
+    let mut cyc_a = RecolorRule::preset_defaults(RecolorPresetKind::Custom);
+    cyc_a.id = "a".into();
+    cyc_a.target_mesh_ids = vec!["hair_front".into()];
+    cyc_a.linked_to_rule_id = Some("b".into());
+    let mut cyc_b = RecolorRule::preset_defaults(RecolorPresetKind::Custom);
+    cyc_b.id = "b".into();
+    cyc_b.target_mesh_ids = vec!["brow_r".into()];
+    cyc_b.linked_to_rule_id = Some("a".into());
+    let mut dangling = RecolorRule::preset_defaults(RecolorPresetKind::Skin);
+    dangling.linked_to_rule_id = Some("missing".into());
+    let _ = recolor_textures_rgba(&model, &empty_project(vec![cyc_a, cyc_b, dangling]), &base);
+}
+
+#[test]
+fn heterochromia_geometric_split_splits_single_combined_eye_mesh() {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 128.0,
+        origin_y: 128.0,
+        width: 256.0,
+        height: 256.0,
+    };
+    let p_head = add_part(&mut model, "PartHead", None);
+    let u = |px: u32| px as f32 / 63.0;
+    // Single combined iris mesh spanning x = -100..+100 across head_cx=0
+    add_uv_quad(&mut model, "eye_iris_combined", p_head, 0, (-100.0, -10.0, 100.0, 10.0), (u(0), u(0), u(63), u(20)), vec![1.0]);
+
+    let s = suggest_recolor_targets(&model);
+    assert_eq!(s.eye_left_screen.mesh_ids, vec!["eye_iris_combined".to_string()]);
+    assert_eq!(s.eye_left_screen.side_filter, Some(ScreenSide::LeftScreen));
+    assert_eq!(s.eye_right_screen.mesh_ids, vec!["eye_iris_combined".to_string()]);
+    assert_eq!(s.eye_right_screen.side_filter, Some(ScreenSide::RightScreen));
+
+    let w = 64u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    fill_rect_px(&mut rgba, w, 0, 0, 63, 20, [50, 120, 230, 255]);
+
+    let mut left_rule = RecolorRule::preset_defaults(RecolorPresetKind::EyeLeftScreen);
+    left_rule.target_mesh_ids = s.eye_left_screen.mesh_ids;
+    left_rule.side_filter = s.eye_left_screen.side_filter;
+    left_rule.mode = RecolorMode::Colorize;
+    left_rule.target_hue_deg = 0.0;
+    left_rule.target_saturation = 0.8;
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+    let out = recolor_textures_rgba(&model, &empty_project(vec![left_rule]), &base);
+    let buf = &out[&0].2;
+
+    let left_px = get_px(buf, w, 10, 10);
+    let (h_l, _, _) = rgb_to_hsl(left_px[0] as f32 / 255.0, left_px[1] as f32 / 255.0, left_px[2] as f32 / 255.0);
+    assert!(hue_dist(h_l, 0.0) < 4.0, "left screen side must turn red, got {left_px:?}");
+    assert_eq!(get_px(buf, w, 54, 10), [50, 120, 230, 255], "right screen side must stay blue");
+}
+
+#[test]
+fn recolor_cache_signature_ignores_custom_items_and_changes_on_hidden_or_rules() {
+    let mut p = empty_project(vec![RecolorRule::preset_defaults(RecolorPresetKind::Hair)]);
+    let sig_base = recolor_cache_signature(&p, Some(1024));
+
+    p.custom_items.push(costume_core::project::CostumeItem {
+        id: "shirt".into(),
+        name: "Shirt".into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: Default::default(),
+        attach_target: costume_core::project::AttachTarget::Body,
+        target_deformer_id: None,
+        mesh_preset: Default::default(),
+        draw_order_anchor: Default::default(),
+        opacity: 1.0,
+        blend_mode: Default::default(),
+        mirror_x: false,
+        follow_visibility_id: None,
+        invert_follow_visibility: false,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
+    });
+    assert_eq!(recolor_cache_signature(&p, Some(1024)), sig_base);
+
+    let mut p_hidden = p.clone();
+    p_hidden.hidden_mesh_ids.push("outfit_shirt".into());
+    assert_ne!(recolor_cache_signature(&p_hidden, Some(1024)), sig_base);
+
+    let mut p_rule = p.clone();
+    p_rule.recolor_rules[0].hue_shift_deg = 45.0;
+    assert_ne!(recolor_cache_signature(&p_rule, Some(1024)), sig_base);
+
+    assert_ne!(recolor_cache_signature(&p, None), sig_base);
+}

@@ -7,6 +7,7 @@ pub mod inspect;
 pub mod pipeline;
 pub mod project;
 pub mod psd;
+pub mod recolor;
 pub mod session;
 pub mod template;
 

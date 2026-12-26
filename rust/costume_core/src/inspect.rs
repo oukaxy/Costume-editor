@@ -72,6 +72,8 @@ pub struct ModelSummary {
     pub deformers: Vec<DeformerInfo>,
     pub parameters: Vec<ParamInfo>,
     pub resolved_anchors: HashMap<String, Option<usize>>,
+    #[serde(default)]
+    pub recolor_suggestions: crate::recolor::RecolorSuggestions,
 }
 
 pub fn summarize_model(model: &Model) -> ModelSummary {
@@ -352,6 +354,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         deformers,
         parameters,
         resolved_anchors,
+        recolor_suggestions: crate::recolor::suggest_recolor_targets(model),
     }
 }
 
