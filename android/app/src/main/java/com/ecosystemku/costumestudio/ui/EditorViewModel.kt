@@ -1578,9 +1578,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     .find { it.presetKind == RecolorPresetKind.BROWS }
                     ?.linkedToRuleId
                 if (linkedParentId != null) {
-                    unlinkDependentRules(proj.recolorRules, linkedParentId, sampledParent)
+                    proj.copy(recolorRules = unlinkDependentRules(proj.recolorRules, linkedParentId, sampledParent))
                 } else {
-                    proj.recolorRules
+                    proj
                 }
             }
         }
