@@ -16,7 +16,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material3.Button
@@ -34,6 +38,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -41,10 +46,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.delay
 import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.EarShapePreset
 import com.ecosystemku.costumestudio.model.HeadShapeAdjustments
@@ -255,6 +263,15 @@ fun HeadSwapSheet(
                             )
                         }
                     }
+                    HeadSwapPromptBox(
+                        sectionKey = "hair",
+                        slots = listOf(
+                            HeadSwapSlot.HAIR_BANGS to "Poni",
+                            HeadSwapSlot.HAIR_SIDE to "Samping",
+                            HeadSwapSlot.HAIR_BACK to "Belakang"
+                        ),
+                        tipText = "Lampirkan bersama Panduan Fokus Kepala (Latar Putih Polos), lalu ubah teks [...]."
+                    )
 
                     HorizontalDivider()
 
@@ -336,6 +353,14 @@ fun HeadSwapSheet(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    HeadSwapPromptBox(
+                        sectionKey = "ear",
+                        slots = listOf(
+                            HeadSwapSlot.EAR_LEFT_SCREEN to "Telinga Kiri",
+                            HeadSwapSlot.EAR_RIGHT_SCREEN to "Telinga Kanan"
+                        ),
+                        tipText = "Cukup generate 1 sisi lalu pakai Duplikat & Cermin di tab Item."
+                    )
 
                     HorizontalDivider()
 
@@ -389,6 +414,14 @@ fun HeadSwapSheet(
                         SwapActionButton("Alis Kiri Layar") { launchSlot(HeadSwapSlot.BROW_LEFT_SCREEN) }
                         SwapActionButton("Alis Kanan Layar") { launchSlot(HeadSwapSlot.BROW_RIGHT_SCREEN) }
                     }
+                    HeadSwapPromptBox(
+                        sectionKey = "brow",
+                        slots = listOf(
+                            HeadSwapSlot.BROW_LEFT_SCREEN to "Alis Kiri",
+                            HeadSwapSlot.BROW_RIGHT_SCREEN to "Alis Kanan"
+                        ),
+                        tipText = "Lampirkan bersama Panduan Fokus Kepala agar warna & ketebalan garis serasi."
+                    )
                 }
 
                 HorizontalDivider()
@@ -467,4 +500,149 @@ internal fun computeMaxBrowOffsetY(summary: ModelSummary?): Float {
         ?: summary?.canvas?.height?.times(0.25f)
         ?: 120f
     return (headHeight * 0.22f).coerceAtLeast(0.05f)
+}
+
+@Composable
+private fun HeadSwapPromptBox(
+    sectionKey: String,
+    slots: List<Pair<HeadSwapSlot, String>>,
+    tipText: String
+) {
+    val clipboard = LocalClipboardManager.current
+    var expanded by rememberSaveable(sectionKey) { mutableStateOf(false) }
+    var selectedSlotName by rememberSaveable(sectionKey) { mutableStateOf(slots.first().first.name) }
+    var copiedTick by remember(sectionKey) { mutableStateOf(0) }
+
+    val selectedSlot = slots.firstOrNull { it.first.name == selectedSlotName }?.first ?: slots.first().first
+    val promptText = remember(selectedSlot) { buildHeadSwapBasePrompt(selectedSlot) }
+
+    LaunchedEffect(copiedTick) {
+        if (copiedTick > 0) {
+            delay(1800L)
+            copiedTick = 0
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        TextButton(
+            onClick = { expanded = !expanded },
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp)
+        ) {
+            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("Prompt Generate AI", style = MaterialTheme.typography.labelMedium)
+            Icon(
+                if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+
+        if (expanded) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(10.dp)
+                ) {
+                    Text(
+                        tipText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        slots.forEach { (slot, label) ->
+                            FilterChip(
+                                selected = slot == selectedSlot,
+                                onClick = {
+                                    selectedSlotName = slot.name
+                                    copiedTick = 0
+                                },
+                                label = { Text(label, maxLines = 1, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            promptText,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(promptText))
+                            copiedTick += 1
+                        },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            if (copiedTick > 0) Icons.Default.Check else Icons.Default.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            if (copiedTick > 0) "Prompt Tersalin!" else "Salin Prompt ${selectedSlot.displayLabel}",
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun buildHeadSwapBasePrompt(slot: HeadSwapSlot): String {
+    val common = "Match the exact 2D anime Live2D art style, clean lineart, cel shading, head angle, " +
+        "and proportions of the attached head guide image. Draw ONLY this isolated part on a pure solid flat " +
+        "white background (#FFFFFF) with no cast shadow, no text, no watermark, and no cropping."
+    return when (slot) {
+        HeadSwapSlot.HAIR_BANGS ->
+            "Front bangs / fringe hair layer only for a 2D anime Live2D model: [style, e.g. wispy layered bangs, blunt hime bangs, parted left] " +
+                "in [hair color]. Align strictly to the forehead and hairline of the attached head guide while keeping eyes visible underneath. " +
+                "Do NOT draw face, eyes, ears, neck, side locks, or back hair. $common"
+        HeadSwapSlot.HAIR_SIDE ->
+            "Left and right side hair locks only framing the cheeks/temples for a 2D anime Live2D model: " +
+                "[style & length, e.g. cheek-length curved sidelocks, shoulder-length wavy strands] in [hair color]. " +
+                "Align strictly to the temples of the attached head guide. " +
+                "Do NOT draw face, eyes, ears, front bangs, neck, or back hair. $common"
+        HeadSwapSlot.HAIR_BACK ->
+            "Back hair mass only for a 2D anime Live2D model: " +
+                "[style & length, e.g. long straight hair, fluffy bob, twin tails] in [hair color]. " +
+                "Keep the full solid back silhouette behind where the head sits in the attached guide, filling the center cleanly where the head overlaps. " +
+                "Do NOT draw face, eyes, ears, front bangs, side locks, or clothes. $common"
+        HeadSwapSlot.EAR_LEFT_SCREEN ->
+            "Single isolated ear for the LEFT side of the character's head on screen: " +
+                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, cat ear] in [skin/fur color matching the attached guide]. " +
+                "The outer tip points LEFT and the straight inner attachment edge faces the RIGHT edge with generous padding so it attaches seamlessly. " +
+                "Do NOT draw the head, face, hair, earrings, or the other ear. $common"
+        HeadSwapSlot.EAR_RIGHT_SCREEN ->
+            "Single isolated ear for the RIGHT side of the character's head on screen: " +
+                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, cat ear] in [skin/fur color matching the attached guide]. " +
+                "The outer tip points RIGHT and the straight inner attachment edge faces the LEFT edge with generous padding so it attaches seamlessly. " +
+                "Do NOT draw the head, face, hair, earrings, or the other ear. $common"
+        HeadSwapSlot.BROW_LEFT_SCREEN ->
+            "Single isolated eyebrow for the LEFT side of the screen: " +
+                "[shape & thickness, e.g. thin arched brow, thick straight brow, sharp serious brow] in [brow/hair color], " +
+                "matching the brow width, angle, and lineart weight of the attached head guide. " +
+                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. $common"
+        HeadSwapSlot.BROW_RIGHT_SCREEN ->
+            "Single isolated eyebrow for the RIGHT side of the screen: " +
+                "[shape & thickness, e.g. thin arched brow, thick straight brow, sharp serious brow] in [brow/hair color], " +
+                "matching the brow width, angle, and lineart weight of the attached head guide. " +
+                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. $common"
+    }
 }

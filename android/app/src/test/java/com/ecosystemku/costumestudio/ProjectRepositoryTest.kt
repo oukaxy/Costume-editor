@@ -1899,6 +1899,26 @@ class ProjectRepositoryTest {
         assertEquals("Tinggi Alis: +0.05", com.ecosystemku.costumestudio.ui.formatBrowOffsetLabel(0.05f, maxNorm))
         assertEquals("Tinggi Alis: +12", com.ecosystemku.costumestudio.ui.formatBrowOffsetLabel(12f, 60f))
     }
+
+    @Test
+    fun headSwapBasePromptsCoverAllSlotsWithMatchingEarOrientation() {
+        com.ecosystemku.costumestudio.ui.HeadSwapSlot.entries.forEach { slot ->
+            val prompt = com.ecosystemku.costumestudio.ui.buildHeadSwapBasePrompt(slot)
+            assertTrue("Prompt for $slot must not be blank", prompt.isNotBlank())
+            assertTrue("Prompt for $slot should specify background", prompt.contains("#FFFFFF"))
+        }
+        val earLeft = com.ecosystemku.costumestudio.ui.buildHeadSwapBasePrompt(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.EAR_LEFT_SCREEN
+        )
+        assertTrue(earLeft.contains("points LEFT"))
+        assertTrue(earLeft.contains("RIGHT edge"))
+
+        val earRight = com.ecosystemku.costumestudio.ui.buildHeadSwapBasePrompt(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.EAR_RIGHT_SCREEN
+        )
+        assertTrue(earRight.contains("points RIGHT"))
+        assertTrue(earRight.contains("LEFT edge"))
+    }
 }
 
 
