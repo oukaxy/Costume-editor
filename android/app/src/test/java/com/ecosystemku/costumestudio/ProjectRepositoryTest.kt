@@ -1567,6 +1567,68 @@ class ProjectRepositoryTest {
 
         assertEquals(null, com.ecosystemku.costumestudio.core.RecolorRgbaDecoder.parse(buf.array().copyOf(12)))
     }
+
+    @Test
+    fun unlinkDependentRulesDetachesBrowsWhenHairDisabledOrRemoved() {
+        val hair = com.ecosystemku.costumestudio.model.RecolorRule(
+            id = "hair",
+            label = "Rambut",
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.HAIR
+        )
+        val brows = com.ecosystemku.costumestudio.model.RecolorRule(
+            id = "brows",
+            label = "Alis",
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.BROWS,
+            linkedToRuleId = "hair"
+        )
+        val skin = com.ecosystemku.costumestudio.model.RecolorRule(
+            id = "skin",
+            label = "Kulit",
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.SKIN,
+            linkedToRuleId = "other"
+        )
+        val updated = com.ecosystemku.costumestudio.ui.unlinkDependentRules(
+            listOf(hair, brows, skin),
+            "hair"
+        )
+        assertEquals(null, updated.find { it.id == "brows" }!!.linkedToRuleId)
+        assertEquals("other", updated.find { it.id == "skin" }!!.linkedToRuleId)
+    }
+
+    @Test
+    fun buildPresetRuleUsesSuggestionsAndDefaultHslRanges() {
+        val suggestions = com.ecosystemku.costumestudio.model.RecolorSuggestions(
+            hair = com.ecosystemku.costumestudio.model.RecolorTargetSuggestion(meshIds = listOf("hair_a")),
+            eyeLeftScreen = com.ecosystemku.costumestudio.model.RecolorTargetSuggestion(
+                meshIds = listOf("eye_both"),
+                sideFilter = com.ecosystemku.costumestudio.model.ScreenSide.LEFT_SCREEN
+            ),
+            brows = com.ecosystemku.costumestudio.model.RecolorTargetSuggestion(meshIds = listOf("brow_a")),
+            skin = com.ecosystemku.costumestudio.model.RecolorTargetSuggestion(meshIds = listOf("skin_a"))
+        )
+        val hair = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
+            com.ecosystemku.costumestudio.model.RecolorPresetKind.HAIR, suggestions
+        )
+        assertEquals(0.94f, hair.maxLightness, 0.0001f)
+        assertEquals(listOf("hair_a"), hair.targetMeshIds)
+
+        val eyeL = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
+            com.ecosystemku.costumestudio.model.RecolorPresetKind.EYE_LEFT_SCREEN, suggestions
+        )
+        assertEquals(0.92f, eyeL.maxLightness, 0.0001f)
+        assertEquals(com.ecosystemku.costumestudio.model.ScreenSide.LEFT_SCREEN, eyeL.sideFilter)
+
+        val brows = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
+            com.ecosystemku.costumestudio.model.RecolorPresetKind.BROWS, suggestions
+        )
+        assertEquals(com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE, brows.mode)
+        assertEquals(0.95f, brows.maxLightness, 0.0001f)
+
+        val skin = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
+            com.ecosystemku.costumestudio.model.RecolorPresetKind.SKIN, suggestions
+        )
+        assertEquals(0.97f, skin.maxLightness, 0.0001f)
+    }
 }
 
 

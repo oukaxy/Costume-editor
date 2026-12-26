@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ecosystemku.costumestudio.gl.Live2DPreviewRenderer
 import com.ecosystemku.costumestudio.gl.Live2DPreviewView
+import com.ecosystemku.costumestudio.ui.tabs.ColorTab
 import com.ecosystemku.costumestudio.ui.tabs.ItemTab
 import com.ecosystemku.costumestudio.ui.tabs.MotionTestTab
 import com.ecosystemku.costumestudio.ui.tabs.PartTab
@@ -293,17 +294,22 @@ fun EditorScreen(
                         Tab(
                             selected = selectedTab == 0,
                             onClick = { selectedTab = 0 },
-                            text = { Text("Item (${project.customItems.size})") }
+                            text = { Text("Item (${project.customItems.size})", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         )
                         Tab(
                             selected = selectedTab == 1,
                             onClick = { selectedTab = 1 },
-                            text = { Text("Bagian Asli") }
+                            text = { Text("Warna", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         )
                         Tab(
                             selected = selectedTab == 2,
                             onClick = { selectedTab = 2 },
-                            text = { Text("Tes Gerak") }
+                            text = { Text("Bagian", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
+                        )
+                        Tab(
+                            selected = selectedTab == 3,
+                            onClick = { selectedTab = 3 },
+                            text = { Text("Gerak", maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis) }
                         )
                     }
 
@@ -340,7 +346,21 @@ fun EditorScreen(
                             onSetOpacityLive = viewModel::setItemOpacityLive,
                             onSetPivot = viewModel::setItemPivotPreservingPosition
                         )
-                        1 -> PartTab(
+                        1 -> ColorTab(
+                            project = project,
+                            summary = summary,
+                            onUpsertPreset = viewModel::upsertRecolorPreset,
+                            onAddCustomRule = viewModel::addCustomRecolorRule,
+                            onToggleEnabled = viewModel::toggleRecolorRuleEnabled,
+                            onResetRule = viewModel::resetRecolorRule,
+                            onRemoveRule = viewModel::removeRecolorRule,
+                            onUpdateRuleLive = viewModel::updateRecolorRuleLive,
+                            onCommitGesture = viewModel::commitRecolorGesture,
+                            onUpdateRuleImmediate = viewModel::updateRecolorRuleImmediate,
+                            onToggleSplitEyes = viewModel::toggleSplitEyesHeterochromia,
+                            onToggleBrowsFollowHair = viewModel::toggleBrowsFollowHair
+                        )
+                        2 -> PartTab(
                             parts = summary?.parts.orEmpty(),
                             meshes = summary?.meshes.orEmpty(),
                             hiddenPartIds = project.hiddenPartIds,
@@ -349,7 +369,7 @@ fun EditorScreen(
                             onToggleMesh = viewModel::toggleMeshHidden,
                             onQuickHideClothes = viewModel::toggleQuickHideOldClothes
                         )
-                        2 -> MotionTestTab(
+                        3 -> MotionTestTab(
                             parameters = summary?.parameters.orEmpty(),
                             paramValues = state.paramValues,
                             motions = state.availableMotions,

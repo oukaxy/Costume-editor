@@ -31,6 +31,10 @@ import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.PartInfo
 import com.ecosystemku.costumestudio.model.PsdLayerInfo
+import com.ecosystemku.costumestudio.model.RecolorMode
+import com.ecosystemku.costumestudio.model.RecolorPresetKind
+import com.ecosystemku.costumestudio.model.RecolorRule
+import com.ecosystemku.costumestudio.model.RecolorSuggestions
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -125,6 +129,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var gestureUndoSnapshot: CostumeProject? = null
     private var gestureModified: Boolean = false
     private var preferredGuideAPose: Boolean = false
+
+    @Volatile
+    private var baseTextureCount: Int = 0
+    private var recolorSyncJob: Job? = null
+    @Volatile
+    private var pendingRecolorProject: CostumeProject? = null
+    private var recolorUndoSnapshot: CostumeProject? = null
+    private var recolorModified: Boolean = false
 
     val previewRenderer = Live2DPreviewRenderer { dt ->
         val h = sessionHandle
@@ -238,6 +250,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 }
                 val baseTex = CostumeCoreBridge.getBaseTexturePaths(handle)
                 val customAtlas = CostumeCoreBridge.getCustomAtlasPages(handle)
+                baseTextureCount = baseTex.size
                 val builtInMotions = RemBuiltInMotions.loadFromAssets(getApplication<Application>().assets)
                 val motions = if (RemBuiltInMotions.matchesModel(builtInMotions, summary.parameters)) {
                     builtInMotions
@@ -245,6 +258,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     MotionClipLoader.loadFromModelDir(File(project.baseModelDir))
                 }
                 previewRenderer.setBaseTextures(baseTex)
+                syncRecoloredBaseTextures(handle, baseTex.size)
                 previewRenderer.setCustomAtlasPages(customAtlas)
                 Result.success(Triple(handle, summary, motions))
             }
@@ -291,9 +305,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun closeEditor() {
         applyJob?.cancel()
         throttledSyncJob?.cancel()
+        recolorSyncJob?.cancel()
         pendingSyncProject = null
+        pendingRecolorProject = null
         gestureUndoSnapshot = null
         gestureModified = false
+        recolorUndoSnapshot = null
+        recolorModified = false
+        baseTextureCount = 0
         undoStack.clear()
         redoStack.clear()
         previewPlaying = false
@@ -1261,7 +1280,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     ) {
         val version = projectVersion.incrementAndGet()
         pendingSyncProject = null
+        pendingRecolorProject = null
         throttledSyncJob?.cancel()
+        recolorSyncJob?.cancel()
         _uiState.update { state ->
             val validSelected = if (keepValidSelection && state.selectedItemId != null) {
                 if (project.customItems.any { it.id == state.selectedItemId }) state.selectedItemId else null
@@ -1283,8 +1304,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (!isActive || version != projectVersion.get()) return@launch
             val h = sessionHandle
             if (h != 0L) {
-                CostumeCoreBridge.updateProjectOnSession(h, saved).onSuccess {
+                CostumeCoreBridge.updateProjectOnSession(h, saved, previewMaxSide = 0).onSuccess {
                     if (isActive && version == projectVersion.get()) {
+                        syncRecoloredBaseTextures(h, baseTextureCount)
                         previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
                     }
                 }.onFailure { err ->
@@ -1296,6 +1318,227 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             if (isActive && version == projectVersion.get()) {
                 _uiState.update { it.copy(activeProject = saved) }
             }
+        }
+    }
+
+    private fun syncRecoloredBaseTextures(handle: Long, count: Int) {
+        if (count <= 0) return
+        val frames = buildMap<Int, com.ecosystemku.costumestudio.core.RecolorTextureFrame?> {
+            for (slot in 0 until count) {
+                put(slot, CostumeCoreBridge.getRecoloredBaseTextureRgba(handle, slot))
+            }
+        }
+        previewRenderer.setRecoloredBaseTextures(frames)
+    }
+
+    fun upsertRecolorPreset(kind: RecolorPresetKind) {
+        val suggestions = _uiState.value.modelSummary?.recolorSuggestions ?: RecolorSuggestions()
+        mutateProject { proj ->
+            val existing = proj.recolorRules.find { it.presetKind == kind }
+            if (existing != null) {
+                proj.copy(recolorRules = proj.recolorRules.map {
+                    if (it.id == existing.id) it.copy(enabled = true) else it
+                })
+            } else {
+                proj.copy(recolorRules = proj.recolorRules + buildPresetRecolorRule(kind, suggestions))
+            }
+        }
+    }
+
+    fun addCustomRecolorRule() {
+        val suggestions = _uiState.value.modelSummary?.recolorSuggestions ?: RecolorSuggestions()
+        val id = "custom_${UUID.randomUUID().toString().take(6)}"
+        mutateProject { proj ->
+            val idx = proj.recolorRules.count { it.presetKind == RecolorPresetKind.CUSTOM } + 1
+            val rule = buildPresetRecolorRule(
+                kind = RecolorPresetKind.CUSTOM,
+                suggestions = suggestions,
+                idOverride = id,
+                labelOverride = "Kustom $idx"
+            )
+            proj.copy(recolorRules = proj.recolorRules + rule)
+        }
+    }
+
+    fun toggleRecolorRuleEnabled(ruleId: String) {
+        mutateProject { proj ->
+            val target = proj.recolorRules.find { it.id == ruleId } ?: return@mutateProject proj
+            val nextEnabled = !target.enabled
+            val toggled = proj.recolorRules.map {
+                if (it.id == ruleId) it.copy(enabled = nextEnabled) else it
+            }
+            val cleaned = if (!nextEnabled) unlinkDependentRules(toggled, ruleId) else toggled
+            proj.copy(recolorRules = cleaned)
+        }
+    }
+
+    fun resetRecolorRule(ruleId: String) {
+        val suggestions = _uiState.value.modelSummary?.recolorSuggestions ?: RecolorSuggestions()
+        mutateProject { proj ->
+            val updated = proj.recolorRules.map { rule ->
+                if (rule.id != ruleId) {
+                    rule
+                } else {
+                    val defaults = buildPresetRecolorRule(rule.presetKind, suggestions, rule.id, rule.label)
+                    defaults.copy(
+                        targetPartIds = rule.targetPartIds,
+                        targetMeshIds = rule.targetMeshIds,
+                        excludedMeshIds = rule.excludedMeshIds,
+                        sideFilter = rule.sideFilter,
+                        enabled = rule.enabled,
+                        linkedToRuleId = null
+                    )
+                }
+            }
+            proj.copy(recolorRules = updated)
+        }
+    }
+
+    fun removeRecolorRule(ruleId: String) {
+        mutateProject { proj ->
+            val remaining = proj.recolorRules.filterNot { it.id == ruleId }
+            val cleaned = unlinkDependentRules(remaining, ruleId)
+            proj.copy(recolorRules = cleaned)
+        }
+    }
+
+    fun updateRecolorRuleImmediate(ruleId: String, transform: (RecolorRule) -> RecolorRule) {
+        mutateProject { proj ->
+            proj.copy(recolorRules = proj.recolorRules.map {
+                if (it.id == ruleId) transform(it) else it
+            })
+        }
+    }
+
+    fun updateRecolorRuleLive(ruleId: String, transform: (RecolorRule) -> RecolorRule) {
+        val current = _uiState.value.activeProject ?: return
+        val next = current.copy(recolorRules = current.recolorRules.map {
+            if (it.id == ruleId) transform(it) else it
+        })
+        if (next == current) return
+        if (recolorUndoSnapshot == null) {
+            recolorUndoSnapshot = current
+            recolorModified = false
+        }
+        recolorModified = true
+        projectVersion.incrementAndGet()
+        pendingRecolorProject = next
+        _uiState.update { it.copy(activeProject = next) }
+        if (recolorSyncJob?.isActive == true) return
+        recolorSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(90L)
+            while (isActive) {
+                val p = pendingRecolorProject ?: break
+                pendingRecolorProject = null
+                val h = sessionHandle
+                val runVersion = projectVersion.get()
+                if (h != 0L) {
+                    CostumeCoreBridge.updateProjectOnSession(h, p, previewMaxSide = 1024).onSuccess {
+                        if (isActive && runVersion == projectVersion.get()) {
+                            syncRecoloredBaseTextures(h, baseTextureCount)
+                        }
+                    }
+                }
+                if (pendingRecolorProject != null) {
+                    delay(90L)
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
+    fun commitRecolorGesture() {
+        val snapshot = recolorUndoSnapshot
+        val modified = recolorModified
+        recolorUndoSnapshot = null
+        recolorModified = false
+        val current = _uiState.value.activeProject ?: return
+        if (modified && snapshot != null && snapshot != current) {
+            undoStack.addLast(snapshot)
+            if (undoStack.size > 30) undoStack.removeFirst()
+            redoStack.clear()
+        }
+        applyProjectUpdate(current, debounceMs = 0L)
+    }
+
+    fun toggleSplitEyesHeterochromia() {
+        val suggestions = _uiState.value.modelSummary?.recolorSuggestions ?: RecolorSuggestions()
+        mutateProject { proj ->
+            val hasSplit = proj.recolorRules.any {
+                it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN ||
+                    it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN
+            }
+            if (hasSplit) {
+                val src = proj.recolorRules.find { it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN }
+                    ?: proj.recolorRules.find { it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN }
+                val base = buildPresetRecolorRule(RecolorPresetKind.EYES_BOTH, suggestions)
+                val merged = if (src != null) {
+                    base.copy(
+                        enabled = src.enabled,
+                        mode = src.mode,
+                        hueShiftDeg = src.hueShiftDeg,
+                        targetHueDeg = src.targetHueDeg,
+                        targetSaturation = src.targetSaturation,
+                        saturationScale = src.saturationScale,
+                        lightnessShift = src.lightnessShift
+                    )
+                } else {
+                    base
+                }
+                val filtered = proj.recolorRules.filterNot {
+                    it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN ||
+                        it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN ||
+                        it.presetKind == RecolorPresetKind.EYES_BOTH
+                }
+                proj.copy(recolorRules = filtered + merged)
+            } else {
+                val src = proj.recolorRules.find { it.presetKind == RecolorPresetKind.EYES_BOTH }
+                val leftBase = buildPresetRecolorRule(RecolorPresetKind.EYE_LEFT_SCREEN, suggestions)
+                val rightBase = buildPresetRecolorRule(RecolorPresetKind.EYE_RIGHT_SCREEN, suggestions)
+                val leftRule = if (src != null) {
+                    leftBase.copy(
+                        enabled = src.enabled,
+                        mode = src.mode,
+                        hueShiftDeg = src.hueShiftDeg,
+                        targetHueDeg = src.targetHueDeg,
+                        targetSaturation = src.targetSaturation,
+                        saturationScale = src.saturationScale,
+                        lightnessShift = src.lightnessShift
+                    )
+                } else {
+                    leftBase
+                }
+                val rightRule = if (src != null) {
+                    rightBase.copy(
+                        enabled = src.enabled,
+                        mode = src.mode,
+                        hueShiftDeg = src.hueShiftDeg,
+                        targetHueDeg = src.targetHueDeg,
+                        targetSaturation = src.targetSaturation,
+                        saturationScale = src.saturationScale,
+                        lightnessShift = src.lightnessShift
+                    )
+                } else {
+                    rightBase
+                }
+                val filtered = proj.recolorRules.filterNot { it.presetKind == RecolorPresetKind.EYES_BOTH }
+                proj.copy(recolorRules = filtered + leftRule + rightRule)
+            }
+        }
+    }
+
+    fun toggleBrowsFollowHair(enabled: Boolean) {
+        mutateProject { proj ->
+            val hairId = proj.recolorRules.find { it.presetKind == RecolorPresetKind.HAIR && it.enabled }?.id
+            val targetLink = if (enabled) hairId else null
+            proj.copy(recolorRules = proj.recolorRules.map { rule ->
+                if (rule.presetKind == RecolorPresetKind.BROWS) {
+                    rule.copy(linkedToRuleId = targetLink)
+                } else {
+                    rule
+                }
+            })
         }
     }
 
@@ -2264,5 +2507,112 @@ internal fun computeAutoFitTransform(
         rotationDeg = currentRotationDeg
     )
 }
+
+internal fun unlinkDependentRules(
+    rules: List<RecolorRule>,
+    removedOrDisabledId: String
+): List<RecolorRule> = rules.map { rule ->
+    if (rule.linkedToRuleId == removedOrDisabledId) {
+        rule.copy(linkedToRuleId = null)
+    } else {
+        rule
+    }
+}
+
+internal fun buildPresetRecolorRule(
+    kind: RecolorPresetKind,
+    suggestions: RecolorSuggestions,
+    idOverride: String? = null,
+    labelOverride: String? = null
+): RecolorRule {
+    val defaultId: String
+    val defaultLabel: String
+    val mode: RecolorMode
+    val minSat: Float
+    val minLight: Float
+    val maxLight: Float
+    val suggestion = when (kind) {
+        RecolorPresetKind.HAIR -> {
+            defaultId = "hair"
+            defaultLabel = "Rambut"
+            mode = RecolorMode.SHIFT
+            minSat = 0.05f
+            minLight = 0.08f
+            maxLight = 0.94f
+            suggestions.hair
+        }
+        RecolorPresetKind.EYES_BOTH -> {
+            defaultId = "eyes_both"
+            defaultLabel = "Mata"
+            mode = RecolorMode.SHIFT
+            minSat = 0.14f
+            minLight = 0.06f
+            maxLight = 0.92f
+            suggestions.eyesBoth
+        }
+        RecolorPresetKind.EYE_LEFT_SCREEN -> {
+            defaultId = "eye_left_screen"
+            defaultLabel = "Mata Kiri Layar"
+            mode = RecolorMode.SHIFT
+            minSat = 0.14f
+            minLight = 0.06f
+            maxLight = 0.92f
+            suggestions.eyeLeftScreen
+        }
+        RecolorPresetKind.EYE_RIGHT_SCREEN -> {
+            defaultId = "eye_right_screen"
+            defaultLabel = "Mata Kanan Layar"
+            mode = RecolorMode.SHIFT
+            minSat = 0.14f
+            minLight = 0.06f
+            maxLight = 0.92f
+            suggestions.eyeRightScreen
+        }
+        RecolorPresetKind.BROWS -> {
+            defaultId = "brows"
+            defaultLabel = "Alis"
+            mode = RecolorMode.COLORIZE
+            minSat = 0.0f
+            minLight = 0.0f
+            maxLight = 0.95f
+            suggestions.brows
+        }
+        RecolorPresetKind.SKIN -> {
+            defaultId = "skin"
+            defaultLabel = "Kulit"
+            mode = RecolorMode.SHIFT
+            minSat = 0.04f
+            minLight = 0.12f
+            maxLight = 0.97f
+            suggestions.skin
+        }
+        RecolorPresetKind.CUSTOM -> {
+            defaultId = "custom"
+            defaultLabel = "Kustom"
+            mode = RecolorMode.SHIFT
+            minSat = 0.0f
+            minLight = 0.0f
+            maxLight = 1.0f
+            null
+        }
+    }
+    return RecolorRule(
+        id = idOverride ?: defaultId,
+        label = labelOverride ?: defaultLabel,
+        presetKind = kind,
+        enabled = true,
+        targetPartIds = suggestion?.partIds.orEmpty(),
+        targetMeshIds = suggestion?.meshIds.orEmpty(),
+        excludedMeshIds = emptyList(),
+        sideFilter = suggestion?.sideFilter,
+        mode = mode,
+        minSaturation = minSat,
+        minLightness = minLight,
+        maxLightness = maxLight,
+        edgeExpandPx = 1,
+        protectSharedUv = true
+    )
+}
+
 
 
