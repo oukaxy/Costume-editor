@@ -303,7 +303,7 @@ impl RecolorRule {
                 0.06,
                 0.92,
             ),
-            RecolorPresetKind::Brows => ("brows", "Alis", RecolorMode::Colorize, 0.0, 0.0, 0.95),
+            RecolorPresetKind::Brows => ("brows", "Alis", RecolorMode::Shift, 0.0, 0.0, 0.95),
             RecolorPresetKind::Skin => ("skin", "Kulit", RecolorMode::Shift, 0.04, 0.12, 0.97),
             RecolorPresetKind::Custom => ("custom", "Kustom", RecolorMode::Shift, 0.0, 0.0, 1.0),
         };

@@ -4,6 +4,7 @@ import com.ecosystemku.costumestudio.core.FramePacketDecoder
 import com.ecosystemku.costumestudio.data.ProjectRepository
 import com.ecosystemku.costumestudio.model.AttachTarget
 import com.ecosystemku.costumestudio.model.CostumeItem
+import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ItemTransform
@@ -19,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -1573,7 +1575,10 @@ class ProjectRepositoryTest {
         val hair = com.ecosystemku.costumestudio.model.RecolorRule(
             id = "hair",
             label = "Rambut",
-            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.HAIR
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.HAIR,
+            mode = com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE,
+            targetHueDeg = 35f,
+            targetSaturation = 0.72f
         )
         val brows = com.ecosystemku.costumestudio.model.RecolorRule(
             id = "brows",
@@ -1587,12 +1592,29 @@ class ProjectRepositoryTest {
             presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.SKIN,
             linkedToRuleId = "other"
         )
-        val updated = com.ecosystemku.costumestudio.ui.unlinkDependentRules(
+        val updatedColorize = com.ecosystemku.costumestudio.ui.unlinkDependentRules(
             listOf(hair, brows, skin),
             "hair"
         )
-        assertEquals(null, updated.find { it.id == "brows" }!!.linkedToRuleId)
-        assertEquals("other", updated.find { it.id == "skin" }!!.linkedToRuleId)
+        val detachedC = updatedColorize.find { it.id == "brows" }!!
+        assertNull(detachedC.linkedToRuleId)
+        assertEquals(com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE, detachedC.mode)
+        assertEquals(35f, detachedC.targetHueDeg, 0.001f)
+        assertEquals(0.72f, detachedC.targetSaturation, 0.001f)
+        assertEquals("other", updatedColorize.find { it.id == "skin" }!!.linkedToRuleId)
+
+        // SHIFT parent preserves sampled dominant HSL on unlink
+        val hairShift = hair.copy(mode = com.ecosystemku.costumestudio.model.RecolorMode.SHIFT, hueShiftDeg = 120f)
+        val updatedShift = com.ecosystemku.costumestudio.ui.unlinkDependentRules(
+            listOf(hairShift, brows),
+            "hair",
+            sampledParentHsl = com.ecosystemku.costumestudio.core.DominantHsl(336f, 0.65f, 0.48f)
+        )
+        val detachedS = updatedShift.find { it.id == "brows" }!!
+        assertNull(detachedS.linkedToRuleId)
+        assertEquals(com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE, detachedS.mode)
+        assertEquals(336f, detachedS.targetHueDeg, 0.001f)
+        assertEquals(0.65f, detachedS.targetSaturation, 0.001f)
     }
 
     @Test
@@ -1621,13 +1643,83 @@ class ProjectRepositoryTest {
         val brows = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
             com.ecosystemku.costumestudio.model.RecolorPresetKind.BROWS, suggestions
         )
-        assertEquals(com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE, brows.mode)
+        assertEquals(com.ecosystemku.costumestudio.model.RecolorMode.SHIFT, brows.mode)
         assertEquals(0.95f, brows.maxLightness, 0.0001f)
 
         val skin = com.ecosystemku.costumestudio.ui.buildPresetRecolorRule(
             com.ecosystemku.costumestudio.model.RecolorPresetKind.SKIN, suggestions
         )
         assertEquals(0.97f, skin.maxLightness, 0.0001f)
+    }
+
+    @Test
+    fun targetMeshPickerReflectsAncestorPartsAndAvoidsSpuriousExclusions() {
+        val checkedUnderPart = com.ecosystemku.costumestudio.ui.tabs.computeEffectiveMeshChecked(
+            meshId = "m1", inSelectedPart = true, selectedMeshes = emptySet(), excludedMeshes = emptySet()
+        )
+        assertTrue(checkedUnderPart)
+
+        // Unchecking a mesh NOT under any selected part must NOT blacklist it
+        val (sel1, exc1) = com.ecosystemku.costumestudio.ui.tabs.toggleTargetMeshSelection(
+            meshId = "m2", inSelectedPart = false, turnOn = false, selectedMeshes = setOf("m2"), excludedMeshes = emptySet()
+        )
+        assertTrue(sel1.isEmpty())
+        assertTrue(exc1.isEmpty())
+
+        // Unchecking a mesh under a selected part adds it to excludedMeshes
+        val (sel2, exc2) = com.ecosystemku.costumestudio.ui.tabs.toggleTargetMeshSelection(
+            meshId = "m1", inSelectedPart = true, turnOn = false, selectedMeshes = emptySet(), excludedMeshes = emptySet()
+        )
+        assertTrue(sel2.isEmpty())
+        assertEquals(setOf("m1"), exc2)
+
+        // Re-checking removes it from excludedMeshes without duplicating in selectedMeshes
+        val (sel3, exc3) = com.ecosystemku.costumestudio.ui.tabs.toggleTargetMeshSelection(
+            meshId = "m1", inSelectedPart = true, turnOn = true, selectedMeshes = sel2, excludedMeshes = exc2
+        )
+        assertTrue(sel3.isEmpty())
+        assertTrue(exc3.isEmpty())
+    }
+
+    @Test
+    fun toggleSplitEyesPreservesManualTargetsAndFilters() {
+        val manualBoth = com.ecosystemku.costumestudio.model.RecolorRule(
+            id = "eyes_both",
+            label = "Mata",
+            presetKind = com.ecosystemku.costumestudio.model.RecolorPresetKind.EYES_BOTH,
+            targetMeshIds = listOf("custom_iris"),
+            minSaturation = 0.25f,
+            maxLightness = 0.88f,
+            edgeExpandPx = 2,
+            protectSharedUv = false,
+            mode = com.ecosystemku.costumestudio.model.RecolorMode.COLORIZE,
+            targetHueDeg = 140f,
+            targetSaturation = 0.7f
+        )
+        val split = com.ecosystemku.costumestudio.ui.toggleSplitEyesRules(
+            listOf(manualBoth),
+            com.ecosystemku.costumestudio.model.RecolorSuggestions()
+        )
+        val left = split.find { it.presetKind == com.ecosystemku.costumestudio.model.RecolorPresetKind.EYE_LEFT_SCREEN }!!
+        val right = split.find { it.presetKind == com.ecosystemku.costumestudio.model.RecolorPresetKind.EYE_RIGHT_SCREEN }!!
+        assertEquals(listOf("custom_iris"), left.targetMeshIds)
+        assertEquals(com.ecosystemku.costumestudio.model.ScreenSide.LEFT_SCREEN, left.sideFilter)
+        assertEquals(0.25f, left.minSaturation, 0.0001f)
+        assertEquals(0.88f, left.maxLightness, 0.0001f)
+        assertEquals(2, left.edgeExpandPx)
+        assertFalse(left.protectSharedUv)
+        assertEquals(com.ecosystemku.costumestudio.model.ScreenSide.RIGHT_SCREEN, right.sideFilter)
+
+        val merged = com.ecosystemku.costumestudio.ui.toggleSplitEyesRules(
+            listOf(
+                left.copy(targetMeshIds = listOf("iris_r")),
+                right.copy(targetMeshIds = listOf("iris_l"))
+            ),
+            com.ecosystemku.costumestudio.model.RecolorSuggestions()
+        )
+        val both = merged.single()
+        assertEquals(listOf("iris_r", "iris_l"), both.targetMeshIds)
+        assertNull(both.sideFilter)
     }
 }
 

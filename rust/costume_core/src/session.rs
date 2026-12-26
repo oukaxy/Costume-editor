@@ -53,7 +53,9 @@ pub struct PreviewSession {
     base_rgba_full_cache: HashMap<usize, (u32, u32, Vec<u8>)>,
     base_rgba_proxy_cache: HashMap<(usize, u32), (u32, u32, Vec<u8>)>,
     recolored_base_cache: HashMap<usize, (u32, u32, Vec<u8>)>,
+    last_rule_dominant_hsl: HashMap<String, (f32, f32, f32)>,
     last_recolor_sig: Option<u64>,
+    last_geometry_sig: Option<u64>,
     last_recolor_project: Option<CostumeProject>,
     puppet: Puppet,
     param_index: HashMap<String, usize>,
@@ -120,7 +122,9 @@ impl PreviewSession {
             base_rgba_full_cache: HashMap::new(),
             base_rgba_proxy_cache: HashMap::new(),
             recolored_base_cache: HashMap::new(),
+            last_rule_dominant_hsl: HashMap::new(),
             last_recolor_sig: None,
+            last_geometry_sig: None,
             last_recolor_project: None,
             puppet,
             param_index,
@@ -153,15 +157,18 @@ impl PreviewSession {
         self.recolored_base_cache.get(&slot)
     }
 
+    pub fn last_rule_dominant_hsl(&self, rule_id: &str) -> Option<(f32, f32, f32)> {
+        self.last_rule_dominant_hsl.get(rule_id).copied()
+    }
+
     pub fn custom_atlas_pngs(&self) -> &[Vec<u8>] {
         &self.custom_atlas_pngs
     }
 
-    fn ensure_base_rgba_map(
+    fn ensure_base_rgba_caches(
         &mut self,
         preview_max_side: Option<u32>,
-    ) -> Result<HashMap<usize, (u32, u32, Vec<u8>)>, CoreError> {
-        let mut out = HashMap::with_capacity(self.base_texture_paths.len());
+    ) -> Result<(), CoreError> {
         for (slot, path) in self.base_texture_paths.iter().enumerate() {
             if !self.base_rgba_full_cache.contains_key(&slot) {
                 let bytes = fs::read(path)?;
@@ -195,14 +202,26 @@ impl PreviewSession {
                             .insert(key, (*w, *h, raw.clone()));
                     }
                 }
-                if let Some(buf) = self.base_rgba_proxy_cache.get(&key) {
-                    out.insert(slot, buf.clone());
-                }
-            } else if let Some(buf) = self.base_rgba_full_cache.get(&slot) {
-                out.insert(slot, buf.clone());
             }
         }
-        Ok(out)
+        Ok(())
+    }
+
+    fn borrowed_base_map(
+        &self,
+        preview_max_side: Option<u32>,
+    ) -> HashMap<usize, &(u32, u32, Vec<u8>)> {
+        let mut out = HashMap::with_capacity(self.base_texture_paths.len());
+        for slot in 0..self.base_texture_paths.len() {
+            if let Some(max_side) = preview_max_side.filter(|&m| m > 0) {
+                if let Some(buf) = self.base_rgba_proxy_cache.get(&(slot, max_side)) {
+                    out.insert(slot, buf);
+                }
+            } else if let Some(buf) = self.base_rgba_full_cache.get(&slot) {
+                out.insert(slot, buf);
+            }
+        }
+        out
     }
 
     fn refresh_recolor_cache(
@@ -217,14 +236,18 @@ impl PreviewSession {
         }
         if !has_enabled {
             self.recolored_base_cache.clear();
+            self.last_rule_dominant_hsl.clear();
             self.last_recolor_sig = Some(sig);
             self.last_recolor_project = Some(project.clone());
             return Ok(());
         }
-        let base_map = self.ensure_base_rgba_map(preview_max_side)?;
+        self.ensure_base_rgba_caches(preview_max_side)?;
+        let base_map = self.borrowed_base_map(preview_max_side);
         let base_model = from_moc3(&self.base_moc3)?;
-        self.recolored_base_cache =
-            crate::recolor::recolor_textures_rgba(&base_model, project, &base_map);
+        let (recolored, dominant) =
+            crate::recolor::recolor_textures_rgba_with_stats(&base_model, project, &base_map);
+        self.recolored_base_cache = recolored;
+        self.last_rule_dominant_hsl = dominant;
         self.last_recolor_sig = Some(sig);
         self.last_recolor_project = Some(project.clone());
         Ok(())
@@ -245,9 +268,11 @@ impl PreviewSession {
         let full_recolor_overrides = if let Some(proj) = self.last_recolor_project.clone()
             && proj.recolor_rules.iter().any(|r| r.enabled)
         {
-            let full_map = self.ensure_base_rgba_map(None)?;
+            self.ensure_base_rgba_caches(None)?;
+            let full_map = self.borrowed_base_map(None);
             let base_model = from_moc3(&self.base_moc3)?;
-            let recolored = crate::recolor::recolor_textures_rgba(&base_model, &proj, &full_map);
+            let (recolored, _) =
+                crate::recolor::recolor_textures_rgba_with_stats(&base_model, &proj, &full_map);
             (!recolored.is_empty()).then_some(recolored)
         } else {
             None
@@ -277,6 +302,10 @@ impl PreviewSession {
         preview_max_side: Option<u32>,
     ) -> Result<(), CoreError> {
         self.refresh_recolor_cache(project, preview_max_side)?;
+        let geo_sig = crate::recolor::geometry_cache_signature(project);
+        if self.last_geometry_sig == Some(geo_sig) {
+            return Ok(());
+        }
         let item_rgba = load_project_items_rgba(project)?;
         let mut modified = build_modified_model(
             &self.base_moc3,
@@ -298,6 +327,7 @@ impl PreviewSession {
             .collect();
         self.puppet = Puppet::new(modified.model);
         self.puppet.update();
+        self.last_geometry_sig = Some(geo_sig);
         Ok(())
     }
 

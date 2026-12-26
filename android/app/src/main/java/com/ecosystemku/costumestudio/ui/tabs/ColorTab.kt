@@ -111,6 +111,13 @@ fun ColorTab(
         it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN ||
             it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN
     }
+    val hasEyesEnabled = rules.any {
+        it.enabled && (
+            it.presetKind == RecolorPresetKind.EYES_BOTH ||
+                it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN ||
+                it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN
+            )
+    }
     val hasEyesAny = hasSplitEyes || rules.any { it.presetKind == RecolorPresetKind.EYES_BOTH }
 
     LazyColumn(
@@ -127,24 +134,31 @@ fun ColorTab(
             ) {
                 PresetChip(
                     label = "Rambut",
-                    active = rules.any { it.presetKind == RecolorPresetKind.HAIR },
+                    active = hasHairRule,
                     onClick = { onUpsertPreset(RecolorPresetKind.HAIR) }
                 )
                 PresetChip(
                     label = "Mata",
-                    active = hasEyesAny,
+                    active = hasEyesEnabled,
                     onClick = {
-                        if (!hasSplitEyes) onUpsertPreset(RecolorPresetKind.EYES_BOTH)
+                        if (hasSplitEyes) {
+                            rules.filter {
+                                it.presetKind == RecolorPresetKind.EYE_LEFT_SCREEN ||
+                                    it.presetKind == RecolorPresetKind.EYE_RIGHT_SCREEN
+                            }.filterNot { it.enabled }.forEach { onToggleEnabled(it.id) }
+                        } else {
+                            onUpsertPreset(RecolorPresetKind.EYES_BOTH)
+                        }
                     }
                 )
                 PresetChip(
                     label = "Alis",
-                    active = rules.any { it.presetKind == RecolorPresetKind.BROWS },
+                    active = rules.any { it.presetKind == RecolorPresetKind.BROWS && it.enabled },
                     onClick = { onUpsertPreset(RecolorPresetKind.BROWS) }
                 )
                 PresetChip(
                     label = "Kulit",
-                    active = rules.any { it.presetKind == RecolorPresetKind.SKIN },
+                    active = rules.any { it.presetKind == RecolorPresetKind.SKIN && it.enabled },
                     onClick = { onUpsertPreset(RecolorPresetKind.SKIN) }
                 )
                 OutlinedButton(
@@ -634,38 +648,44 @@ private fun TargetMeshPickerDialog(
                             )
                         }
                         items(filteredMeshes, key = { "mesh_${it.index}" }) { mesh ->
-                            val checked = mesh.id in selectedMeshes && mesh.id !in excludedMeshes
+                            val inSelectedPart = isMeshInSelectedParts(mesh, parts, selectedParts)
+                            val checked = computeEffectiveMeshChecked(
+                                meshId = mesh.id,
+                                inSelectedPart = inSelectedPart,
+                                selectedMeshes = selectedMeshes,
+                                excludedMeshes = excludedMeshes
+                            )
+                            val onToggle: (Boolean) -> Unit = { turnOn ->
+                                val (nextSel, nextExc) = toggleTargetMeshSelection(
+                                    meshId = mesh.id,
+                                    inSelectedPart = inSelectedPart,
+                                    turnOn = turnOn,
+                                    selectedMeshes = selectedMeshes,
+                                    excludedMeshes = excludedMeshes
+                                )
+                                selectedMeshes = nextSel
+                                excludedMeshes = nextExc
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable {
-                                        if (checked) {
-                                            selectedMeshes = selectedMeshes - mesh.id
-                                            excludedMeshes = excludedMeshes + mesh.id
-                                        } else {
-                                            selectedMeshes = selectedMeshes + mesh.id
-                                            excludedMeshes = excludedMeshes - mesh.id
-                                        }
-                                    }
+                                    .clickable { onToggle(!checked) }
                                     .padding(vertical = 2.dp)
                             ) {
                                 Checkbox(
                                     checked = checked,
-                                    onCheckedChange = { on ->
-                                        if (on) {
-                                            selectedMeshes = selectedMeshes + mesh.id
-                                            excludedMeshes = excludedMeshes - mesh.id
-                                        } else {
-                                            selectedMeshes = selectedMeshes - mesh.id
-                                            excludedMeshes = excludedMeshes + mesh.id
-                                        }
-                                    }
+                                    onCheckedChange = onToggle
                                 )
                                 Column {
                                     Text(friendlyMeshName(mesh.id), style = MaterialTheme.typography.bodySmall)
+                                    val sub = if (inSelectedPart && !checked) {
+                                        "${mesh.id} (dikecualikan)"
+                                    } else {
+                                        mesh.id
+                                    }
                                     Text(
-                                        mesh.id,
+                                        sub,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -687,4 +707,47 @@ private fun TargetMeshPickerDialog(
             }
         }
     )
+}
+
+internal fun isMeshInSelectedParts(
+    mesh: ArtMeshInfo,
+    parts: List<PartInfo>,
+    selectedParts: Set<String>
+): Boolean {
+    if (selectedParts.isEmpty()) return false
+    val partsByIndex = parts.associateBy { it.index }
+    var cur = mesh.parentPart
+    var hops = 0
+    while (cur != null && hops < 32) {
+        val part = partsByIndex[cur] ?: break
+        if (part.id in selectedParts) return true
+        cur = part.parentPart
+        hops += 1
+    }
+    return false
+}
+
+internal fun computeEffectiveMeshChecked(
+    meshId: String,
+    inSelectedPart: Boolean,
+    selectedMeshes: Set<String>,
+    excludedMeshes: Set<String>
+): Boolean = (meshId in selectedMeshes || inSelectedPart) && meshId !in excludedMeshes
+
+internal fun toggleTargetMeshSelection(
+    meshId: String,
+    inSelectedPart: Boolean,
+    turnOn: Boolean,
+    selectedMeshes: Set<String>,
+    excludedMeshes: Set<String>
+): Pair<Set<String>, Set<String>> {
+    return if (turnOn) {
+        val nextExc = excludedMeshes - meshId
+        val nextSel = if (inSelectedPart) selectedMeshes else selectedMeshes + meshId
+        nextSel to nextExc
+    } else {
+        val nextSel = selectedMeshes - meshId
+        val nextExc = if (inSelectedPart) excludedMeshes + meshId else excludedMeshes - meshId
+        nextSel to nextExc
+    }
 }

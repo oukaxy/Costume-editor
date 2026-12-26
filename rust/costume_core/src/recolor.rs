@@ -9,6 +9,8 @@ use crate::CoreError;
 use crate::atlas::encode_rgba_to_png;
 use crate::project::{CostumeProject, RecolorMode, RecolorPresetKind, RecolorRule, ScreenSide};
 
+const NO_RULE: u32 = u32::MAX;
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecolorTargetSuggestion {
@@ -44,8 +46,42 @@ fn norm_id(raw: &str) -> String {
         .collect()
 }
 
+/// Splits identifiers on non-alphanumeric separators and camelCase boundaries (e.g. `PartEyeLayer` -> `["part", "eye", "layer"]`).
+fn split_ident_tokens(raw: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut prev_is_lower_or_digit = false;
+    let chars: Vec<char> = raw.chars().collect();
+    for (idx, &ch) in chars.iter().enumerate() {
+        if !ch.is_ascii_alphanumeric() {
+            if !current.is_empty() {
+                tokens.push(std::mem::take(&mut current));
+            }
+            prev_is_lower_or_digit = false;
+            continue;
+        }
+        let next_is_lower = chars.get(idx + 1).is_some_and(|c| c.is_ascii_lowercase());
+        if ch.is_ascii_uppercase()
+            && !current.is_empty()
+            && (prev_is_lower_or_digit || next_is_lower)
+        {
+            tokens.push(std::mem::take(&mut current));
+        }
+        current.push(ch.to_ascii_lowercase());
+        prev_is_lower_or_digit = ch.is_ascii_lowercase() || ch.is_ascii_digit();
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
 fn has_any(text: &str, tokens: &[&str]) -> bool {
     tokens.iter().any(|t| text.contains(t))
+}
+
+fn has_any_token(tokens: &[String], needles: &[&str]) -> bool {
+    tokens.iter().any(|tok| needles.contains(&tok.as_str()))
 }
 
 fn part_ancestor_chain_norm(model: &Model, start_part: Option<u32>) -> Vec<String> {
@@ -67,41 +103,49 @@ fn part_ancestor_chain_norm(model: &Model, start_part: Option<u32>) -> Vec<Strin
 }
 
 fn detect_side_token(raw: &str) -> Option<ScreenSide> {
-    let lower = raw.to_ascii_lowercase();
-    let parts: Vec<&str> = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect();
-    // Live2D rig convention: R (character right) = LEFT_SCREEN, L (character left) = RIGHT_SCREEN.
-    if parts.contains(&"r") || lower.ends_with("eyer") || lower.contains("eyer") {
-        if !parts.contains(&"l") && !lower.contains("eyel") {
-            return Some(ScreenSide::LeftScreen);
-        }
-    }
-    if parts.contains(&"l") || lower.ends_with("eyel") || lower.contains("eyel") {
-        if !parts.contains(&"r") && !lower.contains("eyer") {
-            return Some(ScreenSide::RightScreen);
-        }
-    }
-    let norm = norm_id(raw);
-    if has_any(&norm, &["righteye", "rightiris", "eyer"]) && !has_any(&norm, &["lefteye", "eyel"]) {
+    let tokens = split_ident_tokens(raw);
+    let has_r = has_any_token(&tokens, &["r", "right", "eyer", "righteye", "rightiris"]);
+    let has_l = has_any_token(&tokens, &["l", "left", "eyel", "lefteye", "leftiris"]);
+    if has_r && !has_l {
+        // Live2D rig convention: R (character right) = LEFT_SCREEN.
         return Some(ScreenSide::LeftScreen);
     }
-    if has_any(&norm, &["lefteye", "leftiris", "eyel"]) && !has_any(&norm, &["righteye", "eyer"]) {
+    if has_l && !has_r {
+        // Live2D rig convention: L (character left) = RIGHT_SCREEN.
+        return Some(ScreenSide::RightScreen);
+    }
+    let norm = norm_id(raw);
+    let has_pair_r = has_any(&norm, &["righteye", "rightiris"]);
+    let has_pair_l = has_any(&norm, &["lefteye", "leftiris"]);
+    if has_pair_r && !has_pair_l {
+        return Some(ScreenSide::LeftScreen);
+    }
+    if has_pair_l && !has_pair_r {
         return Some(ScreenSide::RightScreen);
     }
     None
 }
 
 fn compute_head_center_x(model: &Model, puppet: &Puppet) -> f32 {
-    let mut sum_x = 0.0f64;
-    let mut count = 0usize;
+    let mut primary_sum = 0.0f64;
+    let mut primary_count = 0usize;
+    let mut fallback_sum = 0.0f64;
+    let mut fallback_count = 0usize;
     for (mi, mesh) in model.art_meshes.iter().enumerate() {
         let chain = part_ancestor_chain_norm(model, mesh.parent_part);
         let mn = norm_id(&mesh.id);
-        let is_head = has_any(&mn, &["face", "head", "eye", "brow"])
-            || chain.iter().any(|p| has_any(p, &["face", "head"]));
-        if !is_head {
+        let is_asymmetric_hair_acc =
+            has_any(&mn, &["hair", "ponytail", "ahoge", "ribbon", "acc", "pin", "flower"])
+                || chain
+                    .iter()
+                    .any(|p| has_any(p, &["hair", "ponytail", "ribbon", "acc"]));
+        if is_asymmetric_hair_acc {
+            continue;
+        }
+        let is_primary = has_any(&mn, &["face", "eye", "brow"])
+            || chain.iter().any(|p| has_any(p, &["face", "eye", "brow"]));
+        let is_fallback = has_any(&mn, &["head"]) || chain.iter().any(|p| has_any(p, &["head"]));
+        if !is_primary && !is_fallback {
             continue;
         }
         if let Some(geom) = puppet.mesh_geometry(mi) {
@@ -109,14 +153,20 @@ fn compute_head_center_x(model: &Model, puppet: &Puppet) -> f32 {
                 if let Some(&x) = pair.first()
                     && x.is_finite()
                 {
-                    sum_x += x as f64;
-                    count += 1;
+                    if is_primary {
+                        primary_sum += x as f64;
+                        primary_count += 1;
+                    }
+                    fallback_sum += x as f64;
+                    fallback_count += 1;
                 }
             }
         }
     }
-    if count > 0 {
-        (sum_x / count as f64) as f32
+    if primary_count > 0 {
+        (primary_sum / primary_count as f64) as f32
+    } else if fallback_count > 0 {
+        (fallback_sum / fallback_count as f64) as f32
     } else {
         0.0
     }
@@ -161,9 +211,8 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
         "sidehair",
         "backhair",
     ];
-    let hair_exc = [
-        "ribbon", "pin", "clip", "band", "acc", "hat", "ornament", "star", "flower",
-    ];
+    let hair_exc_substr = ["ribbon", "ornament", "flower", "hairpin", "hairclip", "hairband"];
+    let hair_exc_tokens = ["pin", "clip", "band", "acc", "hat", "star", "bow"];
     let eye_mesh_inc = ["iris", "pupil", "eyeball", "hitomi", "doukou"];
     let eye_part_inc = ["eyer", "eyel", "eye"];
     let eye_exc = [
@@ -195,9 +244,11 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
     let skin_exc = [
         "cloth", "shirt", "dress", "skirt", "sleeve", "sock", "shoe", "suit", "ribbon", "belt",
         "eye", "brow", "mouth", "teeth", "tongue", "hair", "cheek", "blush", "shadow", "line",
-        "tear", "sweat", "nail", "acc", "pin", "hat", "bag", "outfit", "coat", "jacket", "pant",
-        "glove", "collar", "tie", "button",
+        "tear", "sweat", "nail", "acc", "hat", "bag", "outfit", "coat", "jacket", "pant",
+        "glove", "collar", "tie", "button", "boot", "stocking", "tight", "sandal", "apron",
+        "frill", "lace", "bow", "necklace", "choker", "ear",
     ];
+    let skin_exc_tokens = ["pin"];
 
     let mut out = RecolorSuggestions::default();
     let mut combined_eye_seen = false;
@@ -207,11 +258,14 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
             continue;
         }
         let mn = norm_id(&mesh.id);
+        let mesh_tokens = split_ident_tokens(&mesh.id);
         let chain = part_ancestor_chain_norm(model, mesh.parent_part);
         let in_part = |tokens: &[&str]| chain.iter().any(|p| has_any(p, tokens));
 
         // HAIR
-        if (has_any(&mn, &hair_inc) || in_part(&hair_inc)) && !has_any(&mn, &hair_exc) {
+        let is_hair_exc =
+            has_any(&mn, &hair_exc_substr) || has_any_token(&mesh_tokens, &hair_exc_tokens);
+        if (has_any(&mn, &hair_inc) || in_part(&hair_inc)) && !is_hair_exc {
             out.hair.mesh_ids.push(mesh.id.clone());
         }
 
@@ -252,7 +306,6 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
                 } else if x0 >= head_cx - eps {
                     out.eye_right_screen.mesh_ids.push(mesh.id.clone());
                 } else {
-                    // Single mesh spanning both eyes across head_cx.
                     out.eye_left_screen.mesh_ids.push(mesh.id.clone());
                     out.eye_right_screen.mesh_ids.push(mesh.id.clone());
                     combined_eye_seen = true;
@@ -262,7 +315,9 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
 
         // SKIN
         let explicit_skin = has_any(&mn, &["skin", "hada"]);
-        if (explicit_skin || in_part(&skin_part_inc)) && !has_any(&mn, &skin_exc) {
+        let is_skin_exc =
+            has_any(&mn, &skin_exc) || has_any_token(&mesh_tokens, &skin_exc_tokens);
+        if (explicit_skin || in_part(&skin_part_inc)) && !is_skin_exc {
             out.skin.mesh_ids.push(mesh.id.clone());
         }
     }
@@ -348,35 +403,79 @@ pub fn hsl_to_rgb(h: f32, s: f32, l: f32) -> (f32, f32, f32) {
     )
 }
 
-/// Estimate dominant HSL using circular mean for hue and median for saturation/lightness.
-pub fn sample_dominant_hsl(pixels: &[(u8, u8, u8)]) -> Option<(f32, f32, f32)> {
-    if pixels.is_empty() {
-        return None;
+/// O(1)-memory streaming accumulator for order-independent circular hue mean and median S/L.
+struct HslHistogram {
+    sin_sum: f64,
+    cos_sum: f64,
+    sat_bins: [u64; 256],
+    light_bins: [u64; 256],
+    count: u64,
+}
+
+impl Default for HslHistogram {
+    fn default() -> Self {
+        Self {
+            sin_sum: 0.0,
+            cos_sum: 0.0,
+            sat_bins: [0u64; 256],
+            light_bins: [0u64; 256],
+            count: 0,
+        }
     }
-    let mut sin_sum = 0.0f64;
-    let mut cos_sum = 0.0f64;
-    let mut sats = Vec::with_capacity(pixels.len());
-    let mut lights = Vec::with_capacity(pixels.len());
-    for &(r, g, b) in pixels {
+}
+
+impl HslHistogram {
+    fn push_rgb(&mut self, r: u8, g: u8, b: u8) {
         let (h, s, l) = rgb_to_hsl(r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
         let weight = (s as f64).max(0.05);
         let rad = (h as f64).to_radians();
-        sin_sum += rad.sin() * weight;
-        cos_sum += rad.cos() * weight;
-        sats.push(s);
-        lights.push(l);
+        self.sin_sum += rad.sin() * weight;
+        self.cos_sum += rad.cos() * weight;
+        let sb = (s * 255.0).round().clamp(0.0, 255.0) as usize;
+        let lb = (l * 255.0).round().clamp(0.0, 255.0) as usize;
+        if let Some(cell) = self.sat_bins.get_mut(sb) {
+            *cell += 1;
+        }
+        if let Some(cell) = self.light_bins.get_mut(lb) {
+            *cell += 1;
+        }
+        self.count += 1;
     }
-    let hue = if sin_sum.abs() <= 1e-9 && cos_sum.abs() <= 1e-9 {
-        0.0
-    } else {
-        (sin_sum.atan2(cos_sum).to_degrees() as f32).rem_euclid(360.0)
-    };
-    sats.sort_by(|a, b| a.total_cmp(b));
-    lights.sort_by(|a, b| a.total_cmp(b));
-    let mid = sats.len() / 2;
-    let sat = sats.get(mid).copied().unwrap_or(0.5);
-    let light = lights.get(mid).copied().unwrap_or(0.5);
-    Some((hue, sat, light))
+
+    fn median_of(bins: &[u64; 256], total: u64) -> f32 {
+        let target = total / 2;
+        let mut acc = 0u64;
+        for (i, &c) in bins.iter().enumerate() {
+            acc += c;
+            if acc > target {
+                return i as f32 / 255.0;
+            }
+        }
+        0.5
+    }
+
+    fn finalize(&self) -> Option<(f32, f32, f32)> {
+        if self.count == 0 {
+            return None;
+        }
+        let hue = if self.sin_sum.abs() <= 1e-9 && self.cos_sum.abs() <= 1e-9 {
+            0.0
+        } else {
+            (self.sin_sum.atan2(self.cos_sum).to_degrees() as f32).rem_euclid(360.0)
+        };
+        let sat = Self::median_of(&self.sat_bins, self.count);
+        let light = Self::median_of(&self.light_bins, self.count);
+        Some((hue, sat, light))
+    }
+}
+
+/// Estimate dominant HSL using circular mean for hue and median for saturation/lightness.
+pub fn sample_dominant_hsl(pixels: &[(u8, u8, u8)]) -> Option<(f32, f32, f32)> {
+    let mut hist = HslHistogram::default();
+    for &(r, g, b) in pixels {
+        hist.push_rgb(r, g, b);
+    }
+    hist.finalize()
 }
 
 #[derive(Clone, Copy)]
@@ -588,19 +687,34 @@ fn rasterize_mesh_uv_mask(
 }
 
 /// Apply all enabled `project.recolor_rules` non-destructively against original RGBA8 base textures.
-/// Returns only texture slots that had at least one pixel covered by an enabled rule.
+/// Returns only texture slots where at least one pixel actually changed.
 pub fn recolor_textures_rgba(
     model: &Model,
     project: &CostumeProject,
     base_textures: &HashMap<usize, (u32, u32, Vec<u8>)>,
 ) -> HashMap<usize, (u32, u32, Vec<u8>)> {
+    let borrowed: HashMap<usize, &(u32, u32, Vec<u8>)> =
+        base_textures.iter().map(|(&k, v)| (k, v)).collect();
+    recolor_textures_rgba_with_stats(model, project, &borrowed).0
+}
+
+/// Same as `recolor_textures_rgba`, borrowing base texture buffers (avoiding full-atlas clones)
+/// and returning each rule's deterministic dominant HSL across all covered pixels.
+pub fn recolor_textures_rgba_with_stats(
+    model: &Model,
+    project: &CostumeProject,
+    base_textures: &HashMap<usize, &(u32, u32, Vec<u8>)>,
+) -> (
+    HashMap<usize, (u32, u32, Vec<u8>)>,
+    HashMap<String, (f32, f32, f32)>,
+) {
     let active_rules: Vec<&RecolorRule> = project
         .recolor_rules
         .iter()
         .filter(|r| r.enabled)
         .collect();
     if active_rules.is_empty() || base_textures.is_empty() {
-        return HashMap::new();
+        return (HashMap::new(), HashMap::new());
     }
 
     let mut puppet = Puppet::new(model.clone());
@@ -609,7 +723,6 @@ pub fn recolor_textures_rgba(
     let (_hidden_parts, hidden_meshes) =
         collect_hidden_sets(model, &project.hidden_part_ids, &project.hidden_mesh_ids);
 
-    // Precompute which texture slots have at least one targeted active mesh.
     let mut active_slots = HashSet::new();
     let mut rule_meshes: Vec<Vec<usize>> = vec![Vec::new(); active_rules.len()];
     let mut targeted_mesh_set = HashSet::new();
@@ -633,30 +746,29 @@ pub fn recolor_textures_rgba(
     }
 
     if active_slots.is_empty() {
-        return HashMap::new();
+        return (HashMap::new(), HashMap::new());
     }
 
-    // Build per-slot winner (last rule wins) + protected (active non-targeted mesh) maps.
+    // Compact 4 bytes/px ownership buffer (NO_RULE sentinel) to keep peak RAM bounded on 4096x4096 atlases.
     struct SlotPlan {
         width: u32,
         height: u32,
-        winner: Vec<Option<usize>>,
+        winner: Vec<u32>,
         protected: Vec<bool>,
     }
 
     let mut slot_plans: HashMap<usize, SlotPlan> = HashMap::new();
     for &slot in &active_slots {
-        let Some((w, h, _)) = base_textures.get(&slot) else {
+        let Some(&(w, h, _)) = base_textures.get(&slot) else {
             continue;
         };
         let total = (*w as usize).saturating_mul(*h as usize);
         if total == 0 {
             continue;
         }
-        let mut winner: Vec<Option<usize>> = vec![None; total];
+        let mut winner: Vec<u32> = vec![NO_RULE; total];
         let mut protected: Vec<bool> = vec![false; total];
 
-        // Mark pixels belonging to non-targeted visible original meshes as protected.
         for (mi, mesh) in model.art_meshes.iter().enumerate() {
             if mesh.texture as usize != slot
                 || hidden_meshes.contains(&mi)
@@ -673,11 +785,11 @@ pub fn recolor_textures_rgba(
             });
         }
 
-        // Mark targeted rules in list order so later rules win overlapping pixels cleanly.
         for (ri, rule) in active_rules.iter().enumerate() {
             let Some(mesh_indices) = rule_meshes.get(ri) else {
                 continue;
             };
+            let ri_u32 = ri as u32;
             for &mi in mesh_indices {
                 let Some(mesh) = model.art_meshes.get(mi) else {
                     continue;
@@ -688,53 +800,56 @@ pub fn recolor_textures_rgba(
                 let world_pos = puppet.mesh_geometry(mi).map(|g| g.positions);
                 rasterize_mesh_uv_mask(mesh, world_pos, *w, *h, rule.side_filter, head_cx, |px| {
                     if let Some(cell) = winner.get_mut(px) {
-                        *cell = Some(ri);
+                        *cell = ri_u32;
                     }
                 });
             }
         }
 
-        // Safe edge dilation: expand into unowned, unprotected neighboring pixels only.
         let max_expand = active_rules
             .iter()
             .map(|r| r.edge_expand_px.min(2))
             .max()
             .unwrap_or(0);
-        let w_usize = *w as usize;
-        let h_usize = *h as usize;
-        for step in 1..=max_expand {
-            let snapshot = winner.clone();
-            for y in 0..h_usize {
-                for x in 0..w_usize {
-                    let px = y * w_usize + x;
-                    if snapshot.get(px).copied().flatten().is_some()
-                        || protected.get(px).copied().unwrap_or(false)
-                    {
-                        continue;
-                    }
-                    let neighbors = [
-                        (y > 0).then(|| (y - 1) * w_usize + x),
-                        (y + 1 < h_usize).then(|| (y + 1) * w_usize + x),
-                        (x > 0).then(|| y * w_usize + (x - 1)),
-                        (x + 1 < w_usize).then(|| y * w_usize + (x + 1)),
-                    ];
-                    let mut chosen: Option<usize> = None;
-                    for n in neighbors.into_iter().flatten() {
-                        if let Some(ri) = snapshot.get(n).copied().flatten()
-                            && active_rules
-                                .get(ri)
-                                .is_some_and(|r| r.edge_expand_px.min(2) >= step)
+        if max_expand > 0 {
+            let w_usize = *w as usize;
+            let h_usize = *h as usize;
+            let mut snapshot = vec![NO_RULE; total];
+            for step in 1..=max_expand {
+                snapshot.copy_from_slice(&winner);
+                for y in 0..h_usize {
+                    for x in 0..w_usize {
+                        let px = y * w_usize + x;
+                        if snapshot.get(px).copied().unwrap_or(NO_RULE) != NO_RULE
+                            || protected.get(px).copied().unwrap_or(false)
                         {
-                            chosen = Some(match chosen {
-                                Some(prev) => prev.max(ri),
-                                None => ri,
-                            });
+                            continue;
                         }
-                    }
-                    if let Some(ri) = chosen
-                        && let Some(cell) = winner.get_mut(px)
-                    {
-                        *cell = Some(ri);
+                        let neighbors = [
+                            (y > 0).then(|| (y - 1) * w_usize + x),
+                            (y + 1 < h_usize).then(|| (y + 1) * w_usize + x),
+                            (x > 0).then(|| y * w_usize + (x - 1)),
+                            (x + 1 < w_usize).then(|| y * w_usize + (x + 1)),
+                        ];
+                        let mut chosen: Option<u32> = None;
+                        for n in neighbors.into_iter().flatten() {
+                            if let Some(&ri_u32) = snapshot.get(n)
+                                && ri_u32 != NO_RULE
+                                && active_rules
+                                    .get(ri_u32 as usize)
+                                    .is_some_and(|r| r.edge_expand_px.min(2) >= step)
+                            {
+                                chosen = Some(match chosen {
+                                    Some(prev) => prev.max(ri_u32),
+                                    None => ri_u32,
+                                });
+                            }
+                        }
+                        if let Some(ri_u32) = chosen
+                            && let Some(cell) = winner.get_mut(px)
+                        {
+                            *cell = ri_u32;
+                        }
                     }
                 }
             }
@@ -763,7 +878,6 @@ pub fn recolor_textures_rgba(
             && let Some(&pi) = id_to_idx.get(parent_id)
             && pi != ri
         {
-            // Ignore links whose parent is itself linked (prevents cycles without recursion).
             let parent_linked = active_rules
                 .get(pi)
                 .and_then(|p| p.linked_to_rule_id.as_deref())
@@ -777,26 +891,34 @@ pub fn recolor_textures_rgba(
     }
 
     let mut output_buffers: HashMap<usize, (u32, u32, Vec<u8>)> = HashMap::new();
+    let mut slot_changed: HashMap<usize, bool> = HashMap::new();
     for (&slot, plan) in &slot_plans {
-        if let Some((_, _, orig)) = base_textures.get(&slot) {
+        if let Some(&(_, _, orig)) = base_textures.get(&slot) {
             output_buffers.insert(slot, (plan.width, plan.height, orig.clone()));
+            slot_changed.insert(slot, false);
         }
     }
 
-    // Pass 1: apply non-linked rules (and any cyclic/dangling rules using their own params).
-    let mut parent_samples: HashMap<usize, Vec<(u8, u8, u8)>> = HashMap::new();
+    // Pass 1: apply non-linked rules and accumulate exact streaming dominant HSL per rule.
+    let mut rule_histograms: Vec<HslHistogram> =
+        (0..active_rules.len()).map(|_| HslHistogram::default()).collect();
     for (&slot, plan) in &slot_plans {
-        let Some((_, _, orig)) = base_textures.get(&slot) else {
+        let Some(&(_, _, orig)) = base_textures.get(&slot) else {
             continue;
         };
         let Some((_, _, dst)) = output_buffers.get_mut(&slot) else {
             continue;
         };
+        let mut changed_any = false;
         let total = plan.winner.len();
         for px in 0..total {
-            let Some(ri) = plan.winner.get(px).copied().flatten() else {
+            let Some(&ri_u32) = plan.winner.get(px) else {
                 continue;
             };
+            if ri_u32 == NO_RULE {
+                continue;
+            }
+            let ri = ri_u32 as usize;
             if is_linked_to_valid_parent.get(ri).copied().unwrap_or(false) {
                 continue;
             }
@@ -819,14 +941,28 @@ pub fn recolor_textures_rgba(
                 continue;
             }
             if let Some((nr, ng, nb)) = apply_hsl_pixel(r, g, b, rule_params(rule)) {
-                if let Some(out_px) = dst.get_mut(off..off + 3) {
-                    out_px.copy_from_slice(&[nr, ng, nb]);
+                if (nr, ng, nb) != (r, g, b) {
+                    changed_any = true;
+                    if let Some(out_px) = dst.get_mut(off..off + 3) {
+                        out_px.copy_from_slice(&[nr, ng, nb]);
+                    }
                 }
-                let bucket = parent_samples.entry(ri).or_default();
-                if bucket.len() < 4096 {
-                    bucket.push((nr, ng, nb));
+                if let Some(hist) = rule_histograms.get_mut(ri) {
+                    hist.push_rgb(nr, ng, nb);
                 }
             }
+        }
+        if changed_any {
+            slot_changed.insert(slot, true);
+        }
+    }
+
+    let mut dominant_by_id: HashMap<String, (f32, f32, f32)> = HashMap::new();
+    for (ri, rule) in active_rules.iter().enumerate() {
+        if let Some(hist) = rule_histograms.get(ri)
+            && let Some(hsl) = hist.finalize()
+        {
+            dominant_by_id.insert(rule.id.clone(), hsl);
         }
     }
 
@@ -848,9 +984,7 @@ pub fn recolor_textures_rgba(
                     p.target_saturation = parent.target_saturation;
                 }
                 RecolorMode::Shift => {
-                    if let Some(samples) = parent_samples.get(&pi)
-                        && let Some((dh, ds, _)) = sample_dominant_hsl(samples)
-                    {
+                    if let Some(&(dh, ds, _)) = rule_histograms.get(pi).and_then(|_| dominant_by_id.get(&parent.id)) {
                         p.mode = RecolorMode::Colorize;
                         p.target_hue_deg = dh;
                         p.target_saturation = ds;
@@ -863,17 +997,22 @@ pub fn recolor_textures_rgba(
 
     if !resolved_linked_params.is_empty() {
         for (&slot, plan) in &slot_plans {
-            let Some((_, _, orig)) = base_textures.get(&slot) else {
+            let Some(&(_, _, orig)) = base_textures.get(&slot) else {
                 continue;
             };
             let Some((_, _, dst)) = output_buffers.get_mut(&slot) else {
                 continue;
             };
+            let mut changed_any = false;
             let total = plan.winner.len();
             for px in 0..total {
-                let Some(ri) = plan.winner.get(px).copied().flatten() else {
+                let Some(&ri_u32) = plan.winner.get(px) else {
                     continue;
                 };
+                if ri_u32 == NO_RULE {
+                    continue;
+                }
+                let ri = ri_u32 as usize;
                 let Some(&p) = resolved_linked_params.get(&ri) else {
                     continue;
                 };
@@ -896,15 +1035,23 @@ pub fn recolor_textures_rgba(
                     continue;
                 }
                 if let Some((nr, ng, nb)) = apply_hsl_pixel(r, g, b, p)
-                    && let Some(out_px) = dst.get_mut(off..off + 3)
+                    && (nr, ng, nb) != (r, g, b)
                 {
-                    out_px.copy_from_slice(&[nr, ng, nb]);
+                    changed_any = true;
+                    if let Some(out_px) = dst.get_mut(off..off + 3) {
+                        out_px.copy_from_slice(&[nr, ng, nb]);
+                    }
                 }
+            }
+            if changed_any {
+                slot_changed.insert(slot, true);
             }
         }
     }
 
-    output_buffers
+    // Drop slots with 0 changed pixels so exports copy untouched textures verbatim.
+    output_buffers.retain(|slot, _| slot_changed.get(slot).copied().unwrap_or(false));
+    (output_buffers, dominant_by_id)
 }
 
 /// Stable cache key covering only state that affects base-texture recoloring.
@@ -916,6 +1063,20 @@ pub fn recolor_cache_signature(project: &CostumeProject, preview_max_side: Optio
         &project.hidden_part_ids,
         &project.hidden_mesh_ids,
         preview_max_side,
+    ))
+    .unwrap_or_default();
+    payload.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// Stable cache key for geometry, hidden parts, custom items, and atlas size (excludes `recolor_rules`).
+pub fn geometry_cache_signature(project: &CostumeProject) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let payload = serde_json::to_string(&(
+        &project.hidden_part_ids,
+        &project.hidden_mesh_ids,
+        &project.custom_items,
+        project.max_atlas_size,
     ))
     .unwrap_or_default();
     payload.hash(&mut hasher);

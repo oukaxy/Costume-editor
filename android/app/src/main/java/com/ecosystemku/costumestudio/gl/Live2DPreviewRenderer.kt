@@ -71,6 +71,23 @@ class Live2DPreviewRenderer(
         baseTextureCount = max(1, paths.size)
         latestBasePaths.set(paths)
         pendingBasePaths.set(paths)
+        synchronized(recolorLock) {
+            val staleKeys = latestRecoloredBase.keys.filter { it >= paths.size }
+            staleKeys.forEach {
+                latestRecoloredBase.remove(it)
+                pendingRecolorUpdates.remove(it)
+            }
+            activeRecoloredSlots.removeAll { it >= paths.size }
+        }
+    }
+
+    fun clearRecoloredBaseTextures() {
+        synchronized(recolorLock) {
+            val toRevert = (latestRecoloredBase.keys + activeRecoloredSlots).toSet()
+            latestRecoloredBase.clear()
+            pendingRecolorUpdates.clear()
+            toRevert.forEach { pendingRecolorUpdates[it] = null }
+        }
     }
 
     fun setRecoloredBaseTextures(frames: Map<Int, RecolorTextureFrame?>) {

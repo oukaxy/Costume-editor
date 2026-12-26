@@ -226,6 +226,30 @@ pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nati
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeGetLastRuleDominantHsl(
+    mut env: JNIEnv<'_>,
+    _class: JClass<'_>,
+    handle: jlong,
+    rule_id: JString<'_>,
+) -> jbyteArray {
+    if handle == 0 {
+        return std::ptr::null_mut();
+    }
+    let res = catch_unwind(AssertUnwindSafe(|| {
+        let id = jstr_to_string(&mut env, &rule_id).ok()?;
+        let h = unsafe { &*(handle as *const SessionHandle) };
+        let guard = h.session.lock().ok()?;
+        let (hue, sat, light) = guard.last_rule_dominant_hsl(&id)?;
+        let mut packet = Vec::with_capacity(12);
+        packet.extend_from_slice(&hue.to_le_bytes());
+        packet.extend_from_slice(&sat.to_le_bytes());
+        packet.extend_from_slice(&light.to_le_bytes());
+        env.byte_array_from_slice(&packet).ok().map(|b| b.into_raw())
+    }));
+    res.ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_com_ecosystemku_costumestudio_core_CostumeCoreBridge_nativeGetBaseTexturePaths(
     mut env: JNIEnv<'_>,
     _class: JClass<'_>,

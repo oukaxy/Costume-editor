@@ -109,6 +109,20 @@ object RecolorRgbaDecoder {
     }
 }
 
+data class DominantHsl(
+    val hueDeg: Float,
+    val saturation: Float,
+    val lightness: Float
+)
+
+object DominantHslDecoder {
+    fun parse(bytes: ByteArray): DominantHsl? {
+        if (bytes.size != 12) return null
+        val buf = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        return DominantHsl(buf.float, buf.float, buf.float)
+    }
+}
+
 object CostumeCoreBridge {
     @Volatile
     private var loaded = false
@@ -140,6 +154,7 @@ object CostumeCoreBridge {
         previewMaxSide: Int
     ): String
     private external fun nativeGetRecoloredBaseTextureRgba(handle: Long, slot: Int): ByteArray?
+    private external fun nativeGetLastRuleDominantHsl(handle: Long, ruleId: String): ByteArray?
     private external fun nativeGetBaseTexturePaths(handle: Long): Array<String>?
     private external fun nativeGetCustomAtlasPages(handle: Long): Array<ByteArray>?
     private external fun nativeEvaluateFrame(handle: Long, paramsJson: String, dtSeconds: Float): ByteArray?
@@ -220,6 +235,12 @@ object CostumeCoreBridge {
         ensureLoaded()
         val bytes = nativeGetRecoloredBaseTextureRgba(handle, slot) ?: return null
         return RecolorRgbaDecoder.parse(bytes)
+    }
+
+    fun getLastRuleDominantHsl(handle: Long, ruleId: String): DominantHsl? {
+        ensureLoaded()
+        val bytes = nativeGetLastRuleDominantHsl(handle, ruleId) ?: return null
+        return DominantHslDecoder.parse(bytes)
     }
 
     fun getBaseTexturePaths(handle: Long): List<String> {

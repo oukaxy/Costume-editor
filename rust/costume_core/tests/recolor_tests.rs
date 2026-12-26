@@ -22,7 +22,7 @@ fn recolor_rule_roundtrips_camel_case_and_preset_defaults_match_spec() {
     assert_eq!(hair.max_lightness, 0.94);
 
     let brows = RecolorRule::preset_defaults(RecolorPresetKind::Brows);
-    assert_eq!(brows.mode, RecolorMode::Colorize);
+    assert_eq!(brows.mode, RecolorMode::Shift);
     assert_eq!(brows.min_saturation, 0.0);
     assert_eq!(brows.max_lightness, 0.95);
 
@@ -646,4 +646,127 @@ fn session_lazy_recolor_proxy_and_reference_template_reflect_active_color() {
     // Clearing rules reverts to None
     session.apply_project_with_preview_cap(&empty_project(vec![]), None).unwrap();
     assert!(session.recolored_base_rgba(0).is_none());
+}
+
+#[test]
+fn review_dominant_hsl_uses_all_pixels_not_first_4096_rows() {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 64.0,
+        origin_y: 64.0,
+        width: 128.0,
+        height: 128.0,
+    };
+    let p_hair = add_part(&mut model, "PartFrontHair", None);
+    let p_brow = add_part(&mut model, "PartEyebrow", None);
+    let u = |px: u32| px as f32 / 127.0;
+    add_uv_quad(
+        &mut model,
+        "hair_big",
+        p_hair,
+        0,
+        (-40.0, -40.0, 40.0, 0.0),
+        (u(0), u(0), u(127), u(100)),
+        vec![1.0],
+    );
+    add_uv_quad(
+        &mut model,
+        "brow_follow",
+        p_brow,
+        0,
+        (-20.0, -10.0, 20.0, 0.0),
+        (u(0), u(105), u(40), u(125)),
+        vec![1.0],
+    );
+
+    let w = 128u32;
+    let mut rgba = vec![0u8; (w * w * 4) as usize];
+    // Top 40 rows (5120 px) are a red highlight strip (~0 deg); remaining 61 rows (7808 px) are blue (~216 deg).
+    fill_rect_px(&mut rgba, w, 0, 0, 127, 39, [235, 50, 50, 255]);
+    fill_rect_px(&mut rgba, w, 0, 40, 127, 100, [40, 120, 235, 255]);
+    fill_rect_px(&mut rgba, w, 0, 105, 40, 125, [90, 90, 90, 255]);
+
+    let mut hair = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    hair.target_mesh_ids = vec!["hair_big".into()];
+    hair.mode = RecolorMode::Shift;
+    hair.hue_shift_deg = 0.01; // tiny non-zero shift so all hair pixels register as changed
+
+    let mut brow = RecolorRule::preset_defaults(RecolorPresetKind::Brows);
+    brow.target_mesh_ids = vec!["brow_follow".into()];
+    brow.linked_to_rule_id = Some("hair".into());
+
+    let mut base = HashMap::new();
+    base.insert(0usize, (w, w, rgba));
+    let out = recolor_textures_rgba(&model, &empty_project(vec![hair, brow]), &base);
+    let bpx = get_px(&out[&0].2, w, 20, 115);
+    let (h_b, _, _) = rgb_to_hsl(bpx[0] as f32 / 255.0, bpx[1] as f32 / 255.0, bpx[2] as f32 / 255.0);
+    // Circular mean of 5120 red px (0 deg) + 7808 blue px (216 deg) is ~255 deg (not 0 deg from top-4096 truncation).
+    assert!(
+        hue_dist(h_b, 255.0) < 8.0 && hue_dist(h_b, 216.0) < hue_dist(h_b, 0.0),
+        "dominant hair hue must reflect all 12928 px (~255 deg), not top-row red strip (0 deg); got {h_b}"
+    );
+}
+
+#[test]
+fn review_auto_suggest_avoids_substring_false_positives_and_skewed_head_center() {
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        pixels_per_unit: 1.0,
+        origin_x: 128.0,
+        origin_y: 128.0,
+        width: 256.0,
+        height: 256.0,
+    };
+    let p_head = add_part(&mut model, "PartHead", None);
+    let p_hair = add_part(&mut model, "PartHair", Some(p_head));
+    let p_eye_layer = add_part(&mut model, "PartEyeLayer", Some(p_head));
+    let p_body = add_part(&mut model, "PartUpperBody", None);
+    let u = |px: u32| px as f32 / 63.0;
+
+    // Centered face (-20..20), asymmetric side hair ponytail (+40..+200) must not skew head_cx
+    add_uv_quad(&mut model, "face_skin", p_head, 0, (-20.0, -20.0, 20.0, 20.0), (u(0), u(0), u(10), u(10)), vec![1.0]);
+    add_uv_quad(&mut model, "pink_hair_main", p_hair, 0, (40.0, -20.0, 200.0, 20.0), (u(12), u(0), u(22), u(10)), vec![1.0]);
+    // Eye mesh inside PartEyeLayer (contains substring "eyel"!) spanning x = -30..+30
+    add_uv_quad(&mut model, "eye_iris_pair", p_eye_layer, 0, (-30.0, -5.0, 30.0, 5.0), (u(24), u(0), u(34), u(10)), vec![1.0]);
+    // Garments / accessories that must be excluded from skin
+    for (i, bad_id) in ["leg_boot_l", "sock_stocking", "skirt_apron", "neck_choker", "head_ear_acc"].iter().enumerate() {
+        let x0 = (i as u32 * 5) % 50;
+        add_uv_quad(&mut model, bad_id, p_body, 0, (-10.0, 30.0, 10.0, 50.0), (u(x0), u(20), u(x0 + 4), u(24)), vec![1.0]);
+    }
+
+    let s = suggest_recolor_targets(&model);
+    assert!(s.hair.mesh_ids.contains(&"pink_hair_main".to_string()), "pink_hair_main must NOT be excluded by 'pin'");
+    assert_eq!(s.eye_left_screen.side_filter, Some(ScreenSide::LeftScreen), "PartEyeLayer must NOT match 'eyel'");
+    assert_eq!(s.eye_right_screen.side_filter, Some(ScreenSide::RightScreen), "PartEyeLayer must split geometrically");
+    for bad in ["leg_boot_l", "sock_stocking", "skirt_apron", "neck_choker", "head_ear_acc"] {
+        assert!(!s.skin.mesh_ids.contains(&bad.to_string()), "{bad} must be excluded from skin");
+    }
+}
+
+#[test]
+fn review_unchanged_slot_stays_verbatim_on_export_and_session_exposes_dominant_hsl() {
+    let tmp = tempfile::tempdir().unwrap();
+    let model_dir = tmp.path().join("model");
+    let (orig_t0, orig_t1) = write_temp_two_tex_model(&model_dir);
+
+    // No-op rule (hue_shift_deg = 0, sat = 1, light = 0) must keep texture_00 verbatim on export
+    let mut noop = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    noop.target_mesh_ids = vec!["hair_bangs".into()];
+    let out_noop = tmp.path().join("noop.zip");
+    export_costume_zip(&model_dir, &empty_project(vec![noop]), &out_noop).unwrap();
+    assert_eq!(read_zip_entry(&out_noop, "textures/texture_00.png"), orig_t0, "0-pixel-change recolor must copy texture_00 verbatim");
+    assert_eq!(read_zip_entry(&out_noop, "textures/texture_01.png"), orig_t1);
+
+    // Session exposes dominant HSL of shifted hair rule for clean unlink color preservation
+    let mut session = PreviewSession::open(&model_dir).unwrap();
+    let mut shifted = RecolorRule::preset_defaults(RecolorPresetKind::Hair);
+    shifted.target_mesh_ids = vec!["hair_bangs".into()];
+    shifted.mode = RecolorMode::Shift;
+    shifted.hue_shift_deg = 120.0;
+    let proj = empty_project(vec![shifted]);
+    session.apply_project_with_preview_cap(&proj, Some(64)).unwrap();
+    let dom = session.last_rule_dominant_hsl("hair").expect("dominant HSL must be recorded");
+    assert!(hue_dist(dom.0, 336.0) < 10.0, "shifted hair dominant hue must be ~336, got {dom:?}");
+    assert!(dom.1 > 0.3);
 }
