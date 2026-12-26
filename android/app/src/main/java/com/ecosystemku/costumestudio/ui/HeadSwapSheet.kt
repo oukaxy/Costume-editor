@@ -606,43 +606,67 @@ private fun HeadSwapPromptBox(
 }
 
 internal fun buildHeadSwapBasePrompt(slot: HeadSwapSlot): String {
-    val common = "Match the exact 2D anime Live2D art style, clean lineart, cel shading, head angle, " +
-        "and proportions of the attached head guide image. Draw ONLY this isolated part on a pure solid flat " +
-        "white background (#FFFFFF) with no cast shadow, no text, no watermark, and no cropping."
+    val renderStyle = "Render style matching the original 2D anime Live2D character: smooth, matte, clean surface " +
+        "with zero photo grain or canvas texture; thin, neat, uniform colored lineart matching the material " +
+        "(no thick pure-black outlines); clean 2-step anime cel shading with soft subtle airbrush gradients; " +
+        "neutral even front-top lighting with no dramatic rim light or colored background bounce light; " +
+        "simplified graphic shapes optimized for 2D Live2D mesh rigging and warping."
+    val anti3dAndBg = "Flat 2D front view only — do NOT create 3D perspective depth, heavy inner shadows, or cast shadows. " +
+        "Draw ONLY this isolated part on a pure solid flat white background (#FFFFFF) with no text, no watermark, and no cropping."
+    val consistency = "Make ONLY the requested edit. Strictly preserve the exact proportions, scale, placement, " +
+        "head angle, pose, and original image dimensions of the attached head guide so this layer drops in perfectly aligned."
+
     return when (slot) {
         HeadSwapSlot.HAIR_BANGS ->
             "Front bangs / fringe hair layer only for a 2D anime Live2D model: [style, e.g. wispy layered bangs, blunt hime bangs, parted left] " +
-                "in [hair color]. Align strictly to the forehead and hairline of the attached head guide while keeping eyes visible underneath. " +
-                "Do NOT draw face, eyes, ears, neck, side locks, or back hair. $common"
+                "in [hair color], with clean simple anime hair highlight bands. " +
+                "Align strictly to the forehead and hairline of the attached head guide while keeping the eyes visible underneath. " +
+                "Flat 2D front-facing hair strands only — do NOT cast shadow onto the forehead or face. " +
+                "Do NOT draw face, eyes, eyebrows, ears, neck, side locks, back hair, or clothes. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.HAIR_SIDE ->
             "Left and right side hair locks only framing the cheeks/temples for a 2D anime Live2D model: " +
-                "[style & length, e.g. cheek-length curved sidelocks, shoulder-length wavy strands] in [hair color]. " +
+                "[style & length, e.g. cheek-length curved sidelocks, shoulder-length wavy strands] in [hair color], " +
+                "with clean simple anime hair highlight bands. " +
                 "Align strictly to the temples of the attached head guide. " +
-                "Do NOT draw face, eyes, ears, front bangs, neck, or back hair. $common"
+                "Flat 2D front-facing hair strands only — do NOT cast shadow onto the cheeks or neck. " +
+                "Do NOT draw face, eyes, eyebrows, ears, front bangs, neck, back hair, or clothes. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.HAIR_BACK ->
             "Back hair mass only for a 2D anime Live2D model: " +
-                "[style & length, e.g. long straight hair, fluffy bob, twin tails] in [hair color]. " +
-                "Keep the full solid back silhouette behind where the head sits in the attached guide, filling the center cleanly where the head overlaps. " +
-                "Do NOT draw face, eyes, ears, front bangs, side locks, or clothes. $common"
+                "[style & length, e.g. long straight hair, fluffy bob, twin tails] in [hair color], " +
+                "with clean simple anime hair shading. " +
+                "Draw the solid flat 2D back hair silhouette aligned behind the head of the attached guide, " +
+                "keeping the center fully filled (no empty hole) so nothing tears when the head turns. " +
+                "Do NOT draw face, eyes, eyebrows, ears, front bangs, side locks, or clothes. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.EAR_LEFT_SCREEN ->
             "Single isolated ear for the LEFT side of the character's head on screen: " +
-                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, cat ear] in [skin/fur color matching the attached guide]. " +
-                "The outer tip points LEFT and the straight inner attachment edge faces the RIGHT edge with generous padding so it attaches seamlessly. " +
-                "Do NOT draw the head, face, hair, earrings, or the other ear. $common"
+                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, animal ear] in [skin/fur color matching the attached guide]. " +
+                "Smooth matte skin/fur surface with simplified clean inner ear lines and zero deep 3D cavity shading. " +
+                "The outer tip points LEFT and the straight clean inner attachment edge faces the RIGHT edge with generous padding so it pivots naturally at the base. " +
+                "Do NOT draw the head, face, hair, earrings, or the other ear. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.EAR_RIGHT_SCREEN ->
             "Single isolated ear for the RIGHT side of the character's head on screen: " +
-                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, cat ear] in [skin/fur color matching the attached guide]. " +
-                "The outer tip points RIGHT and the straight inner attachment edge faces the LEFT edge with generous padding so it attaches seamlessly. " +
-                "Do NOT draw the head, face, hair, earrings, or the other ear. $common"
+                "[ear type, e.g. pointed elf ear, long elf ear, rounded human ear, animal ear] in [skin/fur color matching the attached guide]. " +
+                "Smooth matte skin/fur surface with simplified clean inner ear lines and zero deep 3D cavity shading. " +
+                "The outer tip points RIGHT and the straight clean inner attachment edge faces the LEFT edge with generous padding so it pivots naturally at the base. " +
+                "Do NOT draw the head, face, hair, earrings, or the other ear. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.BROW_LEFT_SCREEN ->
             "Single isolated eyebrow for the LEFT side of the screen: " +
                 "[shape & thickness, e.g. thin arched brow, thick straight brow, sharp serious brow] in [brow/hair color], " +
-                "matching the brow width, angle, and lineart weight of the attached head guide. " +
-                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. $common"
+                "matching the exact horizontal placement, width, angle, and thin colored lineart weight of the attached head guide. " +
+                "Clean flat 2D graphic brow stroke with zero 3D shading or shadow underneath. " +
+                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. " +
+                "$renderStyle $anti3dAndBg $consistency"
         HeadSwapSlot.BROW_RIGHT_SCREEN ->
             "Single isolated eyebrow for the RIGHT side of the screen: " +
                 "[shape & thickness, e.g. thin arched brow, thick straight brow, sharp serious brow] in [brow/hair color], " +
-                "matching the brow width, angle, and lineart weight of the attached head guide. " +
-                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. $common"
+                "matching the exact horizontal placement, width, angle, and thin colored lineart weight of the attached head guide. " +
+                "Clean flat 2D graphic brow stroke with zero 3D shading or shadow underneath. " +
+                "Do NOT draw eyes, eyelashes, face skin, hair, or the other eyebrow. " +
+                "$renderStyle $anti3dAndBg $consistency"
     }
 }

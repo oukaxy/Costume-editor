@@ -1906,6 +1906,12 @@ class ProjectRepositoryTest {
             val prompt = com.ecosystemku.costumestudio.ui.buildHeadSwapBasePrompt(slot)
             assertTrue("Prompt for $slot must not be blank", prompt.isNotBlank())
             assertTrue("Prompt for $slot should specify background", prompt.contains("#FFFFFF"))
+            assertTrue("Prompt for $slot should specify flat 2D", prompt.contains("Flat 2D front view"))
+            assertTrue("Prompt for $slot should preserve dimensions", prompt.contains("original image dimensions"))
+            assertTrue("Prompt for $slot should specify cel shading", prompt.contains("2-step anime cel shading"))
+            assertFalse("Prompt for $slot must not leak collar", prompt.contains("collar", ignoreCase = true))
+            assertFalse("Prompt for $slot must not leak sleeve", prompt.contains("sleeve", ignoreCase = true))
+            assertFalse("Prompt for $slot must not leak ruffle", prompt.contains("ruffle", ignoreCase = true))
         }
         val earLeft = com.ecosystemku.costumestudio.ui.buildHeadSwapBasePrompt(
             com.ecosystemku.costumestudio.ui.HeadSwapSlot.EAR_LEFT_SCREEN
