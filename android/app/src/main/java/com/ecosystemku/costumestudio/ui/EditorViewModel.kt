@@ -26,10 +26,13 @@ import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ExportReport
+import com.ecosystemku.costumestudio.model.HeadShapeAdjustments
+import com.ecosystemku.costumestudio.model.HeadShapeCapabilities
 import com.ecosystemku.costumestudio.model.ItemTransform
 import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
 import com.ecosystemku.costumestudio.model.PartInfo
+import com.ecosystemku.costumestudio.model.PhysicsSwayPreset
 import com.ecosystemku.costumestudio.model.PsdLayerInfo
 import com.ecosystemku.costumestudio.model.RecolorMode
 import com.ecosystemku.costumestudio.model.RecolorPresetKind
@@ -138,6 +141,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     private var pendingRecolorProject: CostumeProject? = null
     private var recolorUndoSnapshot: CostumeProject? = null
     private var recolorModified: Boolean = false
+    private var headShapeSyncJob: Job? = null
+    @Volatile
+    private var pendingHeadShapeProject: CostumeProject? = null
+    private var headShapeUndoSnapshot: CostumeProject? = null
+    private var headShapeModified: Boolean = false
 
     val previewRenderer = Live2DPreviewRenderer { dt ->
         val h = sessionHandle
@@ -232,12 +240,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyJob?.cancel()
         throttledSyncJob?.cancel()
         recolorSyncJob?.cancel()
+        headShapeSyncJob?.cancel()
         pendingSyncProject = null
         pendingRecolorProject = null
+        pendingHeadShapeProject = null
         gestureUndoSnapshot = null
         gestureModified = false
         recolorUndoSnapshot = null
         recolorModified = false
+        headShapeUndoSnapshot = null
+        headShapeModified = false
         baseTextureCount = 0
         viewModelScope.launch {
             _uiState.update { it.copy(isBusy = true, busyMessage = "Memuat karakter...") }
@@ -319,12 +331,16 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyJob?.cancel()
         throttledSyncJob?.cancel()
         recolorSyncJob?.cancel()
+        headShapeSyncJob?.cancel()
         pendingSyncProject = null
         pendingRecolorProject = null
+        pendingHeadShapeProject = null
         gestureUndoSnapshot = null
         gestureModified = false
         recolorUndoSnapshot = null
         recolorModified = false
+        headShapeUndoSnapshot = null
+        headShapeModified = false
         baseTextureCount = 0
         previewRenderer.clearRecoloredBaseTextures()
         undoStack.clear()
@@ -544,7 +560,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
     fun openPngCropper(
         uri: Uri,
         templateItemId: String? = null,
-        replaceExisting: Boolean = false
+        replaceExisting: Boolean = false,
+        headSwapSlot: HeadSwapSlot? = null,
+        headSwapAutoHide: Boolean = true
     ) {
         if (_uiState.value.activeProject == null) return
         val oldPendingPath = _uiState.value.pendingPngCrop?.sourceFilePath
@@ -601,7 +619,9 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         originalHeight = origH,
                         autoTrimRect = autoTrim,
                         templateItemId = templateItemId,
-                        replaceExisting = replaceExisting
+                        replaceExisting = replaceExisting,
+                        headSwapSlot = headSwapSlot,
+                        headSwapAutoHide = headSwapAutoHide
                     )
                 )
             }
@@ -707,6 +727,15 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                                     sourcePngPath = finalPng.absolutePath
                                 )
                             }
+                        } else if (pending.headSwapSlot != null) {
+                            buildHeadSwapCostumeItem(
+                                slot = pending.headSwapSlot,
+                                itemId = itemId,
+                                pngPath = finalPng.absolutePath,
+                                imageWidthPx = imgSize.width,
+                                imageHeightPx = imgSize.height,
+                                summary = _uiState.value.modelSummary
+                            )
                         } else {
                             val summary = _uiState.value.modelSummary
                             val bodyPart = summary?.parts?.find { p ->
@@ -756,6 +785,13 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
             res.fold(
                 onSuccess = { newItem ->
                     val tplId = pending.templateItemId
+                    val swapSlot = pending.headSwapSlot
+                    val shouldAutoHide = swapSlot != null && pending.headSwapAutoHide
+                    val autoHideIds = if (shouldAutoHide && swapSlot != null) {
+                        resolveHeadSwapAutoHideMeshIds(swapSlot, _uiState.value.modelSummary)
+                    } else {
+                        emptyList()
+                    }
                     _uiState.update {
                         it.copy(
                             isBusy = false,
@@ -765,19 +801,28 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         )
                     }
                     mutateProject { curProj ->
+                        val nextHidden = if (autoHideIds.isNotEmpty()) {
+                            (curProj.hiddenMeshIds + autoHideIds).distinct()
+                        } else {
+                            curProj.hiddenMeshIds
+                        }
                         if (tplId != null && pending.replaceExisting) {
                             curProj.copy(
                                 customItems = curProj.customItems.map { item ->
                                     if (item.id == tplId) newItem else item
-                                }
+                                },
+                                hiddenMeshIds = nextHidden
                             )
                         } else if (tplId != null) {
                             val list = curProj.customItems.toMutableList()
                             val idx = list.indexOfFirst { it.id == tplId }
                             if (idx >= 0) list.add(idx + 1, newItem) else list.add(newItem)
-                            curProj.copy(customItems = list)
+                            curProj.copy(customItems = list, hiddenMeshIds = nextHidden)
                         } else {
-                            curProj.copy(customItems = curProj.customItems + newItem)
+                            curProj.copy(
+                                customItems = curProj.customItems + newItem,
+                                hiddenMeshIds = nextHidden
+                            )
                         }
                     }
                 },
@@ -1087,6 +1132,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val preferredTokens = when (selectedItem.attachTarget) {
             AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
             AttachTarget.HEAD_WITH_BODY -> listOf("PartHead", "Head", "PartNeck", "Neck", "UpperBody")
+            AttachTarget.BROW_R, AttachTarget.BROW_L -> listOf("PartEyebrow", "Eyebrow", "Brow", "PartHead", "Head")
             AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
             AttachTarget.ARM_R, AttachTarget.HAND_R -> listOf("PartArmR", "ArmR", "UpperBody")
             AttachTarget.ARM_L, AttachTarget.HAND_L -> listOf("PartArmL", "ArmL", "UpperBody")
@@ -1296,10 +1342,14 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         applyVersion.incrementAndGet()
         pendingSyncProject = null
         pendingRecolorProject = null
+        pendingHeadShapeProject = null
         recolorUndoSnapshot = null
         recolorModified = false
+        headShapeUndoSnapshot = null
+        headShapeModified = false
         throttledSyncJob?.cancel()
         recolorSyncJob?.cancel()
+        headShapeSyncJob?.cancel()
         _uiState.update { state ->
             val validSelected = if (keepValidSelection && state.selectedItemId != null) {
                 if (project.customItems.any { it.id == state.selectedItemId }) state.selectedItemId else null
@@ -1527,6 +1577,101 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     proj.recolorRules
                 }
             }
+        }
+    }
+
+    fun updateHeadShapeImmediate(transform: (HeadShapeAdjustments) -> HeadShapeAdjustments) {
+        mutateProject { proj ->
+            val nextAdj = transform(proj.headShape ?: HeadShapeAdjustments())
+            val nextOrNull = if (nextAdj == HeadShapeAdjustments()) null else nextAdj
+            proj.copy(headShape = nextOrNull)
+        }
+    }
+
+    fun updateHeadShapeLive(transform: (HeadShapeAdjustments) -> HeadShapeAdjustments) {
+        val current = _uiState.value.activeProject ?: return
+        val nextAdj = transform(current.headShape ?: HeadShapeAdjustments())
+        val next = current.copy(headShape = if (nextAdj == HeadShapeAdjustments()) null else nextAdj)
+        if (next == current) return
+        if (headShapeUndoSnapshot == null) {
+            headShapeUndoSnapshot = current
+            headShapeModified = false
+        }
+        headShapeModified = true
+        projectVersion.incrementAndGet()
+        pendingHeadShapeProject = next
+        _uiState.update { it.copy(activeProject = next) }
+        if (headShapeSyncJob?.isActive == true) return
+        headShapeSyncJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(90L)
+            while (isActive) {
+                val p = pendingHeadShapeProject ?: break
+                pendingHeadShapeProject = null
+                val h = sessionHandle
+                val runApplyVersion = applyVersion.get()
+                if (h != 0L) {
+                    CostumeCoreBridge.updateProjectOnSession(h, p, previewMaxSide = 1024).onSuccess {
+                        if (isActive && runApplyVersion == applyVersion.get()) {
+                            syncRecoloredBaseTextures(h, baseTextureCount)
+                            previewRenderer.setCustomAtlasPages(CostumeCoreBridge.getCustomAtlasPages(h))
+                        }
+                    }
+                }
+                if (pendingHeadShapeProject != null) {
+                    delay(90L)
+                } else {
+                    break
+                }
+            }
+        }
+    }
+
+    fun commitHeadShapeGesture() {
+        val snapshot = headShapeUndoSnapshot
+        val modified = headShapeModified
+        headShapeUndoSnapshot = null
+        headShapeModified = false
+        val current = _uiState.value.activeProject ?: return
+        if (modified && snapshot != null && snapshot != current) {
+            undoStack.addLast(snapshot)
+            if (undoStack.size > 30) undoStack.removeFirst()
+            redoStack.clear()
+        }
+        applyProjectUpdate(current, debounceMs = 0L)
+    }
+
+    fun resetHeadShape() {
+        mutateProject { proj ->
+            proj.copy(headShape = null)
+        }
+    }
+
+    fun toggleHideOriginalHair(hide: Boolean) {
+        val caps = _uiState.value.modelSummary?.headShapeCapabilities ?: return
+        if (caps.hairMeshIds.isEmpty()) return
+        mutateProject { proj ->
+            val nextHidden = if (hide) {
+                (proj.hiddenMeshIds + caps.hairMeshIds).distinct()
+            } else {
+                proj.hiddenMeshIds.filterNot { it in caps.hairMeshIds }
+            }
+            proj.copy(hiddenMeshIds = nextHidden)
+        }
+    }
+
+    fun restoreOriginalHeadMeshes() {
+        val caps = _uiState.value.modelSummary?.headShapeCapabilities ?: HeadShapeCapabilities()
+        val trackedMeshes = (
+            caps.hairMeshIds + caps.earRMeshIds + caps.earLMeshIds +
+                caps.browRMeshIds + caps.browLMeshIds
+            ).toSet()
+        mutateProject { proj ->
+            val nextMeshes = proj.hiddenMeshIds.filterNot { it in trackedMeshes }
+            val nextParts = proj.hiddenPartIds.filterNot { pid ->
+                val low = pid.lowercase()
+                low.contains("hair") || low.contains("ear") || low.contains("brow") || low.contains("mayu")
+            }
+            proj.copy(hiddenMeshIds = nextMeshes, hiddenPartIds = nextParts)
         }
     }
 
@@ -2252,6 +2397,8 @@ internal fun mirrorCostumeItem(
         AttachTarget.HAND_L -> AttachTarget.HAND_R
         AttachTarget.LEG_R -> AttachTarget.LEG_L
         AttachTarget.LEG_L -> AttachTarget.LEG_R
+        AttachTarget.BROW_R -> AttachTarget.BROW_L
+        AttachTarget.BROW_L -> AttachTarget.BROW_R
         else -> item.attachTarget
     }
 
@@ -2471,6 +2618,7 @@ internal fun resolveTargetPartForItem(
     val preferredTokens = when (item.attachTarget) {
         AttachTarget.HEAD -> listOf("PartHead", "Head", "FrontHair")
         AttachTarget.HEAD_WITH_BODY -> listOf("PartHead", "Head", "PartNeck", "Neck", "UpperBody")
+        AttachTarget.BROW_R, AttachTarget.BROW_L -> listOf("PartEyebrow", "Eyebrow", "Brow", "PartHead", "Head")
         AttachTarget.NECK -> listOf("PartNeck", "Neck", "UpperBody")
         AttachTarget.ARM_R, AttachTarget.HAND_R -> listOf("PartArmR", "ArmR", "UpperBody")
         AttachTarget.ARM_L, AttachTarget.HAND_L -> listOf("PartArmL", "ArmL", "UpperBody")
@@ -2714,6 +2862,221 @@ internal fun buildPresetRecolorRule(
         maxLightness = maxLight,
         edgeExpandPx = 1,
         protectSharedUv = true
+    )
+}
+
+internal fun resolveHeadSwapAutoHideMeshIds(
+    slot: HeadSwapSlot,
+    summary: ModelSummary?
+): List<String> {
+    val caps = summary?.headShapeCapabilities ?: return emptyList()
+    if (slot == HeadSwapSlot.EAR_LEFT_SCREEN) return caps.earRMeshIds
+    if (slot == HeadSwapSlot.EAR_RIGHT_SCREEN) return caps.earLMeshIds
+    if (slot == HeadSwapSlot.BROW_LEFT_SCREEN) return caps.browRMeshIds
+    if (slot == HeadSwapSlot.BROW_RIGHT_SCREEN) return caps.browLMeshIds
+
+    val tokens = when (slot) {
+        HeadSwapSlot.HAIR_BACK -> listOf("back", "belakang")
+        HeadSwapSlot.HAIR_SIDE -> listOf("side", "samping")
+        HeadSwapSlot.HAIR_BANGS -> listOf("front", "bang", "poni", "ahoge")
+        else -> return emptyList()
+    }
+    val partsByIndex = summary.parts.associateBy { it.index }
+    val meshesById = summary.meshes.associateBy { it.id }
+
+    fun matchesHairSlot(meshId: String): Boolean {
+        val lowMesh = meshId.lowercase()
+        if (tokens.any { lowMesh.contains(it) }) return true
+        var cur = meshesById[meshId]?.parentPart
+        var hops = 0
+        while (cur != null && hops < 32) {
+            val part = partsByIndex[cur] ?: break
+            val lowPart = part.id.lowercase()
+            if (tokens.any { lowPart.contains(it) }) return true
+            cur = part.parentPart
+            hops += 1
+        }
+        return false
+    }
+
+    return caps.hairMeshIds.filter(::matchesHairSlot)
+}
+
+internal fun buildHeadSwapCostumeItem(
+    slot: HeadSwapSlot,
+    itemId: String,
+    pngPath: String,
+    imageWidthPx: Int,
+    imageHeightPx: Int,
+    summary: ModelSummary?
+): CostumeItem {
+    val parts = summary?.parts.orEmpty()
+    val ppu = summary?.canvas?.pixelsPerUnit?.takeIf { it > 0f } ?: 1f
+
+    fun findPart(tokens: List<String>): PartInfo? =
+        tokens.firstNotNullOfOrNull { tok ->
+            parts.firstOrNull { it.id.contains(tok, ignoreCase = true) && it.meshCount > 0 }
+        } ?: tokens.firstNotNullOfOrNull { tok ->
+            parts.firstOrNull { it.id.contains(tok, ignoreCase = true) }
+        }
+
+    val headPart = findPart(listOf("PartHead", "Head", "PartFace", "Face"))
+        ?: parts.firstOrNull { it.meshCount > 0 }
+    val browPart = findPart(listOf("PartEyebrow", "Eyebrow", "Brow", "Mayu")) ?: headPart
+    val frontHairPart = findPart(listOf("PartFrontHair", "FrontHair"))
+    val sideHairPart = findPart(listOf("PartSideHair", "SideHair")) ?: frontHairPart
+    val backHairPart = findPart(listOf("PartBackHair", "BackHair"))
+    val facePart = findPart(listOf("PartFace", "Face")) ?: headPart
+
+    val anchor: DrawOrderAnchor
+    val attachTarget: AttachTarget
+    val sway: PhysicsSwayPreset
+    val fitPart: PartInfo?
+    val pivotX: Float
+    val pivotY: Float
+    val offsetXFraction: Float
+    val scaleFactor: Float
+
+    when (slot) {
+        HeadSwapSlot.HAIR_BACK -> {
+            val refId = backHairPart?.id ?: headPart?.id ?: findPart(listOf("PartUpperBody", "UpperBody"))?.id
+            anchor = if (refId != null) {
+                DrawOrderAnchor(DrawAnchorSide.BEFORE, refId, 180f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 180f)
+            }
+            attachTarget = AttachTarget.HEAD_WITH_BODY
+            sway = PhysicsSwayPreset.LIGHT
+            fitPart = backHairPart ?: headPart
+            pivotX = 0.5f
+            pivotY = 0.25f
+            offsetXFraction = 0f
+            scaleFactor = 1.0f
+        }
+        HeadSwapSlot.HAIR_SIDE -> {
+            val refId = sideHairPart?.id ?: facePart?.id ?: headPart?.id
+            anchor = if (refId != null) {
+                DrawOrderAnchor(DrawAnchorSide.AFTER, refId, 620f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 620f)
+            }
+            attachTarget = AttachTarget.HEAD_WITH_BODY
+            sway = PhysicsSwayPreset.LIGHT
+            fitPart = sideHairPart ?: headPart
+            pivotX = 0.5f
+            pivotY = 0.25f
+            offsetXFraction = 0f
+            scaleFactor = 1.0f
+        }
+        HeadSwapSlot.HAIR_BANGS -> {
+            val refId = frontHairPart?.id ?: facePart?.id ?: headPart?.id
+            anchor = if (refId != null) {
+                DrawOrderAnchor(DrawAnchorSide.AFTER, refId, 660f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 660f)
+            }
+            attachTarget = AttachTarget.HEAD
+            sway = PhysicsSwayPreset.LIGHT
+            fitPart = frontHairPart ?: headPart
+            pivotX = 0.5f
+            pivotY = 0.25f
+            offsetXFraction = 0f
+            scaleFactor = 1.0f
+        }
+        HeadSwapSlot.EAR_LEFT_SCREEN -> {
+            anchor = when {
+                frontHairPart != null -> DrawOrderAnchor(DrawAnchorSide.BEFORE, frontHairPart.id, 540f)
+                headPart != null -> DrawOrderAnchor(DrawAnchorSide.AFTER, headPart.id, 540f)
+                else -> DrawOrderAnchor(DrawAnchorSide.EXACT, null, 540f)
+            }
+            attachTarget = AttachTarget.HEAD
+            sway = PhysicsSwayPreset.NONE
+            fitPart = headPart
+            pivotX = 0.9f
+            pivotY = 0.7f
+            offsetXFraction = -0.42f
+            scaleFactor = 0.42f
+        }
+        HeadSwapSlot.EAR_RIGHT_SCREEN -> {
+            anchor = when {
+                frontHairPart != null -> DrawOrderAnchor(DrawAnchorSide.BEFORE, frontHairPart.id, 540f)
+                headPart != null -> DrawOrderAnchor(DrawAnchorSide.AFTER, headPart.id, 540f)
+                else -> DrawOrderAnchor(DrawAnchorSide.EXACT, null, 540f)
+            }
+            attachTarget = AttachTarget.HEAD
+            sway = PhysicsSwayPreset.NONE
+            fitPart = headPart
+            pivotX = 0.1f
+            pivotY = 0.7f
+            offsetXFraction = 0.42f
+            scaleFactor = 0.42f
+        }
+        HeadSwapSlot.BROW_LEFT_SCREEN -> {
+            val refId = browPart?.id ?: facePart?.id ?: headPart?.id
+            anchor = if (refId != null) {
+                DrawOrderAnchor(DrawAnchorSide.AFTER, refId, 590f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 590f)
+            }
+            attachTarget = AttachTarget.BROW_R
+            sway = PhysicsSwayPreset.NONE
+            fitPart = browPart ?: headPart
+            pivotX = 0.5f
+            pivotY = 0.5f
+            offsetXFraction = -0.24f
+            scaleFactor = 0.35f
+        }
+        HeadSwapSlot.BROW_RIGHT_SCREEN -> {
+            val refId = browPart?.id ?: facePart?.id ?: headPart?.id
+            anchor = if (refId != null) {
+                DrawOrderAnchor(DrawAnchorSide.AFTER, refId, 590f)
+            } else {
+                DrawOrderAnchor(DrawAnchorSide.EXACT, null, 590f)
+            }
+            attachTarget = AttachTarget.BROW_L
+            sway = PhysicsSwayPreset.NONE
+            fitPart = browPart ?: headPart
+            pivotX = 0.5f
+            pivotY = 0.5f
+            offsetXFraction = 0.24f
+            scaleFactor = 0.35f
+        }
+    }
+
+    val transform = if (fitPart != null && fitPart.width > 0f && fitPart.height > 0f) {
+        val fitted = computeAutoFitTransform(
+            part = fitPart,
+            imageWidthPx = imageWidthPx,
+            imageHeightPx = imageHeightPx,
+            pixelsPerUnit = ppu
+        )
+        fitted.copy(
+            centerX = fitPart.centerX + fitPart.width * offsetXFraction,
+            scaleX = (fitted.scaleX * scaleFactor).coerceIn(0.08f, 8f),
+            scaleY = (fitted.scaleY * scaleFactor).coerceIn(0.08f, 8f),
+            pivotX = pivotX,
+            pivotY = pivotY
+        )
+    } else {
+        ItemTransform(
+            centerX = (fitPart?.centerX ?: 0f),
+            centerY = (fitPart?.centerY ?: 0f),
+            scaleX = 1f,
+            scaleY = 1f,
+            pivotX = pivotX,
+            pivotY = pivotY
+        )
+    }
+
+    return CostumeItem(
+        id = itemId,
+        name = slot.displayLabel,
+        sourcePngPath = pngPath,
+        transform = transform,
+        attachTarget = attachTarget,
+        meshPreset = MeshPreset.STANDARD,
+        drawOrderAnchor = anchor,
+        physicsSway = sway
     )
 }
 

@@ -1,0 +1,435 @@
+package com.ecosystemku.costumestudio.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Face
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.ecosystemku.costumestudio.model.CostumeProject
+import com.ecosystemku.costumestudio.model.EarShapePreset
+import com.ecosystemku.costumestudio.model.HeadShapeAdjustments
+import com.ecosystemku.costumestudio.model.HeadShapeCapabilities
+import com.ecosystemku.costumestudio.model.ModelSummary
+import kotlin.math.roundToInt
+
+enum class HeadSwapSlot(val displayLabel: String) {
+    HAIR_BACK("Rambut Belakang"),
+    HAIR_SIDE("Rambut Samping"),
+    HAIR_BANGS("Poni"),
+    EAR_LEFT_SCREEN("Telinga (Kiri)"),
+    EAR_RIGHT_SCREEN("Telinga (Kanan)"),
+    BROW_LEFT_SCREEN("Alis (Kiri)"),
+    BROW_RIGHT_SCREEN("Alis (Kanan)")
+}
+
+@Composable
+fun HeadSwapSheet(
+    project: CostumeProject,
+    summary: ModelSummary?,
+    onUpdateHeadShapeLive: ((HeadShapeAdjustments) -> HeadShapeAdjustments) -> Unit,
+    onCommitHeadShapeGesture: () -> Unit,
+    onUpdateHeadShapeImmediate: ((HeadShapeAdjustments) -> HeadShapeAdjustments) -> Unit,
+    onResetHeadShape: () -> Unit,
+    onRestoreOriginalHeadMeshes: () -> Unit,
+    onToggleHideOriginalHair: (Boolean) -> Unit,
+    onOpenHeadGuide: () -> Unit,
+    onImportHeadSwapPng: (Uri, HeadSwapSlot, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val caps = summary?.headShapeCapabilities ?: HeadShapeCapabilities()
+    val adj = project.headShape ?: HeadShapeAdjustments()
+    val maxBrowOffsetY = remember(summary) { computeMaxBrowOffsetY(summary) }
+    var autoHideOriginal by remember { mutableStateOf(true) }
+    var pendingSlot by remember { mutableStateOf<HeadSwapSlot?>(null) }
+
+    val allHairHidden = caps.hairMeshIds.isNotEmpty() && caps.hairMeshIds.all { it in project.hiddenMeshIds }
+    val anyHeadMeshHidden = remember(project.hiddenMeshIds, caps) {
+        val tracked = (caps.hairMeshIds + caps.earRMeshIds + caps.earLMeshIds + caps.browRMeshIds + caps.browLMeshIds).toSet()
+        project.hiddenMeshIds.any { it in tracked }
+    }
+
+    val pngPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri ->
+        val slot = pendingSlot
+        pendingSlot = null
+        if (uri != null && slot != null) {
+            onImportHeadSwapPng(uri, slot, autoHideOriginal)
+        }
+    }
+
+    fun launchSlot(slot: HeadSwapSlot) {
+        pendingSlot = slot
+        pngPicker.launch("image/*")
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            tonalElevation = 6.dp,
+            modifier = Modifier
+                .fillMaxWidth(0.95f)
+                .fillMaxHeight(0.86f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Face, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            "Bentuk Kepala & Gaya",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Tutup")
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 6.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Button(
+                            onClick = onOpenHeadGuide,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Panduan Fokus Kepala", maxLines = 1)
+                        }
+                        if (anyHeadMeshHidden) {
+                            OutlinedButton(onClick = onRestoreOriginalHeadMeshes) {
+                                Text("Pulihkan Asli", maxLines = 1)
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Otomatis sembunyikan bagian asli",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Text(
+                                "Bisa selalu dimunculkan lagi lewat tab Bagian atau Pulihkan Asli.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = autoHideOriginal,
+                            onCheckedChange = { autoHideOriginal = it }
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    // 1. RAMBUT
+                    SectionHeader("Gaya Rambut (Ganti PNG)")
+                    Text(
+                        "Lapisan otomatis dipisah (Belakang, Samping, Poni) dengan ayunan fisika ringan agar wajah tetap jelas.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        SwapActionButton("Tambah Poni") { launchSlot(HeadSwapSlot.HAIR_BANGS) }
+                        SwapActionButton("Tambah Samping") { launchSlot(HeadSwapSlot.HAIR_SIDE) }
+                        SwapActionButton("Tambah Belakang") { launchSlot(HeadSwapSlot.HAIR_BACK) }
+                    }
+                    if (caps.hairMeshIds.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = { onToggleHideOriginalHair(!allHairHidden) },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                if (allHairHidden) "Tampilkan Semua Rambut Asli" else "Sembunyikan Semua Rambut Asli",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    // 2. TELINGA
+                    SectionHeader("Bentuk Telinga")
+                    if (caps.supportsEarDeform) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            val presets = listOf(
+                                EarShapePreset.NONE to "Asli",
+                                EarShapePreset.ELF_POINTED to "Elf Lancip",
+                                EarShapePreset.LONG_ELF to "Elf Panjang",
+                                EarShapePreset.ROUND_SMALL to "Bulat Kecil"
+                            )
+                            presets.forEach { (preset, label) ->
+                                FilterChip(
+                                    selected = adj.earPreset == preset,
+                                    onClick = { onUpdateHeadShapeImmediate { it.copy(earPreset = preset) } },
+                                    label = { Text(label, maxLines = 1) }
+                                )
+                            }
+                        }
+
+                        LabeledSlider(
+                            label = "Lebar Telinga: ${(adj.earScaleX * 100f).roundToInt()}%",
+                            value = adj.earScaleX,
+                            valueRange = 0.6f..1.6f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(earScaleX = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                        LabeledSlider(
+                            label = "Panjang Telinga: ${(adj.earScaleY * 100f).roundToInt()}%",
+                            value = adj.earScaleY,
+                            valueRange = 0.6f..1.6f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(earScaleY = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                        LabeledSlider(
+                            label = "Tarikan Ujung: ${(adj.earTipPull * 100f).roundToInt()}%",
+                            value = adj.earTipPull,
+                            valueRange = -0.3f..1.2f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(earTipPull = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                        LabeledSlider(
+                            label = "Sudut Kemiringan: ${adj.earAngleDeg.roundToInt()}°",
+                            value = adj.earAngleDeg,
+                            valueRange = -30f..30f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(earAngleDeg = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                    } else {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Telinga menyatu dengan wajah pada model ini, jadi tidak bisa ditarik langsung agar pipi tidak ikut berubah. Gunakan tombol Ganti PNG Telinga di bawah.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        SwapActionButton("Telinga Kiri Layar") { launchSlot(HeadSwapSlot.EAR_LEFT_SCREEN) }
+                        SwapActionButton("Telinga Kanan Layar") { launchSlot(HeadSwapSlot.EAR_RIGHT_SCREEN) }
+                    }
+                    Text(
+                        "Titik putar otomatis di pangkal telinga. Pasang satu sisi lalu pakai Duplikat & Cermin di tab Item untuk sisi satunya.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    HorizontalDivider()
+
+                    // 3. ALIS
+                    SectionHeader("Bentuk Alis")
+                    if (caps.supportsBrowOffset) {
+                        Text(
+                            "Perubahan ditanam langsung ke bentuk alis asli sehingga tidak tertimpa saat karakter bergerak atau berekspresi.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        LabeledSlider(
+                            label = "Tinggi Alis: ${if (adj.browOffsetY >= 0f) "+" else ""}${adj.browOffsetY.roundToInt()}",
+                            value = adj.browOffsetY.coerceIn(-maxBrowOffsetY, maxBrowOffsetY),
+                            valueRange = -maxBrowOffsetY..maxBrowOffsetY,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(browOffsetY = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                        LabeledSlider(
+                            label = "Sudut Alis: ${adj.browAngleDeg.roundToInt()}°",
+                            value = adj.browAngleDeg,
+                            valueRange = -30f..30f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(browAngleDeg = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                        LabeledSlider(
+                            label = "Ketebalan Alis: ${(adj.browThicknessScale * 100f).roundToInt()}%",
+                            value = adj.browThicknessScale,
+                            valueRange = 0.5f..2.0f,
+                            onValueChange = { v -> onUpdateHeadShapeLive { it.copy(browThicknessScale = v) } },
+                            onValueChangeFinished = onCommitHeadShapeGesture
+                        )
+                    } else {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                "Alis terpisah tidak terdeteksi otomatis. Kamu tetap bisa memasang PNG alis baru di bawah.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(10.dp)
+                            )
+                        }
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        SwapActionButton("Alis Kiri Layar") { launchSlot(HeadSwapSlot.BROW_LEFT_SCREEN) }
+                        SwapActionButton("Alis Kanan Layar") { launchSlot(HeadSwapSlot.BROW_RIGHT_SCREEN) }
+                    }
+                }
+
+                HorizontalDivider()
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    TextButton(
+                        onClick = onResetHeadShape,
+                        enabled = project.headShape != null
+                    ) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Reset Bentuk")
+                    }
+                    Button(onClick = onDismiss) {
+                        Text("Selesai")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        title,
+        style = MaterialTheme.typography.titleSmall,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary
+    )
+}
+
+@Composable
+private fun SwapActionButton(label: String, onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(4.dp))
+        Text(label, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+@Composable
+private fun LabeledSlider(
+    label: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit,
+    onValueChangeFinished: () -> Unit
+) {
+    Column {
+        Text(label, style = MaterialTheme.typography.labelSmall)
+        Slider(
+            value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            valueRange = valueRange,
+            onValueChange = onValueChange,
+            onValueChangeFinished = onValueChangeFinished
+        )
+    }
+}
+
+internal fun computeMaxBrowOffsetY(summary: ModelSummary?): Float {
+    val headHeight = summary?.parts
+        ?.firstOrNull { it.id.equals("PartHead", ignoreCase = true) && it.height > 0f }
+        ?.height
+        ?: summary?.parts
+            ?.firstOrNull { it.id.contains("face", ignoreCase = true) && it.height > 0f }
+            ?.height
+        ?: summary?.canvas?.height?.times(0.25f)
+        ?: 120f
+    return (headHeight * 0.22f).coerceAtLeast(15f)
+}

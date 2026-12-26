@@ -71,6 +71,7 @@ fun EditorScreen(
     val summary = state.modelSummary
     var selectedTab by remember { mutableIntStateOf(0) }
     var showExportSheet by remember { mutableStateOf(false) }
+    var showHeadShapeSheet by remember { mutableStateOf(false) }
 
     val selectedItem = project.customItems.find { it.id == state.selectedItemId }
 
@@ -358,7 +359,8 @@ fun EditorScreen(
                             onCommitGesture = viewModel::commitRecolorGesture,
                             onUpdateRuleImmediate = viewModel::updateRecolorRuleImmediate,
                             onToggleSplitEyes = viewModel::toggleSplitEyesHeterochromia,
-                            onToggleBrowsFollowHair = viewModel::toggleBrowsFollowHair
+                            onToggleBrowsFollowHair = viewModel::toggleBrowsFollowHair,
+                            onOpenHeadShape = { showHeadShapeSheet = true }
                         )
                         2 -> PartTab(
                             parts = summary?.parts.orEmpty(),
@@ -429,6 +431,32 @@ fun EditorScreen(
             layers = state.psdLayers,
             onConfirm = viewModel::confirmPsdLayers,
             onDismiss = viewModel::cancelPsdPicker
+        )
+    }
+
+    if (showHeadShapeSheet) {
+        HeadSwapSheet(
+            project = project,
+            summary = summary,
+            onUpdateHeadShapeLive = viewModel::updateHeadShapeLive,
+            onCommitHeadShapeGesture = viewModel::commitHeadShapeGesture,
+            onUpdateHeadShapeImmediate = viewModel::updateHeadShapeImmediate,
+            onResetHeadShape = viewModel::resetHeadShape,
+            onRestoreOriginalHeadMeshes = viewModel::restoreOriginalHeadMeshes,
+            onToggleHideOriginalHair = viewModel::toggleHideOriginalHair,
+            onOpenHeadGuide = {
+                showHeadShapeSheet = false
+                viewModel.openReferenceGuide(headOnly = true)
+            },
+            onImportHeadSwapPng = { uri, slot, autoHide ->
+                showHeadShapeSheet = false
+                viewModel.openPngCropper(
+                    uri = uri,
+                    headSwapSlot = slot,
+                    headSwapAutoHide = autoHide
+                )
+            },
+            onDismiss = { showHeadShapeSheet = false }
         )
     }
 

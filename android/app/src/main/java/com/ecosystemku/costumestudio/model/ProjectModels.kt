@@ -16,6 +16,8 @@ enum class AttachTarget {
     LEG,
     LEG_L,
     LEG_R,
+    BROW_L,
+    BROW_R,
     ROOT,
     CUSTOM
 }
@@ -154,6 +156,37 @@ data class RecolorSuggestions(
 )
 
 @Serializable
+enum class EarShapePreset {
+    NONE,
+    ELF_POINTED,
+    LONG_ELF,
+    ROUND_SMALL
+}
+
+@Serializable
+data class HeadShapeAdjustments(
+    val earPreset: EarShapePreset = EarShapePreset.NONE,
+    val earScaleX: Float = 1f,
+    val earScaleY: Float = 1f,
+    val earTipPull: Float = 0f,
+    val earAngleDeg: Float = 0f,
+    val browOffsetY: Float = 0f,
+    val browAngleDeg: Float = 0f,
+    val browThicknessScale: Float = 1f
+)
+
+@Serializable
+data class HeadShapeCapabilities(
+    val earRMeshIds: List<String> = emptyList(),
+    val earLMeshIds: List<String> = emptyList(),
+    val browRMeshIds: List<String> = emptyList(),
+    val browLMeshIds: List<String> = emptyList(),
+    val hairMeshIds: List<String> = emptyList(),
+    val supportsEarDeform: Boolean = false,
+    val supportsBrowOffset: Boolean = false
+)
+
+@Serializable
 data class CostumeProject(
     val id: String,
     val name: String,
@@ -163,7 +196,8 @@ data class CostumeProject(
     val customItems: List<CostumeItem> = emptyList(),
     val maxAtlasSize: Int = 2048,
     val updatedAtEpochMs: Long = 0L,
-    val recolorRules: List<RecolorRule> = emptyList()
+    val recolorRules: List<RecolorRule> = emptyList(),
+    val headShape: HeadShapeAdjustments? = null
 )
 
 @Serializable
@@ -227,7 +261,8 @@ data class ModelSummary(
     val deformers: List<DeformerInfo>,
     val parameters: List<ParamInfo>,
     val resolvedAnchors: Map<String, Int?> = emptyMap(),
-    val recolorSuggestions: RecolorSuggestions = RecolorSuggestions()
+    val recolorSuggestions: RecolorSuggestions = RecolorSuggestions(),
+    val headShapeCapabilities: HeadShapeCapabilities = HeadShapeCapabilities()
 )
 
 @Serializable

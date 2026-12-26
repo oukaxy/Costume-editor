@@ -1721,6 +1721,158 @@ class ProjectRepositoryTest {
         assertEquals(listOf("iris_r", "iris_l"), both.targetMeshIds)
         assertNull(both.sideFilter)
     }
+
+    @Test
+    fun legacyProjectJsonWithoutHeadShapeDecodesNullAndRoundtrips() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val legacyJson = """{"id":"old_p","name":"Old","baseModelDir":"/tmp/m"}"""
+        val legacy = json.decodeFromString(CostumeProject.serializer(), legacyJson)
+        assertNull(legacy.headShape)
+
+        val adj = com.ecosystemku.costumestudio.model.HeadShapeAdjustments(
+            earPreset = com.ecosystemku.costumestudio.model.EarShapePreset.ELF_POINTED,
+            earScaleX = 1.15f,
+            earScaleY = 1.25f,
+            earTipPull = 0.65f,
+            earAngleDeg = -8f,
+            browOffsetY = 12f,
+            browAngleDeg = 6f,
+            browThicknessScale = 1.2f
+        )
+        val project = legacy.copy(headShape = adj)
+        val encoded = json.encodeToString(CostumeProject.serializer(), project)
+        assertTrue(encoded.contains("\"earPreset\":\"ELF_POINTED\""))
+        val decoded = json.decodeFromString(CostumeProject.serializer(), encoded)
+        assertEquals(adj, decoded.headShape)
+
+        val browTarget = json.encodeToString(AttachTarget.serializer(), AttachTarget.BROW_R)
+        assertEquals("\"BROW_R\"", browTarget)
+    }
+
+    @Test
+    fun mirrorCostumeItemSwapsBrowRAndBrowLAndPreservesEarBasePivot() {
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(2000f, 2000f, 1000f, 1000f, 1f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartHead", null, true, 2, 500f, 520f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartEyebrow", 0, true, 2, 580f, 590f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList()
+        )
+        val earLeft = CostumeItem(
+            id = "e1",
+            name = "Telinga (Kiri)",
+            sourcePngPath = "/tmp/ear.png",
+            transform = ItemTransform(
+                centerX = -120f,
+                centerY = -400f,
+                scaleX = 0.6f,
+                scaleY = 0.6f,
+                rotationDeg = 12f,
+                pivotX = 0.9f,
+                pivotY = 0.7f
+            ),
+            attachTarget = AttachTarget.HEAD
+        )
+        val earRight = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(earLeft, summary, "e2")
+        assertEquals("Telinga (Kanan)", earRight.name)
+        assertEquals(120f, earRight.transform.centerX, 0.001f)
+        assertEquals(-12f, earRight.transform.rotationDeg, 0.001f)
+        assertEquals(0.1f, earRight.transform.pivotX, 0.001f)
+        assertEquals(0.7f, earRight.transform.pivotY, 0.001f)
+        assertTrue(earRight.mirrorX)
+
+        val browLeft = CostumeItem(
+            id = "b1",
+            name = "Alis (Kiri)",
+            sourcePngPath = "/tmp/brow.png",
+            attachTarget = AttachTarget.BROW_R
+        )
+        val browRight = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(browLeft, summary, "b2")
+        assertEquals(AttachTarget.BROW_L, browRight.attachTarget)
+        assertEquals("Alis (Kanan)", browRight.name)
+        val backLeft = com.ecosystemku.costumestudio.ui.mirrorCostumeItem(browRight, summary, "b3")
+        assertEquals(AttachTarget.BROW_R, backLeft.attachTarget)
+    }
+
+    @Test
+    fun headSwapPresetBuilderMapsScreenLeftAndRightCorrectly() {
+        val parts = listOf(
+            com.ecosystemku.costumestudio.model.PartInfo(0, "PartHead", null, true, 1, 500f, 520f, 0f, -400f, 200f, 220f),
+            com.ecosystemku.costumestudio.model.PartInfo(1, "PartFrontHair", 0, true, 1, 620f, 640f, 0f, -420f, 220f, 240f),
+            com.ecosystemku.costumestudio.model.PartInfo(2, "PartBackHair", 0, true, 1, 180f, 220f, 0f, -380f, 260f, 360f),
+            com.ecosystemku.costumestudio.model.PartInfo(3, "PartEyebrow", 0, true, 2, 580f, 590f, 0f, -430f, 120f, 25f)
+        )
+        val meshes = listOf(
+            com.ecosystemku.costumestudio.model.ArtMeshInfo(0, "ArtMesh_FrontA", 1, 630f, true),
+            com.ecosystemku.costumestudio.model.ArtMeshInfo(1, "ArtMesh_BackA", 2, 200f, true)
+        )
+        val caps = com.ecosystemku.costumestudio.model.HeadShapeCapabilities(
+            earRMeshIds = listOf("ear_r"),
+            earLMeshIds = listOf("ear_l"),
+            browRMeshIds = listOf("brow_r"),
+            browLMeshIds = listOf("brow_l"),
+            hairMeshIds = listOf("ArtMesh_FrontA", "ArtMesh_BackA"),
+            supportsEarDeform = true,
+            supportsBrowOffset = true
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(1000f, 2000f, 500f, 1000f, 1f),
+            parts = parts,
+            meshes = meshes,
+            deformers = emptyList(),
+            parameters = emptyList(),
+            headShapeCapabilities = caps
+        )
+
+        val bangs = com.ecosystemku.costumestudio.ui.buildHeadSwapCostumeItem(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.HAIR_BANGS, "h1", "/tmp/b.png", 200, 200, summary
+        )
+        assertEquals(AttachTarget.HEAD, bangs.attachTarget)
+        assertEquals(DrawAnchorSide.AFTER, bangs.drawOrderAnchor.side)
+        assertEquals("PartFrontHair", bangs.drawOrderAnchor.partId)
+        assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.LIGHT, bangs.physicsSway)
+
+        val backHair = com.ecosystemku.costumestudio.ui.buildHeadSwapCostumeItem(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.HAIR_BACK, "h2", "/tmp/bk.png", 200, 300, summary
+        )
+        assertEquals(AttachTarget.HEAD_WITH_BODY, backHair.attachTarget)
+        assertEquals(DrawAnchorSide.BEFORE, backHair.drawOrderAnchor.side)
+        assertEquals("PartBackHair", backHair.drawOrderAnchor.partId)
+
+        val browLeft = com.ecosystemku.costumestudio.ui.buildHeadSwapCostumeItem(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.BROW_LEFT_SCREEN, "bl", "/tmp/bl.png", 80, 20, summary
+        )
+        assertEquals(AttachTarget.BROW_R, browLeft.attachTarget)
+        assertTrue(browLeft.transform.centerX < 0f)
+
+        val earLeft = com.ecosystemku.costumestudio.ui.buildHeadSwapCostumeItem(
+            com.ecosystemku.costumestudio.ui.HeadSwapSlot.EAR_LEFT_SCREEN, "el", "/tmp/el.png", 80, 120, summary
+        )
+        assertEquals(0.9f, earLeft.transform.pivotX, 0.001f)
+        assertEquals(0.7f, earLeft.transform.pivotY, 0.001f)
+
+        assertEquals(
+            listOf("ArtMesh_FrontA"),
+            com.ecosystemku.costumestudio.ui.resolveHeadSwapAutoHideMeshIds(
+                com.ecosystemku.costumestudio.ui.HeadSwapSlot.HAIR_BANGS, summary
+            )
+        )
+        assertEquals(
+            listOf("ear_r"),
+            com.ecosystemku.costumestudio.ui.resolveHeadSwapAutoHideMeshIds(
+                com.ecosystemku.costumestudio.ui.HeadSwapSlot.EAR_LEFT_SCREEN, summary
+            )
+        )
+        assertEquals(
+            listOf("brow_l"),
+            com.ecosystemku.costumestudio.ui.resolveHeadSwapAutoHideMeshIds(
+                com.ecosystemku.costumestudio.ui.HeadSwapSlot.BROW_RIGHT_SCREEN, summary
+            )
+        )
+    }
 }
 
 

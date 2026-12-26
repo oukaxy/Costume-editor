@@ -112,10 +112,11 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
 │   │   │   ├── atlas.rs                 # Resize Lanczos3 & Shelf bin-packer PNG
 │   │   │   ├── psd.rs                   # Pembaca & pengekstrak layer Adobe PSD
 │   │   │   ├── recolor.rs               # Engine recolor tekstur UV-masked HSL/Colorize & auto-suggest
-│   │   │   ├── pipeline.rs              # Automesh, arm baking (LBS/IDW), build & export ZIP
+│   │   │   ├── head_shape.rs            # Deteksi telinga/alis terpisah, deformasi telinga & offset keyform alis
+│   │   │   ├── pipeline.rs              # Automesh, arm/brow baking (LBS/IDW), build & export ZIP
 │   │   │   ├── session.rs               # Evaluator frame real-time, cache recolor lazy & physics
-│   │   │   └── template.rs              # Renderer panduan full karakter & peta zona Voronoi
-│   │   └── tests/                       # 5 suite integration test (atlas, roundtrip, inspect_rem, psd, recolor)
+│   │   │   └── template.rs              # Renderer panduan full/close-up kepala & peta zona Voronoi
+│   │   └── tests/                       # 6 suite integration test (atlas, roundtrip, inspect_rem, psd, recolor, head_shape)
 │   ├── costume_core_jni/                # Bridge JNI cdylib -> libcostume_core.so
 │   │   └── src/lib.rs
 │   └── vendor/ayatsuri_mit/             # Crate MIT Ayatsuri2D (openmoc3, format, core, import, cmo3)
@@ -150,6 +151,7 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │           ├── ExportSheet.kt
             │           ├── FullCostumeSplitterDialog.kt
             │           ├── FullCostumeSplitterEngine.kt
+            │           ├── HeadSwapSheet.kt
             │           ├── PngCropDialog.kt
             │           ├── ProjectListScreen.kt
             │           ├── PsdLayerPickerDialog.kt
@@ -191,10 +193,10 @@ Engine ini memanfaatkan komponen berlisensi MIT dari proyek **Ayatsuri2D** (tanp
 
 ### 4.3 Skema Data Proyek (`project.rs`)
 Seluruh konfigurasi draf kostum diserialisasi sebagai JSON (`camelCase` di JSON, `SCREAMING_SNAKE_CASE` untuk enum) dan dibagikan identik dengan Kotlin (`ProjectModels.kt`):
-- `CostumeProject`: menyimpan `id`, `name`, `baseModelDir`, `hiddenPartIds`, `hiddenMeshIds`, `customItems`, `maxAtlasSize` (default `2048`), dan `updatedAtEpochMs`.
+- `CostumeProject`: menyimpan `id`, `name`, `baseModelDir`, `hiddenPartIds`, `hiddenMeshIds`, `customItems`, `recolorRules`, `headShape` (opsional `HeadShapeAdjustments`: `earPreset`, `earScaleX/Y`, `earTipPull`, `earAngleDeg`, `browOffsetY`, `browAngleDeg`, `browThicknessScale`), `maxAtlasSize` (default `2048`), dan `updatedAtEpochMs`.
 - `CostumeItem`:
   - `transform` (`ItemTransform`): `centerX`, `centerY`, `scaleX`, `scaleY`, `rotationDeg`, `pivotX` (default `0.5`), `pivotY` (default `0.5`).
-  - `attachTarget` (`AttachTarget`): `HEAD`, `HEAD_WITH_BODY`, `BODY`, `BODY_WITH_ARMS`, `NECK`, `ARM_L`, `ARM_R`, `HAND_L`, `HAND_R`, `LEG`, `LEG_L`, `LEG_R`, `ROOT`, `CUSTOM`.
+  - `attachTarget` (`AttachTarget`): `HEAD`, `HEAD_WITH_BODY`, `BODY`, `BODY_WITH_ARMS`, `NECK`, `ARM_L`, `ARM_R`, `HAND_L`, `HAND_R`, `LEG`, `LEG_L`, `LEG_R`, `BROW_L`, `BROW_R`, `ROOT`, `CUSTOM`.
   - `targetDeformerId`: ID deformer spesifik jika `attachTarget == CUSTOM`.
   - `meshPreset` (`MeshPreset`): `LIGHT`, `STANDARD`, `DENSE`.
   - `drawOrderAnchor` (`DrawOrderAnchor`): `side` (`BEFORE`, `AFTER`, `EXACT`), `partId`, `value`.
@@ -296,6 +298,7 @@ Seluruh panggilan JNI dibungkus `catch_unwind(AssertUnwindSafe(...))` untuk menc
 | `nativeExtractPsdLayers` | Memotong & mengekstrak layer `.psd` terpilih menjadi PNG | JSON (`List<ExtractedLayerPng>`) |
 | `nativeExportZip` | Membungkus modifikasi `.moc3` + aset menjadi `.zip` final | JSON (`ExportReport`) |
 | `nativeRenderReferenceTemplate` | Merender gambar panduan full karakter (1664×2496) & peta zona tubuh Voronoi | JSON (`TemplateRenderMeta`) |
+| `nativeRenderReferenceTemplateWithHeadOnly` | Merender panduan *close-up* kepala (`HEAD_ONLY`) untuk gaya rambut, telinga, dan alis | JSON (`TemplateRenderMeta`) |
 
 ### Format Biner `FramePacket` (Little-Endian)
 Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`):
@@ -387,6 +390,7 @@ Dijalankan dengan `cargo test -p costume_core --verbose`:
    - Uji **hybrid Badan + Bahu**, **hybrid Kepala + Badan**, **properti tangan kaku + pivot kustom**, dan **ayunan fisika (`physics3.json`)**: `body_with_arms_anchors_chest_and_bends_each_shoulder_independently`, `head_with_body_anchors_chest_and_turns_upper_head`, `hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending`, dan `physics_sway_swings_item_and_exports_physics3_json`.
 4. **`session_and_psd.rs`**: Pengujian `PreviewSession`, pemuatan & persistensi `Character.physics3.json`, evaluasi `FramePacket`, dan pembacaan/ekstraksi layer `.psd`.
 5. **`recolor_tests.rs`**: Pengujian skema `RecolorRule` & kompatibilitas JSON lama, filter HSL `L` (warna anime cerah vs *sclera*/kilau/*lineart*), auto-suggest termasuk fallback *heterochromia* geometris, mesh *non-rest-pose*, UV bersama & *edge expand*, tautan alis → rambut, cache lazy/proxy, refleksi warna pada panduan karakter, serta ekspor ZIP (*verbatim* vs slot ter-recolor).
+6. **`head_shape_tests.rs`**: Pengujian kompatibilitas JSON `headShape`/`EarShapePreset`/`AttachTarget::BrowL`/`BrowR`, deteksi kapabilitas telinga terpisah vs menyatu di wajah, deformasi telinga dengan pangkal dalam terkunci, ketahanan offset keyform alis di seluruh gerak parameter `PARAM_BROW_R_Y`, IDW swap PNG alis, serta zoom framing panduan `HEAD_ONLY`.
 
 ### Android (`android/app/src/test/java/.../ProjectRepositoryTest.kt`)
 Dijalankan dengan `gradle :app:testDebugUnitTest`:
@@ -397,6 +401,7 @@ Dijalankan dengan `gradle :app:testDebugUnitTest`:
 - `pngCropPixelRectAndAutoTrimComputeExpectedBounds` & `autoZoomViewRectFramesCropWithPaddingAndClampsToImageBounds`: memverifikasi pemotongan gambar PNG, auto-trim margin transparan, dan pembesaran otomatis area crop.
 - `motionClipEvaluatesLinearBezierSteppedAndLoopsFromModelDir` & `uiLabelsTranslateKonofanPartsParamsAndMisnamedArmDeformers`: memverifikasi pemutar klip `.motion3.json` dan kamus istilah awam termasuk koreksi nama deformer *copy-paste*.
 - `backBodyZoneAnchorsBehindBodyArmsAndIsolatesOverlapAndAiParsing`, `bodyWithArmsTargetRoundtripsJsonAndResolvesBodyPart`, `headWithBodyTargetRoundtripsJsonAndResolvesHeadPart`, `itemLockOpacityAndBlendModeRoundtripJson`, `handPropAndCustomPivotRoundtripAndMirror`, dan `physicsSwayPresetRoundtripsJson`.
+- `legacyProjectJsonWithoutHeadShapeDecodesNullAndRoundtrips`, `mirrorCostumeItemSwapsBrowRAndBrowLAndPreservesEarBasePivot`, dan `headSwapPresetBuilderMapsScreenLeftAndRightCorrectly`.
 
 ---
 

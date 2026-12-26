@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tune
@@ -102,7 +103,8 @@ fun ColorTab(
     onCommitGesture: () -> Unit,
     onUpdateRuleImmediate: (String, (RecolorRule) -> RecolorRule) -> Unit,
     onToggleSplitEyes: () -> Unit,
-    onToggleBrowsFollowHair: (Boolean) -> Unit
+    onToggleBrowsFollowHair: (Boolean) -> Unit,
+    onOpenHeadShape: () -> Unit = {}
 ) {
     var pickerRuleId by remember { mutableStateOf<String?>(null) }
     val rules = project.recolorRules
@@ -125,6 +127,22 @@ fun ColorTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxSize()
     ) {
+        item {
+            OutlinedButton(
+                onClick = onOpenHeadShape,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Default.Face, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "Bentuk & Gaya (Rambut, Telinga, Alis)",
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+
         item {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

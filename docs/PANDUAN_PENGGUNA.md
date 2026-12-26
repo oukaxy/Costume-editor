@@ -268,6 +268,12 @@ Tab **`Warna`** memungkinkan kamu mengubah warna bagian bawaan karakter tanpa me
   - Jika auto-deteksi pada model tertentu kurang pas, ketuk **`Atur Potongan Target`** untuk mencentang/mengecualikan `Part` atau `ArtMesh` secara manual (tersedia tombol **`Gunakan Deteksi Otomatis`**).
   - Buka **`Filter`** untuk mengatur toleransi **`Min Kepekatan`**, **`Min Terang`**, **`Maks Terang`** (melindungi putih mata/kilau/lineart), pelebaran **`Tepi`** (`0–2px`), serta **`Lindungi UV Bersama`**.
 - **Performa Mulus:** saat menggeser slider, pratinjau dirender ringan agar tidak macet; begitu jari dilepas dan saat menyimpan ZIP, hasilnya otomatis dirender pada resolusi penuh. Gambar **`Panduan`** juga otomatis mengikuti warna karakter terbarumu.
+- **Bentuk & Gaya (Rambut, Telinga, Alis):** ketuk tombol **`Bentuk & Gaya (Rambut, Telinga, Alis)`** di bagian atas tab **`Warna`** untuk membuka panel khusus:
+  - **`Panduan Fokus Kepala`**: menyimpan gambar acuan *close-up* kepala (`1664 × 1664 px`) agar kamu bisa menggambar atau membuat gaya rambut, telinga, dan alis baru dengan detail tajam.
+  - **Gaya Rambut (Ganti PNG)**: tombol **`Tambah Poni`**, **`Tambah Samping`**, dan **`Tambah Belakang`** otomatis mengatur urutan lapisan depan/belakang kepala serta ayunan fisika ringan.
+  - **Bentuk Telinga**: jika model memiliki potongan telinga terpisah, tersedia pilihan **`Asli`**, **`Elf Lancip`**, **`Elf Panjang`**, **`Bulat Kecil`** beserta slider lebar, panjang, tarikan ujung, dan sudut. Bila telinga menyatu dengan wajah pada model tersebut, aplikasi otomatis mengarahkanmu ke tombol **Ganti PNG Telinga** (titik putar otomatis di pangkal telinga dan mendukung **`Duplikat & Cermin`** di tab `Item`).
+  - **Bentuk Alis**: slider tinggi, sudut, dan ketebalan alis ditanam langsung ke seluruh posisi ekspresi sehingga tidak tertimpa saat karakter bergerak; kamu juga bisa memasang PNG alis baru (**`Alis Kiri Layar`** / **`Alis Kanan Layar`**) yang ikut naik-turun mengikuti ekspresi alis asli.
+  - Toggle **`Otomatis sembunyikan bagian asli`** menyembunyikan bagian lama saat kamu memasang PNG baru — dan kapan saja bisa dikembalikan lewat **`Pulihkan Asli`**, tab **`Bagian`**, atau **`Reset Bentuk`**.
 
 ---
 
