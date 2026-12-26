@@ -16,9 +16,10 @@ Dokumentasi lengkap tata cara penggunaan **Rem Costume Studio** (`com.ecosystemk
    - [4.1 Layar Daftar Proyek](#41-layar-daftar-proyek)
    - [4.2 Layar Editor & Kontrol Kanvas](#42-layar-editor--kontrol-kanvas)
    - [4.3 Tab `Item (N)`](#43-tab-item-n)
-   - [4.4 Tab `Bagian Asli`](#44-tab-bagian-asli)
-   - [4.5 Tab `Tes Gerak`](#45-tab-tes-gerak)
-   - [4.6 Ekspor Hasil (`Simpan Kostum Jadi (ZIP)`)](#46-ekspor-hasil-simpan-kostum-jadi-zip)
+   - [4.4 Tab `Warna` (Rambut, Mata, Alis, Kulit & Kustom)](#44-tab-warna-rambut-mata-alis-kulit--kustom)
+   - [4.5 Tab `Bagian Asli`](#45-tab-bagian-asli)
+   - [4.6 Tab `Tes Gerak`](#46-tab-tes-gerak)
+   - [4.7 Ekspor Hasil (`Simpan Kostum Jadi (ZIP)`)](#47-ekspor-hasil-simpan-kostum-jadi-zip)
 5. [Resep Praktis, Tips & Trik per Jenis Kostum](#5-resep-praktis-tips--trik-per-jenis-kostum)
 6. [Troubleshooting & FAQ](#6-troubleshooting--faq)
 7. [Checklist Sebelum Ekspor Final](#7-checklist-sebelum-ekspor-final)
@@ -254,7 +255,23 @@ Muncul di bagian bawah kartu item yang sedang aktif:
 
 ---
 
-### 4.4 Tab `Bagian Asli`
+### 4.4 Tab `Warna` (Rambut, Mata, Alis, Kulit & Kustom)
+
+Tab **`Warna`** memungkinkan kamu mengubah warna bagian bawaan karakter tanpa menimpa file tekstur asli dan tanpa merusak animasi, kedip, lirik, atau fisika rambut:
+- **Preset Cepat:** ketuk **`Rambut`**, **`Mata`**, **`Alis`**, **`Kulit`**, atau **`+ Kustom`** untuk menambah aturan warna.
+- **Palet Warna & Mode:**
+  - Ketuk lingkaran **warna cepat** (*swatch*) untuk langsung beralih ke mode **`Ganti Warna`** (cocok untuk ubah warna drastis, misalnya biru → cokelat/pirang/merah).
+  - Pilih **`Geser Warna`** bila hanya ingin memutar rona dari warna asli sambil mempertahankan variasi gradasi bawaan.
+- **Mata Kiri & Kanan Berbeda (*Heterochromia*):** aktifkan **`Pisah Mata Kiri & Kanan`** di atas daftar kartu mata. Putih mata (*sclera*) dan kilau cahaya tetap terjaga tidak ikut berubah.
+- **Alis Ikut Warna Rambut:** pada kartu **`Alis`**, aktifkan **`Ikut Warna Rambut`** (selama kartu **`Rambut`** aktif). Jika kartu rambut dimatikan atau dihapus, tautan dilepas otomatis tanpa menghilangkan warna alis terakhir.
+- **Atur Potongan Target & Filter:**
+  - Jika auto-deteksi pada model tertentu kurang pas, ketuk **`Atur Potongan Target`** untuk mencentang/mengecualikan `Part` atau `ArtMesh` secara manual (tersedia tombol **`Gunakan Deteksi Otomatis`**).
+  - Buka **`Filter`** untuk mengatur toleransi **`Min Kepekatan`**, **`Min Terang`**, **`Maks Terang`** (melindungi putih mata/kilau/lineart), pelebaran **`Tepi`** (`0–2px`), serta **`Lindungi UV Bersama`**.
+- **Performa Mulus:** saat menggeser slider, pratinjau dirender ringan agar tidak macet; begitu jari dilepas dan saat menyimpan ZIP, hasilnya otomatis dirender pada resolusi penuh. Gambar **`Panduan`** juga otomatis mengikuti warna karakter terbarumu.
+
+---
+
+### 4.5 Tab `Bagian Asli`
 
 - **`Sembunyikan / Tampilkan Baju Lama`**: Tombol cepat untuk menyembunyikan sekaligus bagian pakaian bawaan yang terdeteksi otomatis.
 - **Daftar Pohon Bagian Asli**: Buka tiap bagian untuk menyembunyikan/menampilkan potongan individual di dalamnya (misalnya hanya menyembunyikan pita dada lama sambil tetap membiarkan kancing atau kerah asli).
@@ -264,7 +281,7 @@ Muncul di bagian bawah kartu item yang sedang aktif:
 
 ---
 
-### 4.5 Tab `Tes Gerak`
+### 4.6 Tab `Tes Gerak`
 
 - **`Pose Awal`**: Mengembalikan semua parameter ke posisi netral (diam/default) dan membatalkan pilihan motion aktif.
 - **`Cek Hasil Akhir`**: Membuka **`Pratinjau Hasil Akhir`** (validator WebView **Live2D Cubism 4** *offline*) untuk memastikan file `.moc3`, `.model3.json`, atlas, dan *physics* hasil ekspor terbaca tanpa error di runtime Cubism resmi.
@@ -276,7 +293,7 @@ Muncul di bagian bawah kartu item yang sedang aktif:
 
 ---
 
-### 4.6 Ekspor Hasil (`Simpan Kostum Jadi (ZIP)`)
+### 4.7 Ekspor Hasil (`Simpan Kostum Jadi (ZIP)`)
 
 Diakses dari ikon unduh di kanan atas editor:
 - **`Nama file kostum`**: Tentukan nama file output `.zip`.

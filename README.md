@@ -111,10 +111,11 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
 │   │   │   ├── inspect.rs               # Ringkasan model & heuristik pemilihan deformer/lengan
 │   │   │   ├── atlas.rs                 # Resize Lanczos3 & Shelf bin-packer PNG
 │   │   │   ├── psd.rs                   # Pembaca & pengekstrak layer Adobe PSD
+│   │   │   ├── recolor.rs               # Engine recolor tekstur UV-masked HSL/Colorize & auto-suggest
 │   │   │   ├── pipeline.rs              # Automesh, arm baking (LBS/IDW), build & export ZIP
-│   │   │   ├── session.rs               # Evaluator frame real-time & physics
+│   │   │   ├── session.rs               # Evaluator frame real-time, cache recolor lazy & physics
 │   │   │   └── template.rs              # Renderer panduan full karakter & peta zona Voronoi
-│   │   └── tests/                       # 4 suite integration test (atlas, roundtrip, inspect_rem, psd)
+│   │   └── tests/                       # 5 suite integration test (atlas, roundtrip, inspect_rem, psd, recolor)
 │   ├── costume_core_jni/                # Bridge JNI cdylib -> libcostume_core.so
 │   │   └── src/lib.rs
 │   └── vendor/ayatsuri_mit/             # Crate MIT Ayatsuri2D (openmoc3, format, core, import, cmo3)
@@ -157,6 +158,7 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │           ├── WebViewValidatorDialog.kt
             │           ├── WhiteBackgroundRemover.kt
             │           └── tabs/
+            │               ├── ColorTab.kt
             │               ├── ItemTab.kt
             │               ├── PartTab.kt
             │               └── MotionTestTab.kt
@@ -283,7 +285,9 @@ Seluruh panggilan JNI dibungkus `catch_unwind(AssertUnwindSafe(...))` untuk menc
 | `nativeCreateSession` | Membuka `PreviewSession` di heap & mengembalikan pointer `jlong` | `Long` (Handle) |
 | `nativeDestroySession` | Membebaskan memori `Box::from_raw` saat editor ditutup | `Unit` |
 | `nativeGetSessionSummary` | Mengambil `ModelSummary` dari sesi aktif | JSON (`ModelSummary`) |
-| `nativeUpdateProjectOnSession` | Membangun ulang model + atlas pada sesi aktif | JSON (`Int` jumlah halaman atlas) |
+| `nativeUpdateProjectOnSession` | Membangun ulang model + atlas (full-res) pada sesi aktif | JSON (`Int` jumlah halaman atlas) |
+| `nativeUpdateProjectOnSessionWithPreviewCap` | Membangun ulang model + recolor proxy (`<= previewMaxSide px`) saat drag slider | JSON (`Int` jumlah halaman atlas) |
+| `nativeGetRecoloredBaseTextureRgba` | Paket biner raw RGBA8 `[w: u32, h: u32, rgba...]` slot tekstur dasar hasil recolor | `ByteArray?` |
 | `nativeGetBaseTexturePaths` | Daftar path absolut tekstur asli model | `Array<String>` |
 | `nativeGetCustomAtlasPages` | Byte PNG halaman atlas tambahan yang dihasilkan | `Array<ByteArray>` |
 | `nativeEvaluateFrame` | Evaluasi satu frame animasi/pose menjadi paket biner | `ByteArray` (`FramePacket`) |
@@ -382,6 +386,7 @@ Dijalankan dengan `cargo test -p costume_core --verbose`:
    - Uji resolusi rig model nyata bergaya Konofan (`konofan_style_copy_pasted_left_arm_ids_and_dedicated_neck_head_resolution`): memverifikasi lengan kiri dengan ID *copy-paste* `B_ARM_R_*`, penyaringan sakelar pose tangan diskret, resolusi `PartNeck`, serta pemilihan warp kepala penuh.
    - Uji **hybrid Badan + Bahu**, **hybrid Kepala + Badan**, **properti tangan kaku + pivot kustom**, dan **ayunan fisika (`physics3.json`)**: `body_with_arms_anchors_chest_and_bends_each_shoulder_independently`, `head_with_body_anchors_chest_and_turns_upper_head`, `hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending`, dan `physics_sway_swings_item_and_exports_physics3_json`.
 4. **`session_and_psd.rs`**: Pengujian `PreviewSession`, pemuatan & persistensi `Character.physics3.json`, evaluasi `FramePacket`, dan pembacaan/ekstraksi layer `.psd`.
+5. **`recolor_tests.rs`**: Pengujian skema `RecolorRule` & kompatibilitas JSON lama, filter HSL `L` (warna anime cerah vs *sclera*/kilau/*lineart*), auto-suggest termasuk fallback *heterochromia* geometris, mesh *non-rest-pose*, UV bersama & *edge expand*, tautan alis → rambut, cache lazy/proxy, refleksi warna pada panduan karakter, serta ekspor ZIP (*verbatim* vs slot ter-recolor).
 
 ### Android (`android/app/src/test/java/.../ProjectRepositoryTest.kt`)
 Dijalankan dengan `gradle :app:testDebugUnitTest`:
