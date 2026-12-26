@@ -127,6 +127,7 @@ fn preview_session_evaluates_and_hides_parts() {
         hidden_mesh_ids: vec![],
         custom_items: vec![],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -281,6 +282,7 @@ fn preview_session_loads_and_preserves_physics_across_project_updates() {
         hidden_mesh_ids: vec![],
         custom_items: vec![],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };

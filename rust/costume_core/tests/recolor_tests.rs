@@ -119,6 +119,7 @@ fn empty_project(recolor_rules: Vec<RecolorRule>) -> CostumeProject {
         hidden_mesh_ids: Vec::new(),
         custom_items: Vec::new(),
         recolor_rules,
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     }

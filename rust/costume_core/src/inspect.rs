@@ -74,6 +74,8 @@ pub struct ModelSummary {
     pub resolved_anchors: HashMap<String, Option<usize>>,
     #[serde(default)]
     pub recolor_suggestions: crate::recolor::RecolorSuggestions,
+    #[serde(default)]
+    pub head_shape_capabilities: crate::head_shape::HeadShapeCapabilities,
 }
 
 pub fn summarize_model(model: &Model) -> ModelSummary {
@@ -355,6 +357,7 @@ pub fn summarize_model(model: &Model) -> ModelSummary {
         parameters,
         resolved_anchors,
         recolor_suggestions: crate::recolor::suggest_recolor_targets(model),
+        head_shape_capabilities: crate::head_shape::detect_head_shape_capabilities(model),
     }
 }
 
@@ -394,7 +397,7 @@ pub fn resolve_anchor_with_custom(
     match target {
         AttachTarget::Root => None,
         AttachTarget::Custom => None,
-        AttachTarget::Head | AttachTarget::HeadWithBody => find_best_deformer_opts(
+        AttachTarget::Head | AttachTarget::HeadWithBody | AttachTarget::BrowL | AttachTarget::BrowR => find_best_deformer_opts(
             model,
             &FindDeformerOpts {
                 param_tokens: &["paramanglex", "paramangley", "paramanglez"],

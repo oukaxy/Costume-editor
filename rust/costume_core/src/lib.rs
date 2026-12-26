@@ -3,6 +3,7 @@
 use thiserror::Error;
 
 pub mod atlas;
+pub mod head_shape;
 pub mod inspect;
 pub mod pipeline;
 pub mod project;

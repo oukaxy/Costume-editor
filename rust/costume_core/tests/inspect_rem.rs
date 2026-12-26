@@ -59,6 +59,7 @@ fn inspect_real_rem_swimsuit_if_present() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -469,6 +470,7 @@ fn arm_r_multi_joint_sleeve_bends_at_elbow_and_roundtrips_moc3() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -1213,6 +1215,7 @@ fn arm_items_follow_dynamic_arm_order_behind_body_and_skirt() {
             },
         ],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -1592,6 +1595,7 @@ fn custom_items_follow_dynamic_visibility_normal_inverted_and_hidden_part() {
             make_item("part_follower", "PartArmSwap", false),
         ],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -1806,6 +1810,7 @@ fn custom_item_anchors_between_upper_arm_and_forearm_meshes_even_with_tight_gaps
             make_item("tie_before", DrawAnchorSide::Before, "ArtMeshForearmTie"),
         ],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -2444,6 +2449,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -2624,6 +2630,7 @@ fn leg_r_and_leg_l_follow_multi_joint_knee_bend_and_direct_shared_part_foot_defo
             },
         ],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -2862,6 +2869,7 @@ fn leg_spatial_tracker_follows_cryptic_deformers_intermediate_pose_keys_and_lega
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -3062,6 +3070,7 @@ fn wide_sleeve_preserves_elbow_volume_at_90_deg_bend() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -3290,6 +3299,7 @@ fn hide_on_motion_hides_accessory_when_shoulder_or_arm_rotates_and_roundtrips_mo
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -3612,6 +3622,7 @@ fn grouped_draw_order_preserves_after_order_root_exact_and_body_bag_before_dynam
             ),
         ],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -3856,6 +3867,7 @@ fn proximal_shoulder_cap_stays_anchored_on_inward_rotation() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -4124,6 +4136,7 @@ fn custom_arm_sleeve_ignores_fading_parent_deformer_opacity() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -4332,6 +4345,7 @@ fn arm_sleeve_snaps_dynamic_draw_order_cleanly_without_mid_torso_sweep() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -4424,6 +4438,7 @@ fn rem_swimsuit_arm_l_outer_elbow_stays_full_past_180_deg() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -4701,6 +4716,7 @@ fn body_with_arms_anchors_chest_and_bends_each_shoulder_independently() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -4909,6 +4925,7 @@ fn hand_rigid_prop_and_custom_pivot_follow_wrist_without_bending() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -5073,6 +5090,7 @@ fn physics_sway_swings_item_and_exports_physics3_json() {
             physics_sway: PhysicsSwayPreset::Strong,
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -5367,6 +5385,7 @@ fn head_with_body_anchors_chest_and_turns_upper_head() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };

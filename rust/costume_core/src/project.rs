@@ -15,6 +15,8 @@ pub enum AttachTarget {
     Leg,
     LegL,
     LegR,
+    BrowL,
+    BrowR,
     Root,
     Custom,
 }
@@ -332,6 +334,52 @@ impl RecolorRule {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum EarShapePreset {
+    #[default]
+    None,
+    ElfPointed,
+    LongElf,
+    RoundSmall,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadShapeAdjustments {
+    #[serde(default)]
+    pub ear_preset: EarShapePreset,
+    #[serde(default = "default_one")]
+    pub ear_scale_x: f32,
+    #[serde(default = "default_one")]
+    pub ear_scale_y: f32,
+    #[serde(default)]
+    pub ear_tip_pull: f32,
+    #[serde(default)]
+    pub ear_angle_deg: f32,
+    #[serde(default)]
+    pub brow_offset_y: f32,
+    #[serde(default)]
+    pub brow_angle_deg: f32,
+    #[serde(default = "default_one")]
+    pub brow_thickness_scale: f32,
+}
+
+impl Default for HeadShapeAdjustments {
+    fn default() -> Self {
+        Self {
+            ear_preset: EarShapePreset::None,
+            ear_scale_x: 1.0,
+            ear_scale_y: 1.0,
+            ear_tip_pull: 0.0,
+            ear_angle_deg: 0.0,
+            brow_offset_y: 0.0,
+            brow_angle_deg: 0.0,
+            brow_thickness_scale: 1.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CostumeProject {
@@ -346,6 +394,8 @@ pub struct CostumeProject {
     pub custom_items: Vec<CostumeItem>,
     #[serde(default)]
     pub recolor_rules: Vec<RecolorRule>,
+    #[serde(default)]
+    pub head_shape: Option<HeadShapeAdjustments>,
     #[serde(default = "default_atlas_max")]
     pub max_atlas_size: u32,
     #[serde(default)]

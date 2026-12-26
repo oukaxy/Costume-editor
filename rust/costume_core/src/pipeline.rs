@@ -5572,6 +5572,182 @@ fn apply_physics_sway(
     })
 }
 
+fn try_bake_brow_swap_binding(
+    base_model: &Model,
+    is_left_rig: bool,
+    world_points: &[(f32, f32)],
+    opacity: f32,
+    draw_order: f32,
+) -> Option<BakedArmMesh> {
+    if world_points.is_empty() || base_model.parameters.is_empty() {
+        return None;
+    }
+    let caps = crate::head_shape::detect_head_shape_capabilities(base_model);
+    let brow_ids = if is_left_rig {
+        &caps.brow_l_mesh_ids
+    } else {
+        &caps.brow_r_mesh_ids
+    };
+    let brow_indices: Vec<usize> = base_model
+        .art_meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| brow_ids.iter().any(|id| id == &m.id))
+        .map(|(i, _)| i)
+        .collect();
+    if brow_indices.is_empty() {
+        return None;
+    }
+    let parent_deformer = brow_indices
+        .first()
+        .and_then(|&mi| base_model.art_meshes.get(mi))
+        .and_then(|m| m.parent_deformer.map(|d| d as usize))
+        .or_else(|| resolve_anchor_with_custom(base_model, &AttachTarget::Head, None));
+
+    let rest_puppet = create_rest_puppet(base_model);
+    let sample_points = |p: &Puppet| -> Vec<(f32, f32)> {
+        let mut pts = Vec::new();
+        for &mi in &brow_indices {
+            if let Some(geom) = p.mesh_geometry(mi) {
+                for pair in geom.positions.chunks_exact(2) {
+                    if let (Some(&x), Some(&y)) = (pair.first(), pair.get(1))
+                        && x.is_finite()
+                        && y.is_finite()
+                    {
+                        pts.push((x, y));
+                    }
+                }
+            }
+        }
+        pts
+    };
+    let rest_pts = sample_points(&rest_puppet);
+    if rest_pts.is_empty() {
+        return None;
+    }
+    let centroid = |pts: &[(f32, f32)]| -> (f32, f32) {
+        let mut sx = 0.0f64;
+        let mut sy = 0.0f64;
+        for &(x, y) in pts {
+            sx += x as f64;
+            sy += y as f64;
+        }
+        let n = pts.len().max(1) as f64;
+        ((sx / n) as f32, (sy / n) as f32)
+    };
+    let (rcx, rcy) = centroid(&rest_pts);
+
+    // Collect distinct parameter indices bound on the brow meshes themselves.
+    let mut param_candidates: Vec<u32> = Vec::new();
+    for &mi in &brow_indices {
+        if let Some(mesh) = base_model.art_meshes.get(mi) {
+            for ax in &mesh.binding.axes {
+                if !param_candidates.contains(&ax.parameter) {
+                    param_candidates.push(ax.parameter);
+                }
+            }
+        }
+    }
+    // Score parameters by displacement of the brow vertices relative to rest.
+    let mut scored: Vec<(f32, u32)> = Vec::new();
+    for pid in param_candidates {
+        let Some(param) = base_model.parameters.get(pid as usize) else {
+            continue;
+        };
+        let mut max_disp = 0.0f32;
+        for &val in &[param.min, param.max] {
+            let mut p = create_rest_puppet(base_model);
+            p.set_value(pid as usize, val);
+            p.update();
+            let pts = sample_points(&p);
+            for (a, b) in rest_pts.iter().zip(pts.iter()) {
+                let d = ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt();
+                max_disp = max_disp.max(d);
+            }
+        }
+        if max_disp > 0.5 {
+            scored.push((max_disp, pid));
+        }
+    }
+    if scored.is_empty() {
+        return None;
+    }
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let axes_count = scored.len().min(2);
+    let mut axes = Vec::with_capacity(axes_count);
+    for (_, pid) in scored.into_iter().take(axes_count) {
+        let Some(param) = base_model.parameters.get(pid as usize) else {
+            continue;
+        };
+        let max_keys = if axes_count == 1 { 5 } else { 3 };
+        let mut keys = vec![param.min, param.default, param.max];
+        if max_keys >= 5 {
+            keys.push((param.min + param.default) * 0.5);
+            keys.push((param.default + param.max) * 0.5);
+        }
+        keys.sort_by(|a, b| a.total_cmp(b));
+        keys.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+        axes.push(BindingAxis {
+            parameter: pid,
+            keys,
+        });
+    }
+    let binding = Binding {
+        axes,
+        curves: Vec::new(),
+    };
+    let kf_count: usize = binding
+        .axes
+        .iter()
+        .map(|a| a.keys.len().max(1))
+        .fold(1usize, |acc, n| acc.saturating_mul(n));
+    let mut positions = Vec::with_capacity(kf_count * world_points.len() * 2);
+
+    let mut combo = vec![0usize; binding.axes.len()];
+    for _ in 0..kf_count {
+        let mut p = create_rest_puppet(base_model);
+        for (ai, ax) in binding.axes.iter().enumerate() {
+            if let Some(&ki) = combo.get(ai)
+                && let Some(&val) = ax.keys.get(ki)
+            {
+                p.set_value(ax.parameter as usize, val);
+            }
+        }
+        p.update();
+        let pts = sample_points(&p);
+        let (ccx, ccy) = centroid(&pts);
+        let dx = ccx - rcx;
+        let dy = ccy - rcy;
+
+        // Subtract parent deformer's own displacement cleanly via to_local_deformer.
+        for &(wx, wy) in world_points {
+            let local = to_local_deformer(&p, parent_deformer, (wx + dx, wy + dy));
+            positions.push(local.0);
+            positions.push(local.1);
+        }
+
+        // Advance odometer across binding axes.
+        for (ai, ax) in binding.axes.iter().enumerate() {
+            if let Some(c) = combo.get_mut(ai) {
+                *c += 1;
+                if *c < ax.keys.len() {
+                    break;
+                }
+                *c = 0;
+            }
+        }
+    }
+
+    Some(BakedArmMesh {
+        parent_deformer,
+        binding,
+        positions,
+        opacities: vec![opacity; kf_count],
+        draw_orders: vec![draw_order; kf_count],
+        sort_axis: None,
+    })
+}
+
 pub fn build_modified_model(
     base_moc3: &[u8],
     base_texture_count: usize,
@@ -5579,6 +5755,10 @@ pub fn build_modified_model(
     item_rgba: &HashMap<String, (u32, u32, Vec<u8>)>,
 ) -> Result<ModifiedBundle, CoreError> {
     let mut model = from_moc3(base_moc3)?;
+    if let Some(ref adj) = project.head_shape {
+        crate::head_shape::apply_ear_deformation(&mut model, adj);
+        crate::head_shape::apply_brow_vertex_offsets(&mut model, adj);
+    }
     let active_items: Vec<&CostumeItem> =
         project.custom_items.iter().filter(|it| it.visible).collect();
     let orig_model = (!active_items.is_empty()).then(|| model.clone());
@@ -5755,6 +5935,12 @@ pub fn build_modified_model(
                 .as_deref()
                 .is_none_or(|s| s.trim().is_empty());
 
+        let is_auto_brow = matches!(item.attach_target, AttachTarget::BrowL | AttachTarget::BrowR)
+            && item
+                .target_deformer_id
+                .as_deref()
+                .is_none_or(|s| s.trim().is_empty());
+
         let baked_arm = if let Some(orig) = orig_model.as_ref() {
             if is_auto_arm {
                 try_bake_arm_binding(
@@ -5782,6 +5968,14 @@ pub fn build_modified_model(
             } else if is_auto_head_with_body {
                 try_bake_head_with_body_binding(
                     orig,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_brow {
+                try_bake_brow_swap_binding(
+                    orig,
+                    item.attach_target == AttachTarget::BrowL,
                     &world_points,
                     item.opacity,
                     draw_order,

@@ -1076,6 +1076,7 @@ pub fn geometry_cache_signature(project: &CostumeProject) -> u64 {
         &project.hidden_part_ids,
         &project.hidden_mesh_ids,
         &project.custom_items,
+        &project.head_shape,
         project.max_atlas_size,
     ))
     .unwrap_or_default();

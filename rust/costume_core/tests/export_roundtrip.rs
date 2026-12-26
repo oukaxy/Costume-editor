@@ -75,6 +75,7 @@ fn roundtrip_rem_swimsuit_hide_upper_body_and_bind_hoodie() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
@@ -211,6 +212,7 @@ fn empty_alpha_item_returns_clean_error() {
             physics_sway: Default::default(),
         }],
         recolor_rules: Vec::new(),
+        head_shape: None,
         max_atlas_size: 2048,
         updated_at_epoch_ms: 0,
     };
