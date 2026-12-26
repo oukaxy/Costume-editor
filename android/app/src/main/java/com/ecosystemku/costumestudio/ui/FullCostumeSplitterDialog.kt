@@ -110,7 +110,7 @@ data class PendingFullCostumeSplit(
     val initialZoneGrid: ByteArray
 )
 
-private enum class BrushSizePreset(val label: String, val radiusNormX: Float) {
+internal enum class BrushSizePreset(val label: String, val radiusNormX: Float) {
     SMALL("Kecil", 0.025f),
     MEDIUM("Sedang", 0.052f),
     LARGE("Besar", 0.095f)

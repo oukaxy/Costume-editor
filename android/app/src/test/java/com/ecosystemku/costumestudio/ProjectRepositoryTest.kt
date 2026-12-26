@@ -1925,6 +1925,132 @@ class ProjectRepositoryTest {
         assertTrue(earRight.contains("points RIGHT"))
         assertTrue(earRight.contains("LEFT edge"))
     }
+
+    @Test
+    fun headSplitterExtractsHairAndEarsIndependentlyWithoutOverlapBleed() {
+        val zw = 40
+        val zh = 40
+        val empty = com.ecosystemku.costumestudio.ui.createEmptyHeadZoneGrid(zw, zh)
+        assertEquals(zw * zh, empty.size)
+        assertTrue(empty.all { it == com.ecosystemku.costumestudio.ui.HeadSplitZone.SKIP.id })
+
+        val meta = com.ecosystemku.costumestudio.model.TemplateRenderMeta(
+            imageWidth = 1000,
+            imageHeight = 1000,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            frameMinX = -100f,
+            frameMinY = -100f,
+            frameMaxX = 100f,
+            frameMaxY = 100f,
+            pixelsPerUnit = 5f,
+            guidePngPath = "",
+            zoneMapPath = ""
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(200f, 200f, 100f, 100f, 5f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartHead", null, true, 1, 400f, 500f, 0f, 0f, 100f, 110f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartEyebrow", 0, true, 2, 550f, 560f, 0f, -10f, 60f, 16f),
+                com.ecosystemku.costumestudio.model.PartInfo(2, "PartFrontHair", 0, true, 1, 600f, 650f, 0f, -20f, 100f, 80f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList()
+        )
+
+        val preset = com.ecosystemku.costumestudio.ui.buildDefaultHeadZoneGrid(zw, zh, meta, summary)
+        // Center face/eyes area stays SKIP; top bangs, flanks, ears, brows, and bottom-outer back hair are populated
+        assertEquals(com.ecosystemku.costumestudio.ui.HeadSplitZone.SKIP.id, preset[25 * zw + 20])
+        assertEquals(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BACK.id, preset[38 * zw + 2])
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BANGS.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_SIDE.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_LEFT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_RIGHT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.BROW_LEFT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.BROW_RIGHT_SCREEN.id))
+
+        // Weight map: hair expands into adjacent hair, NEVER into SKIP or ear/brow
+        val grid = com.ecosystemku.costumestudio.ui.createEmptyHeadZoneGrid(10, 10)
+        for (y in 0 until 10) {
+            for (x in 0 until 10) {
+                grid[y * 10 + x] = when {
+                    x < 4 -> com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BANGS.id
+                    x in 4..6 -> com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_SIDE.id
+                    x == 7 -> com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_RIGHT_SCREEN.id
+                    else -> com.ecosystemku.costumestudio.ui.HeadSplitZone.SKIP.id
+                }
+            }
+        }
+        val bangsWeights = com.ecosystemku.costumestudio.ui.buildHeadZoneWeightMap(
+            grid, 10, 10, com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BANGS.id, overlapCells = 2
+        )
+        assertTrue("Bangs should blend into adjacent side hair", bangsWeights[5 * 10 + 4] > 0f)
+        assertEquals("Bangs must not bleed into ear", 0f, bangsWeights[5 * 10 + 7], 1e-5f)
+        assertEquals("Bangs must not bleed into SKIP", 0f, bangsWeights[5 * 10 + 9], 1e-5f)
+
+        val earWeights = com.ecosystemku.costumestudio.ui.buildHeadZoneWeightMap(
+            grid, 10, 10, com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_RIGHT_SCREEN.id, overlapCells = 3
+        )
+        assertEquals("Ear must stay hard-isolated from adjacent hair", 0f, earWeights[5 * 10 + 6], 1e-5f)
+        assertEquals(1f, earWeights[5 * 10 + 7], 1e-5f)
+
+        // Extract slice & verify pivot-preserving model-space alignment
+        val srcW = 100
+        val srcH = 100
+        val srcPx = IntArray(srcW * srcH)
+        for (y in 20 until 50) {
+            for (x in 10 until 30) {
+                srcPx[y * srcW + x] = 0xFFFF8844.toInt()
+            }
+        }
+        val sliceGrid = com.ecosystemku.costumestudio.ui.createEmptyHeadZoneGrid(10, 10)
+        for (y in 2 until 5) {
+            for (x in 1 until 3) {
+                sliceGrid[y * 10 + x] = com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_LEFT_SCREEN.id
+            }
+        }
+        val overlay = com.ecosystemku.costumestudio.ui.computeOverlayNormRect(
+            srcW, srcH, meta.imageWidth, meta.imageHeight, com.ecosystemku.costumestudio.ui.FullCostumeAlignment()
+        )
+        val slice = com.ecosystemku.costumestudio.ui.extractHeadZoneSlice(
+            srcPx, srcW, srcH, sliceGrid, 10, 10, overlay,
+            com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_LEFT_SCREEN, overlapCells = 0
+        )!!
+        assertTrue(slice.opaquePixelCount > 100)
+
+        val item = com.ecosystemku.costumestudio.ui.buildHeadSplitCostumeItem(
+            zone = com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_LEFT_SCREEN,
+            itemId = "ear1",
+            pngPath = "/tmp/ear1.png",
+            sliceLeftPx = slice.leftPx,
+            sliceTopPx = slice.topPx,
+            sliceWidthPx = slice.widthPx,
+            sliceHeightPx = slice.heightPx,
+            normalizedWidthPx = slice.widthPx,
+            normalizedHeightPx = slice.heightPx,
+            srcWidth = srcW,
+            srcHeight = srcH,
+            overlay = overlay,
+            meta = meta,
+            summary = summary
+        )
+        val exact = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta, overlay, srcW, srcH, slice.leftPx, slice.topPx, slice.widthPx, slice.heightPx,
+            slice.widthPx, slice.heightPx, zone = null
+        )
+        val wWorld = slice.widthPx.toFloat() * item.transform.scaleX / meta.pixelsPerUnit
+        val hWorld = slice.heightPx.toFloat() * item.transform.scaleY / meta.pixelsPerUnit
+        // Verify rendered left/top edges match exact unshifted bounds even with ear base pivot (0.9, 0.7)
+        assertEquals(0.9f, item.transform.pivotX, 1e-4f)
+        assertEquals(0.7f, item.transform.pivotY, 1e-4f)
+        val exactLeft = exact.centerX - 0.5f * wWorld
+        val exactTop = exact.centerY - 0.5f * hWorld
+        assertEquals(exactLeft, item.transform.centerX - item.transform.pivotX * wWorld, 1e-3f)
+        assertEquals(exactTop, item.transform.centerY - item.transform.pivotY * hWorld, 1e-3f)
+        assertEquals(com.ecosystemku.costumestudio.model.AttachTarget.HEAD, item.attachTarget)
+        assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.NONE, item.physicsSway)
+    }
 }
 
 

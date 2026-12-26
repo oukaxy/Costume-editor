@@ -85,6 +85,7 @@ data class EditorUiState(
     val pendingPngCrop: PendingPngCrop? = null,
     val pendingReferenceGuide: PendingReferenceGuide? = null,
     val pendingFullCostumeSplit: PendingFullCostumeSplit? = null,
+    val pendingHeadSplit: PendingHeadSplit? = null,
     val copiedPlacement: CopiedPlacement? = null,
     val exportReport: ExportReport? = null,
     val validatorModelDir: String? = null,
@@ -354,6 +355,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
         val pendingCropPath = _uiState.value.pendingPngCrop?.sourceFilePath
         val pendingGuidePath = _uiState.value.pendingReferenceGuide?.guidePngPath
         val pendingSplit = _uiState.value.pendingFullCostumeSplit
+        val pendingHead = _uiState.value.pendingHeadSplit
         viewModelScope.launch(Dispatchers.IO) {
             if (pendingCropPath != null) File(pendingCropPath).delete()
             if (pendingGuidePath != null) File(pendingGuidePath).delete()
@@ -361,6 +363,11 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 File(pendingSplit.sourceFilePath).delete()
                 File(pendingSplit.templateMeta.guidePngPath).delete()
                 File(pendingSplit.templateMeta.zoneMapPath).delete()
+            }
+            if (pendingHead != null) {
+                File(pendingHead.sourceFilePath).delete()
+                File(pendingHead.templateMeta.guidePngPath).delete()
+                File(pendingHead.templateMeta.zoneMapPath).delete()
             }
             destroySessionLocked()
         }
@@ -375,6 +382,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                 pendingPngCrop = null,
                 pendingReferenceGuide = null,
                 pendingFullCostumeSplit = null,
+                pendingHeadSplit = null,
                 isPreviewPlaying = false,
                 availableMotions = emptyList(),
                 activeMotionId = null,
@@ -2284,6 +2292,335 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             isBusy = false,
                             busyMessage = null,
                             errorMessage = err.message ?: "Gagal memecah full kostum"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun openHeadSplitter(uri: Uri, autoHideOriginal: Boolean = true) {
+        if (_uiState.value.activeProject == null) return
+        val handle = sessionHandle
+        if (handle == 0L) return
+        val oldSplit = _uiState.value.pendingHeadSplit
+
+        viewModelScope.launch {
+            _uiState.update { it.copy(isBusy = true, busyMessage = "Menyiapkan panduan close-up kepala...") }
+            val res = withContext(Dispatchers.IO) {
+                if (oldSplit != null) {
+                    File(oldSplit.sourceFilePath).delete()
+                    File(oldSplit.templateMeta.guidePngPath).delete()
+                    File(oldSplit.templateMeta.zoneMapPath).delete()
+                }
+                val uid = UUID.randomUUID().toString().take(8)
+                val cache = getApplication<Application>().cacheDir
+                val srcFile = File(cache, "head_split_$uid.png")
+                val guideFile = File(cache, "head_split_guide_$uid.png")
+                val zoneFile = File(cache, "head_split_zones_$uid.bin")
+
+                getApplication<Application>().contentResolver.openInputStream(uri)?.use { inp ->
+                    srcFile.outputStream().use { out -> inp.copyTo(out) }
+                } ?: return@withContext Result.failure<PendingHeadSplit>(
+                    IllegalStateException("Gagal membaca gambar kepala")
+                )
+
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                val origW = bounds.outWidth
+                val origH = bounds.outHeight
+                if (origW <= 0 || origH <= 0) {
+                    srcFile.delete()
+                    return@withContext Result.failure<PendingHeadSplit>(
+                        IllegalStateException("Format gambar tidak didukung atau rusak")
+                    )
+                }
+
+                val rendered = CostumeCoreBridge.renderReferenceTemplate(
+                    handle = handle,
+                    hiddenPartIds = emptyList(),
+                    hiddenMeshIds = emptyList(),
+                    outGuidePngPath = guideFile.absolutePath,
+                    outZoneMapPath = zoneFile.absolutePath,
+                    outWidth = 1664,
+                    outHeight = 1664,
+                    zoneWidth = 256,
+                    zoneHeight = 256,
+                    solidWhiteBg = false,
+                    useAPose = false,
+                    headOnly = true
+                )
+
+                rendered.mapCatching { meta ->
+                    var sample = 1
+                    while (max(origW / sample, origH / sample) > 640) {
+                        sample *= 2
+                    }
+                    val imagePreview = BitmapFactory.decodeFile(
+                        srcFile.absolutePath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau gambar kepala")
+
+                    val previewPixels = IntArray(imagePreview.width * imagePreview.height)
+                    imagePreview.getPixels(
+                        previewPixels,
+                        0,
+                        imagePreview.width,
+                        0,
+                        0,
+                        imagePreview.width,
+                        imagePreview.height
+                    )
+
+                    val guidePreview = BitmapFactory.decodeFile(
+                        meta.guidePngPath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = 2
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau panduan kepala")
+
+                    PendingHeadSplit(
+                        sourceFilePath = srcFile.absolutePath,
+                        sourceWidth = origW,
+                        sourceHeight = origH,
+                        imagePreviewBitmap = imagePreview,
+                        imagePreviewPixels = previewPixels,
+                        guidePreviewBitmap = guidePreview,
+                        templateMeta = meta,
+                        initialZoneGrid = createEmptyHeadZoneGrid(meta.zoneWidth, meta.zoneHeight),
+                        autoHideOriginal = autoHideOriginal
+                    )
+                }.onFailure {
+                    srcFile.delete()
+                    guideFile.delete()
+                    zoneFile.delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { pending ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingHeadSplit = pending
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal menyiapkan pemecahan fokus kepala"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun buildDefaultHeadZones(zoneWidth: Int, zoneHeight: Int): ByteArray {
+        val pending = _uiState.value.pendingHeadSplit ?: return createEmptyHeadZoneGrid(zoneWidth, zoneHeight)
+        return buildDefaultHeadZoneGrid(
+            zoneWidth = zoneWidth,
+            zoneHeight = zoneHeight,
+            meta = pending.templateMeta,
+            summary = _uiState.value.modelSummary
+        )
+    }
+
+    fun cancelHeadSplit() {
+        val pending = _uiState.value.pendingHeadSplit
+        _uiState.update { it.copy(pendingHeadSplit = null) }
+        if (pending != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                File(pending.sourceFilePath).delete()
+                File(pending.templateMeta.guidePngPath).delete()
+                File(pending.templateMeta.zoneMapPath).delete()
+            }
+        }
+    }
+
+    fun confirmHeadSplit(
+        alignment: FullCostumeAlignment,
+        editedZoneGrid: ByteArray,
+        overlapPreset: JointOverlapPreset,
+        whiteBgConfig: WhiteBgRemovalConfig = WhiteBgRemovalConfig(),
+        autoHideOriginal: Boolean = true
+    ) {
+        val proj = _uiState.value.activeProject ?: return
+        val pending = _uiState.value.pendingHeadSplit ?: return
+        val summary = _uiState.value.modelSummary
+        _uiState.update {
+            it.copy(
+                pendingHeadSplit = null,
+                isBusy = true,
+                busyMessage = if (whiteBgConfig.enabled) {
+                    "Membersihkan latar putih & memecah bagian kepala..."
+                } else {
+                    "Memecah bagian kepala & memasang ke karakter..."
+                }
+            )
+        }
+
+        viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val srcFile = File(pending.sourceFilePath)
+                val itemsDir = repo.itemsDir(proj.id)
+                val maxItemSide = (proj.maxAtlasSize.coerceIn(512, 2048) - 16).coerceAtLeast(64)
+
+                try {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(srcFile.absolutePath, bounds)
+                    var sample = 1
+                    while (max(bounds.outWidth / sample, bounds.outHeight / sample) > 3072) {
+                        sample *= 2
+                    }
+                    val fullBmp = BitmapFactory.decodeFile(
+                        srcFile.absolutePath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = sample
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: return@withContext Result.failure<Pair<List<CostumeItem>, List<String>>>(
+                        IllegalStateException("Gagal memproses gambar kepala resolusi penuh")
+                    )
+
+                    val srcW = fullBmp.width
+                    val srcH = fullBmp.height
+                    val rawPixels = IntArray(srcW * srcH)
+                    fullBmp.getPixels(rawPixels, 0, srcW, 0, 0, srcW, srcH)
+                    fullBmp.recycle()
+
+                    val srcPixels = if (whiteBgConfig.enabled) {
+                        removeWhiteBackgroundArgb(rawPixels, srcW, srcH, whiteBgConfig)
+                    } else {
+                        rawPixels
+                    }
+
+                    val meta = pending.templateMeta
+                    val overlay = computeOverlayNormRect(
+                        imageWidth = srcW,
+                        imageHeight = srcH,
+                        templateWidth = meta.imageWidth,
+                        templateHeight = meta.imageHeight,
+                        alignment = alignment
+                    )
+
+                    val createdItems = mutableListOf<CostumeItem>()
+                    val autoHideIds = mutableListOf<String>()
+                    for (zone in HeadSplitZone.activeZones) {
+                        val slot = zone.headSwapSlot ?: continue
+                        val slice = extractHeadZoneSlice(
+                            srcPixels = srcPixels,
+                            srcWidth = srcW,
+                            srcHeight = srcH,
+                            zoneGrid = editedZoneGrid,
+                            zoneWidth = meta.zoneWidth,
+                            zoneHeight = meta.zoneHeight,
+                            overlay = overlay,
+                            zone = zone,
+                            overlapCells = overlapPreset.gridCells
+                        ) ?: continue
+
+                        val itemId = UUID.randomUUID().toString().take(8)
+                        val rawTmp = File(itemsDir, "head_split_raw_$itemId.png")
+                        val finalPng = File(itemsDir, "item_$itemId.png")
+
+                        val sliceBmp = Bitmap.createBitmap(
+                            slice.argbPixels,
+                            slice.widthPx,
+                            slice.heightPx,
+                            Bitmap.Config.ARGB_8888
+                        )
+                        try {
+                            rawTmp.outputStream().use { out ->
+                                val ok = sliceBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                                if (!ok) error("Gagal menulis potongan ${zone.label}")
+                            }
+                        } finally {
+                            sliceBmp.recycle()
+                        }
+
+                        val normRes = CostumeCoreBridge.normalizePng(
+                            rawTmp.absolutePath,
+                            finalPng.absolutePath,
+                            maxItemSide
+                        )
+                        rawTmp.delete()
+
+                        val normSize = normRes.getOrNull() ?: continue
+                        val item = buildHeadSplitCostumeItem(
+                            zone = zone,
+                            itemId = itemId,
+                            pngPath = finalPng.absolutePath,
+                            sliceLeftPx = slice.leftPx,
+                            sliceTopPx = slice.topPx,
+                            sliceWidthPx = slice.widthPx,
+                            sliceHeightPx = slice.heightPx,
+                            normalizedWidthPx = normSize.width,
+                            normalizedHeightPx = normSize.height,
+                            srcWidth = srcW,
+                            srcHeight = srcH,
+                            overlay = overlay,
+                            meta = meta,
+                            summary = summary
+                        )
+                        createdItems.add(item)
+                        if (autoHideOriginal) {
+                            autoHideIds.addAll(resolveHeadSwapAutoHideMeshIds(slot, summary))
+                        }
+                    }
+
+                    if (createdItems.isEmpty()) {
+                        Result.failure(
+                            IllegalStateException("Tidak ada bagian kepala yang terdeteksi. Tandai minimal satu zona (mis. Poni, Samping, Telinga, atau Alis).")
+                        )
+                    } else {
+                        Result.success(createdItems to autoHideIds.distinct())
+                    }
+                } catch (e: Exception) {
+                    Result.failure(e)
+                } finally {
+                    srcFile.delete()
+                    File(pending.templateMeta.guidePngPath).delete()
+                    File(pending.templateMeta.zoneMapPath).delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { (newItems, autoHideIds) ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            selectedItemId = newItems.firstOrNull()?.id ?: it.selectedItemId,
+                            isCameraMode = false
+                        )
+                    }
+                    mutateProject { curProj ->
+                        val nextHidden = if (autoHideIds.isNotEmpty()) {
+                            (curProj.hiddenMeshIds + autoHideIds).distinct()
+                        } else {
+                            curProj.hiddenMeshIds
+                        }
+                        curProj.copy(
+                            customItems = curProj.customItems + newItems,
+                            hiddenMeshIds = nextHidden
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal memecah fokus kepala"
                         )
                     }
                 }

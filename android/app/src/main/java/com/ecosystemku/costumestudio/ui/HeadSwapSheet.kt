@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Face
@@ -133,6 +134,7 @@ fun HeadSwapSheet(
     onRestoreOriginalHeadMeshes: () -> Unit,
     onToggleHideOriginalHair: (Boolean) -> Unit,
     onOpenHeadGuide: () -> Unit,
+    onRequestPickHeadSplitter: (Boolean) -> Unit,
     onRequestPickHeadSwapPng: (HeadSwapSlot, Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -199,14 +201,28 @@ fun HeadSwapSheet(
                     ) {
                         Button(
                             onClick = onOpenHeadGuide,
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Panduan Fokus Kepala", maxLines = 1)
+                            Text("Panduan Kepala", maxLines = 1)
                         }
-                        if (anyHeadHidden) {
-                            OutlinedButton(onClick = onRestoreOriginalHeadMeshes) {
-                                Text("Pulihkan Asli", maxLines = 1)
-                            }
+                        OutlinedButton(
+                            onClick = { onRequestPickHeadSplitter(autoHideOriginal) },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.ContentCut, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Pecah Kepala", maxLines = 1)
+                        }
+                    }
+                    if (anyHeadHidden) {
+                        OutlinedButton(
+                            onClick = onRestoreOriginalHeadMeshes,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Pulihkan Asli", maxLines = 1)
                         }
                     }
 

@@ -151,6 +151,8 @@ Sebelum atau saat menguji hasil ekspor, `WebViewValidatorDialog` mengekspor bund
             │           ├── ExportSheet.kt
             │           ├── FullCostumeSplitterDialog.kt
             │           ├── FullCostumeSplitterEngine.kt
+            │           ├── HeadSplitterDialog.kt
+            │           ├── HeadSplitterEngine.kt
             │           ├── HeadSwapSheet.kt
             │           ├── PngCropDialog.kt
             │           ├── ProjectListScreen.kt
@@ -365,6 +367,8 @@ Dirancang agar *zero-JSON-overhead* di *render thread* OpenGL ES (`onDrawFrame`)
 - **`ReferenceGuideDialog.kt` & `FullCostumeSplitterDialog.kt` (`FullCostumeSplitterEngine.kt`)**:
   - **Panduan Full Karakter:** Mengekspor gambar PNG panduan karakter berukuran terkunci (`1664 × 2496 px`) dengan pilihan **Pose Normal** atau **A-Pose (Lengan Terbuka)**, *Karakter Utuh* atau *Sesuai Bagian Asli*, serta *Latar Putih Polos* atau *Transparan* agar lengan kostum hasil AI terpisah rapi dari rok lebar.
   - **Pecah Full Kostum:** Alur 2 langkah untuk mengimpor 1 gambar PNG full kostum transparan, mencocokkan posisinya di atas panduan karakter (mendukung **Pose Normal** maupun **A-Pose** dengan putar-balik otomatis potongan lengan ke pose istirahat saat dipasang), meninjau & memoles zona bagian tubuh otomatis (`Kepala`, `Badan`, `Belakang / Jubah`, `Lgn Kiri Layar`, `Lgn Kanan Layar`, `Rok / Pinggul`, `Kaki Kiri Layar`, `Kaki Kanan Layar`, `Abaikan`) dengan bantuan **Deteksi AI + Kode** (provider kustom Gemini / OpenAI-Compatible), kuas jari terpadu (mendukung sapuan instan 1 jari dengan pratinjau lingkaran kuas, *pinch-zoom/pan* 2 jari langsung di mode kuas, rendering *double-buffered* di background, serta Undo/Redo reaktif), dan pengaturan **Sambungan Anti-Bolong** (*joint overlap*). Zona **`Belakang / Jubah` (`BACK_BODY`)** otomatis diikat ke `BODY`, diisolasi dari *joint overlap* bagian depan, dan ditempatkan di belakang bagian badan, rok, lengan, serta kaki.
+- **`HeadSplitterDialog.kt` (`HeadSplitterEngine.kt`)**:
+  - **Pecah Kepala (Fokus Kepala):** Alur 2 langkah dari panel **Bentuk & Gaya** (`HeadSwapSheet.kt`) untuk memecah 1 gambar *close-up* kepala (`1664 × 1664 px`, termasuk **`Hapus Latar Putih`** dan **`Ketuk Sela`**) ke zona `Poni`, `Rambut Samping`, `Rambut Belakang`, `Telinga Kiri`, `Telinga Kanan`, `Alis Kiri`, `Alis Kanan`, dan `Abaikan`. Kanvas dimulai kosong (`Abaikan`) dengan tombol 1-ketuk **`Pola Awal`**; *overlap* (**`Tumpang Rambut`**) diisolasi khusus antar-lapisan rambut, dan posisi potongan dikompensasi otomatis terhadap titik putar (*pivot*) pangkal telinga / rambut.
 - **`PartTab.kt`**: Tombol cepat *Sembunyikan / Tampilkan Baju Lama* serta daftar pohon bagian asli karakter lengkap dengan rincian potongan di dalamnya untuk disembunyikan secara selektif.
 - **`MotionTestTab.kt`**: Pilihan klip animasi bawaan karakter (`.motion3.json`) dengan status *terpilih/jeda* yang dipertahankan saat dihentikan, slider pose manual lengkap (termasuk badan miring, angkat bahu, tangan, dan lapisan lengan), serta tombol *Cek Hasil Akhir* untuk membuka validator WebView.
 - **`ExportSheet.kt`**: Memilih nama file output dan resolusi kualitas gambar kostum (`1024` / `2048`), lalu menulis bundel `.zip` final melalui Android Storage Access Framework (`ActivityResultContracts.CreateDocument`).

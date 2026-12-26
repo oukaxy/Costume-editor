@@ -95,6 +95,16 @@ fun EditorScreen(
             )
         }
     }
+    var pendingHeadSplitAutoHide by rememberSaveable { mutableStateOf(true) }
+    val headSplitPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        val autoHide = pendingHeadSplitAutoHide
+        if (uri != null) {
+            showHeadShapeSheet = false
+            viewModel.openHeadSplitter(uri = uri, autoHideOriginal = autoHide)
+        }
+    }
 
     val selectedItem = project.customItems.find { it.id == state.selectedItemId }
 
@@ -449,6 +459,15 @@ fun EditorScreen(
         )
     }
 
+    if (state.pendingHeadSplit != null) {
+        HeadSplitterDialog(
+            pending = state.pendingHeadSplit,
+            onBuildDefaultZones = viewModel::buildDefaultHeadZones,
+            onConfirm = viewModel::confirmHeadSplit,
+            onDismiss = viewModel::cancelHeadSplit
+        )
+    }
+
     if (state.psdLayers.isNotEmpty()) {
         PsdLayerPickerDialog(
             layers = state.psdLayers,
@@ -470,6 +489,10 @@ fun EditorScreen(
             onOpenHeadGuide = {
                 showHeadShapeSheet = false
                 viewModel.openReferenceGuide(headOnly = true)
+            },
+            onRequestPickHeadSplitter = { autoHide ->
+                pendingHeadSplitAutoHide = autoHide
+                headSplitPicker.launch("image/*")
             },
             onRequestPickHeadSwapPng = { slot, autoHide ->
                 pendingHeadSwapSlotName = slot.name
