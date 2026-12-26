@@ -102,6 +102,24 @@ fn part_ancestor_chain_norm(model: &Model, start_part: Option<u32>) -> Vec<Strin
     chain
 }
 
+fn part_ancestor_tokens(model: &Model, start_part: Option<u32>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = start_part.map(|p| p as usize);
+    let mut hops = 0usize;
+    while let Some(pi) = cur
+        && hops < 32
+    {
+        if let Some(p) = model.parts.get(pi) {
+            out.extend(split_ident_tokens(&p.id));
+            cur = p.parent_part.map(|v| v as usize);
+        } else {
+            break;
+        }
+        hops += 1;
+    }
+    out
+}
+
 fn detect_side_token(raw: &str) -> Option<ScreenSide> {
     let tokens = split_ident_tokens(raw);
     let has_r = has_any_token(&tokens, &["r", "right", "eyer", "righteye", "rightiris"]);
@@ -246,9 +264,17 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
         "eye", "brow", "mouth", "teeth", "tongue", "hair", "cheek", "blush", "shadow", "line",
         "tear", "sweat", "nail", "acc", "hat", "bag", "outfit", "coat", "jacket", "pant",
         "glove", "collar", "tie", "button", "boot", "stocking", "tight", "sandal", "apron",
-        "frill", "lace", "bow", "necklace", "choker", "ear",
+        "frill", "lace", "bow", "necklace", "choker", "earring", "earphone", "earmuff", "headphone",
+        "pierce", "headgear", "headband",
     ];
-    let skin_exc_tokens = ["pin"];
+    let skin_exc_tokens = ["pin", "clip", "beard"];
+    let head_non_skin_part_tokens = [
+        "eye", "eyes", "brow", "brows", "eyebrow", "eyebrows", "mouth", "cheek", "blush", "hair",
+        "fronthair", "sidehair", "backhair", "kami", "bang", "bangs", "poni", "ahoge", "ribbon",
+        "hat", "acc", "expression", "tear", "sweat", "earring", "earrings", "earphone", "earmuff",
+        "headgear", "headband", "headphone", "pin", "clip", "flower", "ornament", "lip", "teeth",
+        "tongue",
+    ];
 
     let mut out = RecolorSuggestions::default();
     let mut combined_eye_seen = false;
@@ -260,6 +286,7 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
         let mn = norm_id(&mesh.id);
         let mesh_tokens = split_ident_tokens(&mesh.id);
         let chain = part_ancestor_chain_norm(model, mesh.parent_part);
+        let chain_tokens = part_ancestor_tokens(model, mesh.parent_part);
         let in_part = |tokens: &[&str]| chain.iter().any(|p| has_any(p, tokens));
 
         // HAIR
@@ -313,11 +340,15 @@ pub fn suggest_recolor_targets(model: &Model) -> RecolorSuggestions {
             }
         }
 
-        // SKIN
+        // SKIN (includes PartHead face/ears/forehead shadow and separate PartEar* when not nested under eyes/hair/cheek/gear)
         let explicit_skin = has_any(&mn, &["skin", "hada"]);
+        let in_head_skin = has_any_token(&chain_tokens, &["head"])
+            && !has_any_token(&chain_tokens, &head_non_skin_part_tokens);
+        let in_ear_skin = has_any_token(&chain_tokens, &["ear", "ears", "earr", "earl", "mimi"])
+            && !has_any_token(&chain_tokens, &head_non_skin_part_tokens);
         let is_skin_exc =
             has_any(&mn, &skin_exc) || has_any_token(&mesh_tokens, &skin_exc_tokens);
-        if (explicit_skin || in_part(&skin_part_inc)) && !is_skin_exc {
+        if (explicit_skin || in_part(&skin_part_inc) || in_head_skin || in_ear_skin) && !is_skin_exc {
             out.skin.mesh_ids.push(mesh.id.clone());
         }
     }

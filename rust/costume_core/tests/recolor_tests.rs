@@ -771,3 +771,50 @@ fn review_unchanged_slot_stays_verbatim_on_export_and_session_exposes_dominant_h
     assert!(hue_dist(dom.0, 336.0) < 10.0, "shifted hair dominant hue must be ~336, got {dom:?}");
     assert!(dom.1 > 0.3);
 }
+
+#[test]
+fn skin_suggest_includes_part_head_and_ears_without_nested_eyes_or_gear() {
+    let mut model = Model::new();
+    let p_head = add_part(&mut model, "PartHead", None);
+    let p_eye_under_head = add_part(&mut model, "PartEyeR", Some(p_head));
+    let p_ear_r = add_part(&mut model, "PartEarR", None);
+    let p_headgear = add_part(&mut model, "PartHeadgear", None);
+    let p_cheek = add_part(&mut model, "PartCheek", None);
+    let p_hair = add_part(&mut model, "PartFrontHair", Some(p_head));
+
+    // Konofan-style numeric mesh IDs inside PartHead & PartEarR
+    add_uv_quad(&mut model, "ArtMesh152", p_head, 0, (-20.0, -20.0, 20.0, 20.0), (0.0, 0.0, 0.2, 0.2), vec![1.0]);
+    add_uv_quad(&mut model, "ear_r_mesh", p_ear_r, 0, (-30.0, -5.0, -20.0, 10.0), (0.2, 0.0, 0.3, 0.2), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMeshEye", p_eye_under_head, 0, (-10.0, -5.0, -2.0, 5.0), (0.3, 0.0, 0.4, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMeshGear", p_headgear, 0, (-20.0, -30.0, 20.0, -20.0), (0.4, 0.0, 0.5, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMeshCheek", p_cheek, 0, (-15.0, 0.0, 15.0, 8.0), (0.5, 0.0, 0.6, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "ArtMeshHair", p_hair, 0, (-25.0, -30.0, 25.0, 0.0), (0.6, 0.0, 0.7, 0.2), vec![1.0]);
+    add_uv_quad(&mut model, "earring_r", p_head, 0, (-32.0, 10.0, -26.0, 18.0), (0.7, 0.0, 0.8, 0.1), vec![1.0]);
+    add_uv_quad(&mut model, "head_ear_acc", p_head, 0, (-32.0, -10.0, -26.0, 0.0), (0.8, 0.0, 0.9, 0.1), vec![1.0]);
+
+    let s = suggest_recolor_targets(&model);
+    assert!(s.skin.mesh_ids.contains(&"ArtMesh152".to_string()), "PartHead face mesh must be included in skin");
+    assert!(s.skin.mesh_ids.contains(&"ear_r_mesh".to_string()), "separate ear mesh must be included in skin");
+    for excluded in ["ArtMeshEye", "ArtMeshGear", "ArtMeshCheek", "ArtMeshHair", "earring_r", "head_ear_acc"] {
+        assert!(!s.skin.mesh_ids.contains(&excluded.to_string()), "{excluded} must be excluded from skin");
+    }
+
+    // Real Konofan Rem check when local asset exists
+    let rem_moc = std::path::Path::new(
+        "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3",
+    );
+    if rem_moc.exists() {
+        let bytes = std::fs::read(rem_moc).unwrap();
+        let rem = ayatsuri_import::from_moc3(&bytes).unwrap();
+        let rs = suggest_recolor_targets(&rem);
+        for face_id in ["ArtMesh152", "ArtMesh28", "ArtMesh23", "ArtMesh18"] {
+            assert!(
+                rs.skin.mesh_ids.contains(&face_id.to_string()),
+                "rem_swimsuit {face_id} (face/ears/forehead) must be included in skin"
+            );
+        }
+        assert!(rs.skin.mesh_ids.iter().all(|id| !rs.eyes_both.mesh_ids.contains(id)));
+        assert!(rs.skin.mesh_ids.iter().all(|id| !rs.hair.mesh_ids.contains(id)));
+        assert!(rs.skin.mesh_ids.iter().all(|id| !rs.brows.mesh_ids.contains(id)));
+    }
+}
