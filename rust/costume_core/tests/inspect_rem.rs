@@ -5718,6 +5718,73 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
             shared_count >= 2,
             "{rig_name}: expected shared seam vertices along elbow plane, got {shared_count}"
         );
+
+        // 4. Forearm skin cap coverage (fixes bare elbow wedge above the split line):
+        //    In rest pose, the entire ArtMesh172 elbow cap must sit on the distal (lower_sleeve)
+        //    side of the split seam while the seam stays near the elbow (not up at the shoulder).
+        reset(&mut puppet);
+        puppet.set_value(p_order, 1.0);
+        puppet.update();
+        let ug_rest = puppet.mesh_geometry(upper_sleeve_idx).expect("upper rest geom");
+        let lg_rest = puppet.mesh_geometry(lower_sleeve_idx).expect("lower rest geom");
+        let fg_rest = puppet.mesh_geometry(forearm_skin_idx).expect("forearm skin rest geom");
+        let mut seam_pts: Vec<(f32, f32)> = Vec::new();
+        for ui in 0..(u_uvs.len() / 2) {
+            let (uu, uv) = (u_uvs[ui * 2], u_uvs[ui * 2 + 1]);
+            for li in 0..(l_uvs.len() / 2) {
+                let (lu, lv) = (l_uvs[li * 2], l_uvs[li * 2 + 1]);
+                if (uu - lu).hypot(uv - lv) < 1e-4 {
+                    seam_pts.push((lg_rest.positions[li * 2], lg_rest.positions[li * 2 + 1]));
+                    break;
+                }
+            }
+        }
+        let mut s_min_x = f32::MAX;
+        let mut s_max_x = f32::MIN;
+        let mut s_left = (0.0f32, 0.0f32);
+        let mut s_right = (0.0f32, 0.0f32);
+        let seam_mean_y: f32 =
+            seam_pts.iter().map(|p| p.1).sum::<f32>() / seam_pts.len().max(1) as f32;
+        for &p in &seam_pts {
+            if p.0 < s_min_x {
+                s_min_x = p.0;
+                s_left = p;
+            }
+            if p.0 > s_max_x {
+                s_max_x = p.0;
+                s_right = p;
+            }
+        }
+        let sx = s_right.0 - s_left.0;
+        let sy = s_right.1 - s_left.1;
+        let slen = sx.hypot(sy).max(1e-3);
+        // Distal normal points downward (+Y) perpendicular to the seam line.
+        let mut nx = -sy / slen;
+        let mut ny = sx / slen;
+        if ny < 0.0 {
+            nx = -nx;
+            ny = -ny;
+        }
+        let seam_d = s_left.0 * nx + s_left.1 * ny;
+        let fg_min_d = fg_rest
+            .positions
+            .chunks_exact(2)
+            .map(|c| c[0] * nx + c[1] * ny)
+            .fold(f32::INFINITY, f32::min);
+        let ug_max_d = ug_rest
+            .positions
+            .chunks_exact(2)
+            .map(|c| c[0] * nx + c[1] * ny)
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(
+            seam_mean_y > -660.0 && seam_mean_y < -480.0,
+            "{rig_name}: split seam should remain near the elbow, got mean_y={seam_mean_y}"
+        );
+        assert!(
+            fg_min_d >= seam_d - 0.5,
+            "{rig_name}: forearm skin ArtMesh172 extends {gap:.1} units ABOVE split seam (fg_min_d={fg_min_d:.1}, seam_d={seam_d:.1}, ug_max_d={ug_max_d:.1}) — exposes bare elbow cap!",
+            gap = seam_d - fg_min_d
+        );
     }
 }
 

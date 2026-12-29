@@ -6013,9 +6013,34 @@ fn resolve_arm_elbow_depth_split(
     }
     .clamp(0.0, 1000.0);
 
+    // Shift the split plane proximally to the top cap of the dynamic forearm meshes
+    // (e.g. ArtMesh172 extending ~60 units above the elbow joint on Rem rigs) so the
+    // opaque bare elbow cap never draws on top of the static upper sleeve.
+    let min_dynamic_d = dynamic_forearm
+        .iter()
+        .filter_map(|&mi| rest_puppet.mesh_geometry(mi))
+        .flat_map(|g| g.positions.chunks_exact(2))
+        .filter_map(|c| {
+            let (Some(&x), Some(&y)) = (c.first(), c.get(1)) else {
+                return None;
+            };
+            (x.is_finite() && y.is_finite())
+                .then_some((x - elbow.0) * distal_normal.0 + (y - elbow.1) * distal_normal.1)
+        })
+        .fold(f32::INFINITY, f32::min);
+    let plane_shift = if min_dynamic_d.is_finite() && min_dynamic_d < 0.0 {
+        (min_dynamic_d - 4.0).clamp(-seg_len * 0.25, 0.0)
+    } else {
+        0.0
+    };
+    let split_origin = (
+        elbow.0 + distal_normal.0 * plane_shift,
+        elbow.1 + distal_normal.1 * plane_shift,
+    );
+
     let span_threshold = (seg_len * 0.08).clamp(15.0, 50.0);
     Some(ArmElbowDepthSplit {
-        elbow_origin: elbow,
+        elbow_origin: split_origin,
         distal_normal,
         upper_order,
         upper_beside_id,
