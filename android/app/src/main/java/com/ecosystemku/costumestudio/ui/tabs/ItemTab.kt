@@ -1592,6 +1592,23 @@ private fun ItemRowCard(
                     }
                 }
             }
+            val isAutoSplitArmCandidate = (item.attachTarget == AttachTarget.ARM_R || item.attachTarget == AttachTarget.ARM_L) &&
+                item.targetDeformerId.isNullOrBlank() &&
+                item.physicsSway == com.ecosystemku.costumestudio.model.PhysicsSwayPreset.NONE &&
+                item.drawOrderAnchor.side == DrawAnchorSide.AFTER &&
+                item.drawOrderAnchor.partId?.let { pid ->
+                    pid.contains("arm", ignoreCase = true) &&
+                        !pid.contains("hand", ignoreCase = true) &&
+                        parts.any { it.id == pid }
+                } == true
+            if (isAutoSplitArmCandidate) {
+                Text(
+                    "Bahu/lengan atas otomatis diselipkan di belakang baju pada rig dengan lengan terpisah; lengan bawah tetap ikut gerak depan/belakang. Pilih Dpn Badan atau Paling Dpn bila ingin seluruh lengan di depan.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
 
             // 3. Kategori: Kelenturan Lipatan & Tampil Otomatis
             Text(

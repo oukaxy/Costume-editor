@@ -406,8 +406,11 @@ fun buildZoneWeightMap(
             if (nx < 0 || ny < 0 || nx >= zoneWidth || ny >= zoneHeight) return
             val nIdx = ny * zoneWidth + nx
             if (dist[nIdx] != -1) return
+            val nZone = zoneGrid[nIdx]
             // Never expand overlap into SKIP (0) or isolated BACK_BODY (cape/back) regions.
-            if (zoneGrid[nIdx] == CostumeZone.SKIP.id || zoneGrid[nIdx] == CostumeZone.BACK_BODY.id) return
+            if (nZone == CostumeZone.SKIP.id || nZone == CostumeZone.BACK_BODY.id) return
+            // Keep arm overlap out of skirt, legs, and head so forearm slices do not pull dress edges in front.
+            if (isArmZone && (nZone == CostumeZone.SKIRT.id || nZone == CostumeZone.LEG_R.id || nZone == CostumeZone.LEG_L.id || nZone == CostumeZone.HEAD.id)) return
             dist[nIdx] = nextDist
             queue[qTail++] = nIdx
         }

@@ -5807,6 +5807,432 @@ fn try_bake_brow_swap_binding(
     })
 }
 
+struct ArmElbowDepthSplit {
+    elbow_origin: (f32, f32),
+    distal_normal: (f32, f32),
+    upper_order: f32,
+    upper_beside_id: String,
+    span_threshold: f32,
+}
+
+struct SlicedMeshHalf {
+    uvs: Vec<f32>,
+    indices: Vec<u16>,
+    positions: Vec<f32>,
+    world_points: Vec<(f32, f32)>,
+}
+
+fn is_body_order_part(part_id: &str) -> bool {
+    let n = normalize_id(part_id);
+    let includes = ["upperbody", "lowerbody", "skirt", "dress", "torso", "body"];
+    let excludes = [
+        "arm", "hand", "leg", "foot", "head", "hair", "face", "eye", "mouth", "brow", "neck",
+    ];
+    includes.iter().any(|t| n.contains(t)) && excludes.iter().all(|t| !n.contains(t))
+}
+
+fn resolve_arm_elbow_depth_split(
+    orig_model: &Model,
+    rest_puppet: &Puppet,
+    item: &CostumeItem,
+) -> Option<ArmElbowDepthSplit> {
+    if !matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
+        return None;
+    }
+    if item
+        .target_deformer_id
+        .as_deref()
+        .is_some_and(|s| !s.trim().is_empty())
+    {
+        return None;
+    }
+    if item.physics_sway != PhysicsSwayPreset::None {
+        return None;
+    }
+    if item.draw_order_anchor.side != DrawAnchorSide::After {
+        return None;
+    }
+
+    let chain = resolve_arm_chain(orig_model, &item.attach_target);
+    let arm_part_idx = chain.arm_part?;
+    let arm_part_id = orig_model.parts.get(arm_part_idx)?.id.as_str();
+    if item.draw_order_anchor.part_id.as_deref() != Some(arm_part_id) {
+        return None;
+    }
+    if chain.joints.len() < 2 {
+        return None;
+    }
+
+    // If any part in the arm's ancestor chain dynamically switches draw order,
+    // no mesh inside the part stays statically behind the torso.
+    let mut cur_part = Some(arm_part_idx);
+    let mut hops = 0usize;
+    while let Some(pi) = cur_part
+        && hops < orig_model.parts.len()
+    {
+        let p = orig_model.parts.get(pi)?;
+        if slice_varies(&p.draw_orders, 5.0) {
+            return None;
+        }
+        cur_part = p.parent_part.map(|pp| pp as usize);
+        hops += 1;
+    }
+
+    let mut min_body_order = f32::INFINITY;
+    for (mi, m) in orig_model.art_meshes.iter().enumerate() {
+        if !m.visible || !m.enabled || m.indices.is_empty() {
+            continue;
+        }
+        let is_body = m
+            .parent_part
+            .and_then(|pi| orig_model.parts.get(pi as usize))
+            .is_some_and(|p| is_body_order_part(&p.id));
+        if is_body {
+            let ord = if mi < rest_puppet.model().art_meshes.len() {
+                rest_puppet.mesh_draw_order_value(mi)
+            } else {
+                m.draw_orders.first().copied().unwrap_or(500.0)
+            };
+            if ord.is_finite() {
+                min_body_order = min_body_order.min(ord);
+            }
+        }
+    }
+    if !min_body_order.is_finite() {
+        return None;
+    }
+
+    let mut static_upper: Vec<(usize, f32)> = Vec::new();
+    let mut dynamic_forearm: Vec<usize> = Vec::new();
+    let arm_part_u32 = arm_part_idx as u32;
+    for (mi, m) in orig_model.art_meshes.iter().enumerate() {
+        if m.parent_part != Some(arm_part_u32) || !m.visible || !m.enabled || m.indices.is_empty() {
+            continue;
+        }
+        let mut min_o = f32::INFINITY;
+        let mut max_o = f32::NEG_INFINITY;
+        for &o in &m.draw_orders {
+            if o.is_finite() {
+                min_o = min_o.min(o);
+                max_o = max_o.max(o);
+            }
+        }
+        if !min_o.is_finite() || !max_o.is_finite() {
+            continue;
+        }
+        let rest_o = if mi < rest_puppet.model().art_meshes.len() {
+            rest_puppet.mesh_draw_order_value(mi)
+        } else {
+            m.draw_orders.first().copied().unwrap_or(min_o)
+        };
+        if (max_o - min_o) > 30.0 && max_o > min_body_order {
+            dynamic_forearm.push(mi);
+        } else if (max_o - min_o) <= 5.0 && rest_o < min_body_order {
+            static_upper.push((mi, rest_o));
+        }
+    }
+    if static_upper.is_empty() || dynamic_forearm.is_empty() {
+        return None;
+    }
+
+    let shoulder_di = *chain.joints.first()?;
+    let elbow_di = *chain.joints.get(1)?;
+    let shoulder = joint_rest_world(rest_puppet, orig_model, shoulder_di);
+    let elbow = joint_rest_world(rest_puppet, orig_model, elbow_di);
+    let dx1 = elbow.0 - shoulder.0;
+    let dy1 = elbow.1 - shoulder.1;
+    let seg_len = dx1.hypot(dy1);
+    if !seg_len.is_finite() || seg_len <= 1e-3 {
+        return None;
+    }
+    let u1 = (dx1 / seg_len, dy1 / seg_len);
+    let distal_normal = if let Some(&wrist_di) = chain.joints.get(2) {
+        let wrist = joint_rest_world(rest_puppet, orig_model, wrist_di);
+        let dx2 = wrist.0 - elbow.0;
+        let dy2 = wrist.1 - elbow.1;
+        let len2 = dx2.hypot(dy2);
+        if len2.is_finite() && len2 > 1e-3 {
+            let u2 = (dx2 / len2, dy2 / len2);
+            let bx = u1.0 + u2.0;
+            let by = u1.1 + u2.1;
+            let blen = bx.hypot(by);
+            if blen > 1e-3 {
+                (bx / blen, by / blen)
+            } else {
+                u1
+            }
+        } else {
+            u1
+        }
+    } else {
+        u1
+    };
+
+    let mesh_signed_centroid = |mi: usize| -> Option<f32> {
+        let geom = rest_puppet.mesh_geometry(mi)?;
+        let mut sum = 0.0f32;
+        let mut count = 0usize;
+        for c in geom.positions.chunks_exact(2) {
+            if let (Some(&x), Some(&y)) = (c.first(), c.get(1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                sum += (x - elbow.0) * distal_normal.0 + (y - elbow.1) * distal_normal.1;
+                count += 1;
+            }
+        }
+        (count > 0).then_some(sum / count as f32)
+    };
+
+    let mut upper_ds: Vec<f32> = static_upper
+        .iter()
+        .filter_map(|&(mi, _)| mesh_signed_centroid(mi))
+        .collect();
+    let mut lower_ds: Vec<f32> = dynamic_forearm
+        .iter()
+        .filter_map(|&mi| mesh_signed_centroid(mi))
+        .collect();
+    if upper_ds.is_empty() || lower_ds.is_empty() {
+        return None;
+    }
+    if median_f32(&mut upper_ds) >= median_f32(&mut lower_ds) {
+        return None;
+    }
+
+    let (upper_beside_mi, max_static_upper) = static_upper
+        .iter()
+        .copied()
+        .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))?;
+    let upper_beside_id = orig_model.art_meshes.get(upper_beside_mi)?.id.clone();
+    let upper_order = if min_body_order > max_static_upper + 2.0 {
+        max_static_upper + 2.0
+    } else if min_body_order > max_static_upper {
+        0.5 * (max_static_upper + min_body_order)
+    } else {
+        max_static_upper
+    }
+    .clamp(0.0, 1000.0);
+
+    let span_threshold = (seg_len * 0.08).clamp(15.0, 50.0);
+    Some(ArmElbowDepthSplit {
+        elbow_origin: elbow,
+        distal_normal,
+        upper_order,
+        upper_beside_id,
+        span_threshold,
+    })
+}
+
+fn sort_tris_along_axis(
+    indices_flat: Vec<u16>,
+    world_points: &[(f32, f32)],
+    origin: (f32, f32),
+    dir: (f32, f32),
+) -> Vec<u16> {
+    let mut tris: Vec<[u16; 3]> = indices_flat
+        .chunks_exact(3)
+        .filter_map(|t| {
+            let (Some(&a), Some(&b), Some(&c)) = (t.first(), t.get(1), t.get(2)) else {
+                return None;
+            };
+            Some([a, b, c])
+        })
+        .collect();
+    tris.sort_by(|a, b| {
+        let proj = |tri: &[u16; 3]| -> f32 {
+            let mut sum = 0.0f32;
+            for &vi in tri {
+                if let Some(&(wx, wy)) = world_points.get(vi as usize) {
+                    sum += (wx - origin.0) * dir.0 + (wy - origin.1) * dir.1;
+                }
+            }
+            sum / 3.0
+        };
+        proj(a).total_cmp(&proj(b))
+    });
+    tris.into_iter().flatten().collect()
+}
+
+fn slice_mesh_by_plane(
+    world_points: &[(f32, f32)],
+    uvs: &[f32],
+    indices: &[u16],
+    positions: &[f32],
+    keyform_count: usize,
+    origin: (f32, f32),
+    normal: (f32, f32),
+) -> Option<(SlicedMeshHalf, SlicedMeshHalf)> {
+    let orig_vcount = world_points.len();
+    if orig_vcount == 0
+        || keyform_count == 0
+        || uvs.len() < orig_vcount.saturating_mul(2)
+        || positions.len() < keyform_count.saturating_mul(orig_vcount).saturating_mul(2)
+    {
+        return None;
+    }
+
+    let dists: Vec<f32> = world_points
+        .iter()
+        .map(|&(x, y)| (x - origin.0) * normal.0 + (y - origin.1) * normal.1)
+        .collect();
+
+    let mut pool_wp: Vec<(f32, f32)> = world_points.to_vec();
+    let mut pool_uv: Vec<(f32, f32)> = (0..orig_vcount)
+        .map(|vi| {
+            let u = uvs.get(vi * 2).copied().unwrap_or(0.0);
+            let v = uvs.get(vi * 2 + 1).copied().unwrap_or(0.0);
+            (u, v)
+        })
+        .collect();
+    // Vertex-major scratch pool for newly created seam vertices: extra_pos[new_idx - orig_vcount][kf]
+    let mut extra_pos: Vec<Vec<(f32, f32)>> = Vec::new();
+    let mut edge_cache: HashMap<(usize, usize), usize> = HashMap::new();
+
+    let read_orig_pos = |kf: usize, vi: usize| -> (f32, f32) {
+        let base = (kf * orig_vcount + vi) * 2;
+        let x = positions.get(base).copied().unwrap_or(0.0);
+        let y = positions.get(base + 1).copied().unwrap_or(0.0);
+        (x, y)
+    };
+
+    let mut get_or_split = |a: usize, b: usize| -> Option<usize> {
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        if let Some(&cached) = edge_cache.get(&(lo, hi)) {
+            return Some(cached);
+        }
+        let d_lo = dists.get(lo).copied()?;
+        let d_hi = dists.get(hi).copied()?;
+        let denom = d_hi - d_lo;
+        let t = if denom.abs() > 1e-6 {
+            (-d_lo / denom).clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let wp_lo = pool_wp.get(lo).copied()?;
+        let wp_hi = pool_wp.get(hi).copied()?;
+        let uv_lo = pool_uv.get(lo).copied()?;
+        let uv_hi = pool_uv.get(hi).copied()?;
+        let idx = pool_wp.len();
+        pool_wp.push((wp_lo.0 + (wp_hi.0 - wp_lo.0) * t, wp_lo.1 + (wp_hi.1 - wp_lo.1) * t));
+        pool_uv.push((uv_lo.0 + (uv_hi.0 - uv_lo.0) * t, uv_lo.1 + (uv_hi.1 - uv_lo.1) * t));
+        let mut kf_pos = Vec::with_capacity(keyform_count);
+        for kf in 0..keyform_count {
+            let p_lo = read_orig_pos(kf, lo);
+            let p_hi = read_orig_pos(kf, hi);
+            kf_pos.push((p_lo.0 + (p_hi.0 - p_lo.0) * t, p_lo.1 + (p_hi.1 - p_lo.1) * t));
+        }
+        extra_pos.push(kf_pos);
+        edge_cache.insert((lo, hi), idx);
+        Some(idx)
+    };
+
+    let mut upper_tris: Vec<[usize; 3]> = Vec::new();
+    let mut lower_tris: Vec<[usize; 3]> = Vec::new();
+    let push_tri = |dst: &mut Vec<[usize; 3]>, a: usize, b: usize, c: usize| {
+        if a != b && b != c && a != c {
+            dst.push([a, b, c]);
+        }
+    };
+
+    for tri in indices.chunks_exact(3) {
+        let (Some(&i0), Some(&i1), Some(&i2)) = (tri.first(), tri.get(1), tri.get(2)) else {
+            continue;
+        };
+        let (a, b, c) = (i0 as usize, i1 as usize, i2 as usize);
+        let (Some(&da), Some(&db), Some(&dc)) = (dists.get(a), dists.get(b), dists.get(c)) else {
+            continue;
+        };
+        let la = da >= 0.0;
+        let lb = db >= 0.0;
+        let lc = dc >= 0.0;
+        let lower_count = usize::from(la) + usize::from(lb) + usize::from(lc);
+        match lower_count {
+            0 => push_tri(&mut upper_tris, a, b, c),
+            3 => push_tri(&mut lower_tris, a, b, c),
+            _ => {
+                let lone_is_lower = lower_count == 1;
+                let (v0, v1, v2) = if la == lone_is_lower {
+                    (a, b, c)
+                } else if lb == lone_is_lower {
+                    (b, c, a)
+                } else {
+                    (c, a, b)
+                };
+                let m01 = get_or_split(v0, v1)?;
+                let m02 = get_or_split(v0, v2)?;
+                if lone_is_lower {
+                    push_tri(&mut lower_tris, v0, m01, m02);
+                    push_tri(&mut upper_tris, m01, v1, v2);
+                    push_tri(&mut upper_tris, m01, v2, m02);
+                } else {
+                    push_tri(&mut upper_tris, v0, m01, m02);
+                    push_tri(&mut lower_tris, m01, v1, v2);
+                    push_tri(&mut lower_tris, m01, v2, m02);
+                }
+            }
+        }
+    }
+
+    if upper_tris.is_empty() || lower_tris.is_empty() {
+        return None;
+    }
+
+    let compact = |tris: &[[usize; 3]]| -> Option<SlicedMeshHalf> {
+        let mut remap: HashMap<usize, u16> = HashMap::new();
+        let mut used: Vec<usize> = Vec::new();
+        let mut out_indices: Vec<u16> = Vec::with_capacity(tris.len().saturating_mul(3));
+        for tri in tris {
+            for &vi in tri {
+                let mapped = if let Some(&existing) = remap.get(&vi) {
+                    existing
+                } else {
+                    let next = u16::try_from(used.len()).ok()?;
+                    if next == u16::MAX {
+                        return None;
+                    }
+                    remap.insert(vi, next);
+                    used.push(vi);
+                    next
+                };
+                out_indices.push(mapped);
+            }
+        }
+        let new_vcount = used.len();
+        let mut out_wp = Vec::with_capacity(new_vcount);
+        let mut out_uvs = Vec::with_capacity(new_vcount.saturating_mul(2));
+        for &old_v in &used {
+            out_wp.push(pool_wp.get(old_v).copied()?);
+            let uv = pool_uv.get(old_v).copied()?;
+            out_uvs.push(uv.0);
+            out_uvs.push(uv.1);
+        }
+        let mut out_positions =
+            Vec::with_capacity(keyform_count.saturating_mul(new_vcount).saturating_mul(2));
+        for kf in 0..keyform_count {
+            for &old_v in &used {
+                let p = if old_v < orig_vcount {
+                    read_orig_pos(kf, old_v)
+                } else {
+                    extra_pos
+                        .get(old_v - orig_vcount)
+                        .and_then(|kfs| kfs.get(kf))
+                        .copied()?
+                };
+                out_positions.push(p.0);
+                out_positions.push(p.1);
+            }
+        }
+        Some(SlicedMeshHalf {
+            uvs: out_uvs,
+            indices: out_indices,
+            positions: out_positions,
+            world_points: out_wp,
+        })
+    };
+
+    Some((compact(&upper_tris)?, compact(&lower_tris)?))
+}
+
 pub fn build_modified_model(
     base_moc3: &[u8],
     base_texture_count: usize,
@@ -6056,31 +6482,110 @@ pub fn build_modified_model(
             None
         };
 
-        let (art_mesh, post_parent_deformer) = if let Some(baked) = baked_arm {
+        let mut effective_draw_order = draw_order;
+        let mut effective_beside = beside;
+        let mut effective_insert_before = resolved_order.insert_before_beside;
+        let mut skip_dynamic_draw_order = false;
+        let mut pending_upper_mesh: Option<(ArtMesh, f32, String)> = None;
+
+        let (art_mesh, post_parent_deformer) = if let Some(mut baked) = baked_arm {
             let valid_parent = baked
                 .parent_deformer
                 .filter(|&d| d < model.deformers.len())
                 .map(|d| d as u32);
-            let sorted_indices = if let Some((origin, dir)) = baked.sort_axis {
-                let mut tris: Vec<[u16; 3]> = indices_flat
-                    .chunks_exact(3)
-                    .map(|t| [t[0], t[1], t[2]])
-                    .collect();
-                tris.sort_by(|a, b| {
-                    let proj = |tri: &[u16; 3]| -> f32 {
-                        let mut sum = 0.0f32;
-                        for &vi in tri {
-                            if let Some(&(wx, wy)) = world_points.get(vi as usize) {
-                                sum += (wx - origin.0) * dir.0 + (wy - origin.1) * dir.1;
-                            }
-                        }
-                        sum / 3.0
-                    };
-                    proj(a).total_cmp(&proj(b))
-                });
-                tris.into_iter().flatten().collect()
+            let kf_count = baked.binding.keyform_count().max(1);
+            let elbow_split = if is_auto_arm {
+                orig_model
+                    .as_ref()
+                    .and_then(|orig| resolve_arm_elbow_depth_split(orig, &rest_puppet, item))
             } else {
-                indices_flat
+                None
+            };
+
+            let mut final_wp = world_points;
+            let mut final_uvs = uvs;
+            let mut final_indices = indices_flat;
+            let mut final_positions = baked.positions;
+
+            if let Some(split) = elbow_split {
+                let mut min_d = f32::INFINITY;
+                let mut max_d = f32::NEG_INFINITY;
+                for &(wx, wy) in &final_wp {
+                    let d = (wx - split.elbow_origin.0) * split.distal_normal.0
+                        + (wy - split.elbow_origin.1) * split.distal_normal.1;
+                    if d.is_finite() {
+                        min_d = min_d.min(d);
+                        max_d = max_d.max(d);
+                    }
+                }
+                if min_d.is_finite() && max_d.is_finite() {
+                    if min_d < -split.span_threshold && max_d <= split.span_threshold {
+                        // Entirely on upper arm/shoulder: keep static behind body, in front of upper-arm skin.
+                        effective_draw_order = split.upper_order;
+                        effective_beside = Some(split.upper_beside_id);
+                        effective_insert_before = false;
+                        baked.draw_orders = vec![split.upper_order; kf_count];
+                        skip_dynamic_draw_order = true;
+                    } else if min_d < -split.span_threshold
+                        && max_d > split.span_threshold
+                        && let Some((upper_half, lower_half)) = slice_mesh_by_plane(
+                            &final_wp,
+                            &final_uvs,
+                            &final_indices,
+                            &final_positions,
+                            kf_count,
+                            split.elbow_origin,
+                            split.distal_normal,
+                        )
+                    {
+                        let upper_indices = if let Some((origin, dir)) = baked.sort_axis {
+                            sort_tris_along_axis(
+                                upper_half.indices,
+                                &upper_half.world_points,
+                                origin,
+                                dir,
+                            )
+                        } else {
+                            upper_half.indices
+                        };
+                        let upper_mesh = ArtMesh {
+                            id: sanitize_mesh_id(&model, &format!("{}_upper", item.id)),
+                            parent_part: Some(custom_part_idx),
+                            parent_deformer: valid_parent,
+                            visible: true,
+                            enabled: true,
+                            texture: (inferred_base_tex + placement.page_index) as u32,
+                            flags: legacy_flag | flags::DOUBLE_SIDED,
+                            blend,
+                            vertex_count: upper_half.world_points.len() as u32,
+                            uvs: upper_half.uvs,
+                            indices: upper_indices,
+                            masks: Vec::new(),
+                            clip_group: None,
+                            clip_inherit: false,
+                            binding: baked.binding.clone(),
+                            opacities: baked.opacities.clone(),
+                            draw_orders: vec![split.upper_order; kf_count],
+                            positions: upper_half.positions,
+                            blend_shapes: Vec::new(),
+                            multiply: Vec::new(),
+                            screen: Vec::new(),
+                            skin: None,
+                        };
+                        pending_upper_mesh =
+                            Some((upper_mesh, split.upper_order, split.upper_beside_id));
+                        final_wp = lower_half.world_points;
+                        final_uvs = lower_half.uvs;
+                        final_indices = lower_half.indices;
+                        final_positions = lower_half.positions;
+                    }
+                }
+            }
+
+            let sorted_indices = if let Some((origin, dir)) = baked.sort_axis {
+                sort_tris_along_axis(final_indices, &final_wp, origin, dir)
+            } else {
+                final_indices
             };
             (
                 ArtMesh {
@@ -6092,8 +6597,8 @@ pub fn build_modified_model(
                     texture: (inferred_base_tex + placement.page_index) as u32,
                     flags: legacy_flag | flags::DOUBLE_SIDED,
                     blend,
-                    vertex_count: world_points.len() as u32,
-                    uvs,
+                    vertex_count: final_wp.len() as u32,
+                    uvs: final_uvs,
                     indices: sorted_indices,
                     masks: Vec::new(),
                     clip_group: None,
@@ -6101,7 +6606,7 @@ pub fn build_modified_model(
                     binding: baked.binding,
                     opacities: baked.opacities,
                     draw_orders: baked.draw_orders,
-                    positions: baked.positions,
+                    positions: final_positions,
                     blend_shapes: Vec::new(),
                     multiply: Vec::new(),
                     screen: Vec::new(),
@@ -6133,7 +6638,7 @@ pub fn build_modified_model(
                     clip_inherit: false,
                     binding: Binding::default(),
                     opacities: vec![item.opacity.clamp(0.0, 1.0)],
-                    draw_orders: vec![draw_order],
+                    draw_orders: vec![effective_draw_order],
                     positions,
                     blend_shapes: Vec::new(),
                     multiply: Vec::new(),
@@ -6144,19 +6649,33 @@ pub fn build_modified_model(
             )
         };
 
-        let new_mesh_idx = edit::insert_art_mesh(&mut model, art_mesh, None, beside.as_deref());
-        let mut effective_rest_order = draw_order;
-        if resolved_order.insert_before_beside
-            && let Some(beside_id) = beside.as_deref()
+        let upper_mesh_idx = pending_upper_mesh.map(|(upper_mesh, upper_order, upper_beside)| {
+            let idx = edit::insert_art_mesh(&mut model, upper_mesh, None, Some(upper_beside.as_str()));
+            move_mesh_after_custom_siblings_in_draw_groups(
+                &mut model,
+                idx,
+                upper_beside.as_str(),
+                custom_part_idx,
+                upper_order.round() as i32,
+                &custom_rest_orders,
+            );
+            (idx, upper_order)
+        });
+
+        let new_mesh_idx =
+            edit::insert_art_mesh(&mut model, art_mesh, None, effective_beside.as_deref());
+        let mut effective_rest_order = effective_draw_order;
+        if effective_insert_before
+            && let Some(beside_id) = effective_beside.as_deref()
         {
             move_mesh_before_beside_in_draw_groups(&mut model, new_mesh_idx, beside_id);
-        } else if let Some(beside_id) = beside.as_deref() {
+        } else if let Some(beside_id) = effective_beside.as_deref() {
             move_mesh_after_custom_siblings_in_draw_groups(
                 &mut model,
                 new_mesh_idx,
                 beside_id,
                 custom_part_idx,
-                draw_order.round() as i32,
+                effective_draw_order.round() as i32,
                 &custom_rest_orders,
             );
         } else {
@@ -6178,41 +6697,53 @@ pub fn build_modified_model(
             {
                 effective_rest_order = hoisted_order;
             }
-            let ref_meshes = collect_dynamic_order_ref_meshes(orig, item, post_parent_deformer);
-            let prefer_behind_ref = item.draw_order_anchor.side == DrawAnchorSide::Before
-                && item.draw_order_anchor.part_id.as_deref().is_some_and(|pid| {
-                    let norm = normalize_id(pid);
-                    matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true)
-                });
-            if let Some((order_param, order_keys, order_vals)) = detect_dynamic_draw_order(
-                orig,
-                &rest_puppet,
-                &ref_meshes,
-                effective_rest_order,
-                prefer_behind_ref,
-                resolved_order.anchored_to_mesh,
-            ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
-            {
-                let min_gap = order_keys
-                    .windows(2)
-                    .filter_map(|w| match (w.first(), w.get(1)) {
-                        (Some(&a), Some(&b)) if b > a + 1e-6 => Some(b - a),
-                        _ => None,
-                    })
-                    .fold(f32::INFINITY, f32::min);
-                apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
-                if min_gap.is_finite()
-                    && min_gap > 1e-5
-                    && let Some(param_mut) = model.parameters.get_mut(order_param)
+            if !skip_dynamic_draw_order {
+                let ref_meshes = collect_dynamic_order_ref_meshes(orig, item, post_parent_deformer);
+                let prefer_behind_ref = item.draw_order_anchor.side == DrawAnchorSide::Before
+                    && item.draw_order_anchor.part_id.as_deref().is_some_and(|pid| {
+                        let norm = normalize_id(pid);
+                        matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true)
+                    });
+                if let Some((order_param, order_keys, order_vals)) = detect_dynamic_draw_order(
+                    orig,
+                    &rest_puppet,
+                    &ref_meshes,
+                    effective_rest_order,
+                    prefer_behind_ref,
+                    resolved_order.anchored_to_mesh,
+                ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
                 {
-                    let mut needed = param_mut.decimals.clamp(0, 4);
-                    while needed < 4 && 0.1f32.powi(needed) > min_gap * 0.5 {
-                        needed += 1;
-                    }
-                    if needed > param_mut.decimals {
-                        param_mut.decimals = needed;
+                    let min_gap = order_keys
+                        .windows(2)
+                        .filter_map(|w| match (w.first(), w.get(1)) {
+                            (Some(&a), Some(&b)) if b > a + 1e-6 => Some(b - a),
+                            _ => None,
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
+                    if min_gap.is_finite()
+                        && min_gap > 1e-5
+                        && let Some(param_mut) = model.parameters.get_mut(order_param)
+                    {
+                        let mut needed = param_mut.decimals.clamp(0, 4);
+                        while needed < 4 && 0.1f32.powi(needed) > min_gap * 0.5 {
+                            needed += 1;
+                        }
+                        if needed > param_mut.decimals {
+                            param_mut.decimals = needed;
+                        }
                     }
                 }
+            }
+            if let Some((upper_idx, _)) = upper_mesh_idx {
+                apply_follow_visibility(
+                    orig,
+                    &mut model,
+                    upper_idx,
+                    item,
+                    &project.hidden_part_ids,
+                );
+                apply_hide_on_motion(orig, &mut model, upper_idx, item);
             }
             apply_follow_visibility(
                 orig,
@@ -6224,21 +6755,27 @@ pub fn build_modified_model(
             apply_hide_on_motion(orig, &mut model, new_mesh_idx, item);
         }
 
-        if let Some(orig_pd) = model
-            .art_meshes
-            .get(new_mesh_idx)
-            .and_then(|m| m.parent_deformer)
+        for mesh_idx in upper_mesh_idx
+            .map(|(idx, _)| idx)
+            .into_iter()
+            .chain(std::iter::once(new_mesh_idx))
         {
-            let safe_pd = ensure_no_fade_deformer_chain(
-                &mut model,
-                orig_pd as usize,
-                custom_part_idx,
-                &mut no_fade_def_cache,
-            );
-            if safe_pd != orig_pd as usize
-                && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
+            if let Some(orig_pd) = model
+                .art_meshes
+                .get(mesh_idx)
+                .and_then(|m| m.parent_deformer)
             {
-                mesh_mut.parent_deformer = Some(safe_pd as u32);
+                let safe_pd = ensure_no_fade_deformer_chain(
+                    &mut model,
+                    orig_pd as usize,
+                    custom_part_idx,
+                    &mut no_fade_def_cache,
+                );
+                if safe_pd != orig_pd as usize
+                    && let Some(mesh_mut) = model.art_meshes.get_mut(mesh_idx)
+                {
+                    mesh_mut.parent_deformer = Some(safe_pd as u32);
+                }
             }
         }
 
@@ -6246,14 +6783,23 @@ pub fn build_modified_model(
             custom_physics_groups.push(group);
         }
 
+        if let Some((upper_idx, upper_order)) = upper_mesh_idx {
+            custom_rest_orders.insert(upper_idx, upper_order.round() as i32);
+        }
         custom_rest_orders.insert(new_mesh_idx, effective_rest_order.round() as i32);
 
-        if let Some(m) = model.art_meshes.get(new_mesh_idx) {
-            for &ord in &m.draw_orders {
-                let rounded = ord.round() as i32;
-                for g in &mut model.draw_groups {
-                    g.min_order = g.min_order.min(rounded);
-                    g.max_order = g.max_order.max(rounded);
+        for mesh_idx in upper_mesh_idx
+            .map(|(idx, _)| idx)
+            .into_iter()
+            .chain(std::iter::once(new_mesh_idx))
+        {
+            if let Some(m) = model.art_meshes.get(mesh_idx) {
+                for &ord in &m.draw_orders {
+                    let rounded = ord.round() as i32;
+                    for g in &mut model.draw_groups {
+                        g.min_order = g.min_order.min(rounded);
+                        g.max_order = g.max_order.max(rounded);
+                    }
                 }
             }
         }

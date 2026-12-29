@@ -1196,6 +1196,23 @@ class ProjectRepositoryTest {
         assertEquals(1f, backWeights[10 * zw + 9], 0.0001f)
         assertEquals(0f, backWeights[10 * zw + 10], 0.0001f)
 
+        // Arm overlap never spills into SKIRT, LEG_R, LEG_L, or HEAD either
+        for (blocked in listOf(
+            com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT,
+            com.ecosystemku.costumestudio.ui.CostumeZone.LEG_R,
+            com.ecosystemku.costumestudio.ui.CostumeZone.LEG_L,
+            com.ecosystemku.costumestudio.ui.CostumeZone.HEAD
+        )) {
+            val mixed = ByteArray(zw * zh) { i ->
+                if (i % zw < 10) blocked.id else com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id
+            }
+            val w = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+                mixed, zw, zh, com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id, overlapCells = 4
+            )
+            assertEquals(0f, w[10 * zw + 9], 0.0001f)
+            assertEquals(1f, w[10 * zw + 10], 0.0001f)
+        }
+
         // AI prompt & alias parsing for BACK_BODY / CAPE / JUBAH
         assertTrue(com.ecosystemku.costumestudio.ai.buildCostumeZonePrompt().contains("BACK_BODY"))
         val rawAi = """

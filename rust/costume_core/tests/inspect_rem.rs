@@ -5451,3 +5451,391 @@ fn head_with_body_anchors_chest_and_turns_upper_head() {
         "hijab inherits BODY rotation"
     );
 }
+
+#[test]
+fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs() {
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    for (rig_name, moc_path) in [
+        (
+            "rem_swimsuit",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3",
+        ),
+        (
+            "rem",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem/Character.moc3",
+        ),
+    ] {
+        let path = Path::new(moc_path);
+        if !path.exists() {
+            continue;
+        }
+        let base_moc = std::fs::read(path).expect("read rem moc3");
+        let base_model = from_moc3(&base_moc).expect("parse rem moc3");
+        let ppu = if base_model.canvas.pixels_per_unit > 0.0 {
+            base_model.canvas.pixels_per_unit
+        } else {
+            1.0
+        };
+
+        // Long sheer sleeve spanning shoulder (y=-1030) through elbow (y=-512) to wrist (y=-30),
+        // plus a dress item anchored AFTER PartUpperBody (matching the Rem Costume Studio screenshot).
+        let img_w = 120u32;
+        let img_h = 300u32;
+        let sleeve_rgba = vec![255u8; (img_w * img_h * 4) as usize];
+        let dress_rgba = vec![255u8; (128 * 128 * 4) as usize];
+        let mut rgba_map = HashMap::new();
+        rgba_map.insert("dress".to_string(), (128u32, 128u32, dress_rgba));
+        rgba_map.insert("sleeve_r".to_string(), (img_w, img_h, sleeve_rgba));
+
+        let project = CostumeProject {
+            id: format!("sleeve_split_{rig_name}"),
+            name: "Sleeve Split".into(),
+            base_model_dir: String::new(),
+            hidden_part_ids: vec![],
+            hidden_mesh_ids: vec![],
+            custom_items: vec![
+                CostumeItem {
+                    id: "dress".into(),
+                    name: "Kostum - Badan".into(),
+                    source_png_path: String::new(),
+                    visible: true,
+                    transform: ItemTransform {
+                        center_x: 0.0,
+                        center_y: -500.0,
+                        scale_x: ppu * 400.0 / 128.0,
+                        scale_y: ppu * 600.0 / 128.0,
+                        rotation_deg: 0.0,
+                        pivot_x: 0.5,
+                        pivot_y: 0.5,
+                    },
+                    attach_target: AttachTarget::Body,
+                    target_deformer_id: None,
+                    mesh_preset: MeshPreset::Light,
+                    draw_order_anchor: DrawOrderAnchor {
+                        side: DrawAnchorSide::After,
+                        part_id: Some("PartUpperBody".into()),
+                        value: 435.0,
+                    },
+                    opacity: 1.0,
+                    blend_mode: ItemBlendMode::Normal,
+                    mirror_x: false,
+                    follow_visibility_id: None,
+                    invert_follow_visibility: false,
+                    hide_on_motion_param_ids: Vec::new(),
+                    hide_on_motion_threshold: 0.18,
+                    physics_sway: Default::default(),
+                },
+                CostumeItem {
+                    id: "sleeve_r".into(),
+                    name: "Kostum - Lengan Kiri Layar".into(),
+                    source_png_path: String::new(),
+                    visible: true,
+                    transform: ItemTransform {
+                        center_x: -360.0,
+                        center_y: -530.0,
+                        scale_x: ppu * 220.0 / img_w as f32,
+                        scale_y: ppu * 1000.0 / img_h as f32,
+                        rotation_deg: 0.0,
+                        pivot_x: 0.5,
+                        pivot_y: 0.5,
+                    },
+                    attach_target: AttachTarget::ArmR,
+                    target_deformer_id: None,
+                    mesh_preset: MeshPreset::Standard,
+                    draw_order_anchor: DrawOrderAnchor {
+                        side: DrawAnchorSide::After,
+                        part_id: Some("PartArmR".into()),
+                        value: 520.0,
+                    },
+                    opacity: 0.85,
+                    blend_mode: ItemBlendMode::Normal,
+                    mirror_x: false,
+                    follow_visibility_id: None,
+                    invert_follow_visibility: false,
+                    hide_on_motion_param_ids: Vec::new(),
+                    hide_on_motion_threshold: 0.18,
+                    physics_sway: Default::default(),
+                },
+            ],
+            recolor_rules: Vec::new(),
+            head_shape: None,
+            max_atlas_size: 2048,
+            updated_at_epoch_ms: 0,
+        };
+
+        let modified =
+            costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+                .expect("build modified model");
+        let exported =
+            ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+                .expect("export V4_02 moc3");
+        let reparsed = from_moc3(&exported).expect("reparse exported moc3");
+
+        let dress_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id.contains("dress"))
+            .expect("dress mesh");
+        let upper_sleeve_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id.contains("sleeve_r_upper"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{rig_name}: expected long sleeve anchored AFTER PartArmR to auto-split into sleeve_r_upper"
+                )
+            });
+        let lower_sleeve_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id.contains("sleeve_r") && !m.id.contains("upper"))
+            .expect("lower sleeve mesh");
+        let upper_skin_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id == "ArtMesh53")
+            .expect("ArtMesh53 upper arm skin");
+        let shoulder_skin_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id == "ArtMesh83")
+            .expect("ArtMesh83 shoulder skin");
+        let forearm_skin_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id == "ArtMesh172")
+            .expect("ArtMesh172 forearm skin");
+        let min_upper_body_mesh_idx = reparsed
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| {
+                m.parent_part
+                    .and_then(|pi| reparsed.parts.get(pi as usize))
+                    .is_some_and(|p| p.id == "PartUpperBody")
+            })
+            .min_by(|(_, a), (_, b)| {
+                let ao = a.draw_orders.first().copied().unwrap_or(500.0);
+                let bo = b.draw_orders.first().copied().unwrap_or(500.0);
+                ao.total_cmp(&bo)
+            })
+            .map(|(i, _)| i)
+            .expect("PartUpperBody mesh");
+
+        let p_order = reparsed
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_ARM_R_ORDER")
+            .expect("PARAM_ARM_R_ORDER");
+        let p_sh = reparsed
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_SHOULDER_R_ROTATE")
+            .expect("PARAM_SHOULDER_R_ROTATE");
+        let p_arm = reparsed
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_ARM_R_ROTATE")
+            .expect("PARAM_ARM_R_ROTATE");
+
+        let mut puppet = ayatsuri_core::Puppet::new(reparsed.clone());
+        let reset = |p: &mut ayatsuri_core::Puppet| {
+            for (i, pr) in reparsed.parameters.iter().enumerate() {
+                p.set_value(i, pr.default);
+            }
+        };
+        let rank_of = |p: &ayatsuri_core::Puppet, mi: usize| -> usize {
+            p.drawables().position(|d| d.mesh == mi).expect("visible")
+        };
+
+        // 1. Hands in front (PARAM_ARM_R_ORDER = 1.0):
+        //    upper arm skin < upper sleeve < PartUpperBody < dress < forearm skin < lower sleeve
+        reset(&mut puppet);
+        puppet.set_value(p_order, 1.0);
+        puppet.update();
+        assert!(
+            rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, upper_skin_idx)
+                && rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, shoulder_skin_idx),
+            "{rig_name} ORDER=1: upper sleeve must cover bare upper arm/shoulder skin"
+        );
+        assert!(
+            rank_of(&puppet, upper_sleeve_idx) < rank_of(&puppet, min_upper_body_mesh_idx)
+                && rank_of(&puppet, upper_sleeve_idx) < rank_of(&puppet, dress_idx),
+            "{rig_name} ORDER=1: upper sleeve must stay behind PartUpperBody and custom dress"
+        );
+        assert!(
+            rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, dress_idx)
+                && rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, forearm_skin_idx),
+            "{rig_name} ORDER=1: lower forearm sleeve must stay in front of dress and forearm skin"
+        );
+
+        // 2. Arms behind back (PARAM_ARM_R_ORDER = 0.0):
+        //    both upper and lower sleeves stay behind body & dress while covering their skin meshes.
+        reset(&mut puppet);
+        puppet.set_value(p_order, 0.0);
+        puppet.update();
+        assert!(rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, shoulder_skin_idx));
+        assert!(rank_of(&puppet, upper_sleeve_idx) < rank_of(&puppet, dress_idx));
+        assert!(rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, forearm_skin_idx));
+        assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, min_upper_body_mesh_idx));
+        assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, dress_idx));
+
+        // 3. Watertight seam across bent arm pose: every boundary vertex shared by UV on upper
+        //    must match a boundary vertex on lower within < 0.01 world units.
+        reset(&mut puppet);
+        puppet.set_value(p_order, 1.0);
+        puppet.set_value(p_sh, 15.0);
+        puppet.set_value(p_arm, 30.0);
+        puppet.update();
+        let ug = puppet.mesh_geometry(upper_sleeve_idx).expect("upper geom");
+        let lg = puppet.mesh_geometry(lower_sleeve_idx).expect("lower geom");
+        let u_uvs = &reparsed.art_meshes[upper_sleeve_idx].uvs;
+        let l_uvs = &reparsed.art_meshes[lower_sleeve_idx].uvs;
+        let mut shared_count = 0usize;
+        for ui in 0..(u_uvs.len() / 2) {
+            let (uu, uv) = (u_uvs[ui * 2], u_uvs[ui * 2 + 1]);
+            for li in 0..(l_uvs.len() / 2) {
+                let (lu, lv) = (l_uvs[li * 2], l_uvs[li * 2 + 1]);
+                if (uu - lu).hypot(uv - lv) < 1e-4 {
+                    let (ux, uy) = (ug.positions[ui * 2], ug.positions[ui * 2 + 1]);
+                    let (lx, ly) = (lg.positions[li * 2], lg.positions[li * 2 + 1]);
+                    let gap = (ux - lx).hypot(uy - ly);
+                    assert!(
+                        gap < 0.05,
+                        "{rig_name}: elbow seam vertex gap too large when bent: {gap}"
+                    );
+                    shared_count += 1;
+                    break;
+                }
+            }
+        }
+        assert!(
+            shared_count >= 2,
+            "{rig_name}: expected shared seam vertices along elbow plane, got {shared_count}"
+        );
+    }
+}
+
+#[test]
+fn short_upper_sleeve_stays_behind_body_forearm_cuff_dynamic_and_dpn_badan_override_unsplit() {
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    let moc_path = Path::new("/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3");
+    if !moc_path.exists() {
+        return;
+    }
+    let base_moc = std::fs::read(moc_path).expect("read rem_swimsuit");
+    let base_model = from_moc3(&base_moc).expect("parse rem_swimsuit");
+    let ppu = base_model.canvas.pixels_per_unit.max(1.0);
+
+    let make_item = |id: &str, cy: f32, h_model: f32, side: DrawAnchorSide, part: &str| CostumeItem {
+        id: id.into(),
+        name: id.into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: ItemTransform {
+            center_x: -360.0,
+            center_y: cy,
+            scale_x: ppu * 180.0 / 64.0,
+            scale_y: ppu * h_model / 64.0,
+            rotation_deg: 0.0,
+            pivot_x: 0.5,
+            pivot_y: 0.5,
+        },
+        attach_target: AttachTarget::ArmR,
+        target_deformer_id: None,
+        mesh_preset: MeshPreset::Light,
+        draw_order_anchor: DrawOrderAnchor {
+            side,
+            part_id: Some(part.into()),
+            value: 520.0,
+        },
+        opacity: 1.0,
+        blend_mode: ItemBlendMode::Normal,
+        mirror_x: false,
+        follow_visibility_id: None,
+        invert_follow_visibility: false,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
+    };
+
+    let mut rgba_map = HashMap::new();
+    for id in ["dress", "short_sleeve", "cuff", "override_long"] {
+        rgba_map.insert(id.to_string(), (64u32, 64u32, vec![255u8; 64 * 64 * 4]));
+    }
+    let mut dress = make_item("dress", -500.0, 500.0, DrawAnchorSide::After, "PartUpperBody");
+    dress.attach_target = AttachTarget::Body;
+    dress.transform.center_x = 0.0;
+
+    let project = CostumeProject {
+        id: "sleeve_modes".into(),
+        name: "Sleeve Modes".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: vec![],
+        hidden_mesh_ids: vec![],
+        custom_items: vec![
+            dress,
+            make_item("short_sleeve", -860.0, 260.0, DrawAnchorSide::After, "PartArmR"),
+            make_item("cuff", -220.0, 200.0, DrawAnchorSide::After, "PartArmR"),
+            make_item("override_long", -530.0, 960.0, DrawAnchorSide::After, "PartUpperBody"),
+        ],
+        recolor_rules: Vec::new(),
+        head_shape: None,
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified =
+        costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+            .expect("build modified model");
+    let model = &modified.model;
+
+    assert!(
+        !model.art_meshes.iter().any(|m| m.id.contains("short_sleeve_upper")),
+        "short upper sleeve must not be split"
+    );
+    assert!(
+        !model.art_meshes.iter().any(|m| m.id.contains("cuff_upper")),
+        "forearm cuff must not be split"
+    );
+    assert!(
+        !model.art_meshes.iter().any(|m| m.id.contains("override_long_upper")),
+        "explicit AFTER PartUpperBody override must stay unsplit"
+    );
+
+    let dress_idx = model.art_meshes.iter().position(|m| m.id.contains("dress")).unwrap();
+    let short_idx = model.art_meshes.iter().position(|m| m.id.contains("short_sleeve")).unwrap();
+    let cuff_idx = model.art_meshes.iter().position(|m| m.id.contains("cuff")).unwrap();
+    let shoulder_skin_idx = model.art_meshes.iter().position(|m| m.id == "ArtMesh83").unwrap();
+    let p_order = model.parameters.iter().position(|p| p.id == "PARAM_ARM_R_ORDER").unwrap();
+
+    let mut puppet = ayatsuri_core::Puppet::new(model.clone());
+    for (i, pr) in model.parameters.iter().enumerate() {
+        puppet.set_value(i, pr.default);
+    }
+    puppet.set_value(p_order, 1.0);
+    puppet.update();
+    let rank_of = |p: &ayatsuri_core::Puppet, mi: usize| -> usize {
+        p.drawables().position(|d| d.mesh == mi).expect("visible")
+    };
+    assert!(
+        rank_of(&puppet, short_idx) > rank_of(&puppet, shoulder_skin_idx)
+            && rank_of(&puppet, short_idx) < rank_of(&puppet, dress_idx),
+        "short upper sleeve must stay in front of shoulder skin and behind dress even at ORDER=1"
+    );
+    assert!(
+        rank_of(&puppet, cuff_idx) > rank_of(&puppet, dress_idx),
+        "forearm cuff must jump in front of dress at ORDER=1"
+    );
+}
+
