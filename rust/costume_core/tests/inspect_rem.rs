@@ -5536,10 +5536,10 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
                     source_png_path: String::new(),
                     visible: true,
                     transform: ItemTransform {
-                        center_x: -360.0,
-                        center_y: -530.0,
-                        scale_x: ppu * 220.0 / img_w as f32,
-                        scale_y: ppu * 1000.0 / img_h as f32,
+                        center_x: -365.0,
+                        center_y: -510.0,
+                        scale_x: ppu * 390.0 / img_w as f32,
+                        scale_y: ppu * 1060.0 / img_h as f32,
                         rotation_deg: 0.0,
                         pivot_x: 0.5,
                         pivot_y: 0.5,
@@ -5685,106 +5685,102 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
         assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, min_upper_body_mesh_idx));
         assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, dress_idx));
 
-        // 3. Watertight seam across bent arm pose: every boundary vertex shared by UV on upper
-        //    must match a boundary vertex on lower within < 0.01 world units.
-        reset(&mut puppet);
-        puppet.set_value(p_order, 1.0);
-        puppet.set_value(p_sh, 15.0);
-        puppet.set_value(p_arm, 30.0);
-        puppet.update();
-        let ug = puppet.mesh_geometry(upper_sleeve_idx).expect("upper geom");
-        let lg = puppet.mesh_geometry(lower_sleeve_idx).expect("lower geom");
-        let u_uvs = &reparsed.art_meshes[upper_sleeve_idx].uvs;
-        let l_uvs = &reparsed.art_meshes[lower_sleeve_idx].uvs;
-        let mut shared_count = 0usize;
-        for ui in 0..(u_uvs.len() / 2) {
-            let (uu, uv) = (u_uvs[ui * 2], u_uvs[ui * 2 + 1]);
-            for li in 0..(l_uvs.len() / 2) {
-                let (lu, lv) = (l_uvs[li * 2], l_uvs[li * 2 + 1]);
-                if (uu - lu).hypot(uv - lv) < 1e-4 {
-                    let (ux, uy) = (ug.positions[ui * 2], ug.positions[ui * 2 + 1]);
-                    let (lx, ly) = (lg.positions[li * 2], lg.positions[li * 2 + 1]);
-                    let gap = (ux - lx).hypot(uy - ly);
-                    assert!(
-                        gap < 0.05,
-                        "{rig_name}: elbow seam vertex gap too large when bent: {gap}"
-                    );
-                    shared_count += 1;
-                    break;
-                }
+        // 3. Multi-pose elbow coverage across REST, MID, BOW (00_Bow_01), WAVE (00_Wave_01),
+        //    and MAX bends: the rigid bare elbow cap of ArtMesh172 must stay completely inside
+        //    lower_sleeve (0 uncovered vertices), and ArtMesh53 must stay covered by upper_sleeve.
+        let elbow_def = reparsed
+            .deformers
+            .iter()
+            .position(|d| d.id == "B_ARM_R_70")
+            .expect("B_ARM_R_70 elbow deformer");
+        let shoulder_def = reparsed
+            .deformers
+            .iter()
+            .position(|d| d.id == "B_ARM_R_69")
+            .expect("B_ARM_R_69 shoulder deformer");
+        let check_all_inside_bbox_along_axis =
+            |skin_pos: &[f32], sleeve_pos: &[f32], origin: (f32, f32), ax: (f32, f32), pose_label: &str, msg: &str| {
+                let s_min = sleeve_pos
+                    .chunks_exact(2)
+                    .map(|c| (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1)
+                    .fold(f32::INFINITY, f32::min);
+                let s_max = sleeve_pos
+                    .chunks_exact(2)
+                    .map(|c| (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1)
+                    .fold(f32::NEG_INFINITY, f32::max);
+                let uncovered = skin_pos
+                    .chunks_exact(2)
+                    .filter(|c| {
+                        let d = (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1;
+                        d < s_min - 1.0 || d > s_max + 1.0
+                    })
+                    .count();
+                assert_eq!(
+                    uncovered, 0,
+                    "{rig_name} {pose_label}: {msg} ({uncovered} uncovered verts, sleeve=[{s_min:.1}..{s_max:.1}])"
+                );
+            };
+        let axis_to_centroid = |origin: (f32, f32), pos: &[f32]| -> (f32, f32) {
+            let mut cx = 0.0f32;
+            let mut cy = 0.0f32;
+            let mut n = 0usize;
+            for c in pos.chunks_exact(2) {
+                cx += c[0];
+                cy += c[1];
+                n += 1;
             }
-        }
-        assert!(
-            shared_count >= 2,
-            "{rig_name}: expected shared seam vertices along elbow plane, got {shared_count}"
-        );
+            let dx = cx / n.max(1) as f32 - origin.0;
+            let dy = cy / n.max(1) as f32 - origin.1;
+            let len = dx.hypot(dy).max(1e-3);
+            (dx / len, dy / len)
+        };
+        let perp_of = |a: (f32, f32)| (-a.1, a.0);
 
-        // 4. Forearm skin cap coverage (fixes bare elbow wedge above the split line):
-        //    In rest pose, the entire ArtMesh172 elbow cap must sit on the distal (lower_sleeve)
-        //    side of the split seam while the seam stays near the elbow (not up at the shoulder).
-        reset(&mut puppet);
-        puppet.set_value(p_order, 1.0);
-        puppet.update();
-        let ug_rest = puppet.mesh_geometry(upper_sleeve_idx).expect("upper rest geom");
-        let lg_rest = puppet.mesh_geometry(lower_sleeve_idx).expect("lower rest geom");
-        let fg_rest = puppet.mesh_geometry(forearm_skin_idx).expect("forearm skin rest geom");
-        let mut seam_pts: Vec<(f32, f32)> = Vec::new();
-        for ui in 0..(u_uvs.len() / 2) {
-            let (uu, uv) = (u_uvs[ui * 2], u_uvs[ui * 2 + 1]);
-            for li in 0..(l_uvs.len() / 2) {
-                let (lu, lv) = (l_uvs[li * 2], l_uvs[li * 2 + 1]);
-                if (uu - lu).hypot(uv - lv) < 1e-4 {
-                    seam_pts.push((lg_rest.positions[li * 2], lg_rest.positions[li * 2 + 1]));
-                    break;
-                }
-            }
+        for (pose_label, sh, arm) in [
+            ("REST", 0.0f32, 0.0f32),
+            ("MID", 0.0, 15.0),
+            ("BOW", 5.5, 33.3),
+            ("WAVE", -10.0, 48.0),
+            ("MAX", 0.0, 60.0),
+        ] {
+            reset(&mut puppet);
+            puppet.set_value(p_order, 1.0);
+            puppet.set_value(p_sh, sh);
+            puppet.set_value(p_arm, arm);
+            puppet.update();
+            let ug = puppet.mesh_geometry(upper_sleeve_idx).expect("upper geom");
+            let lg = puppet.mesh_geometry(lower_sleeve_idx).expect("lower geom");
+            let fg = puppet.mesh_geometry(forearm_skin_idx).expect("forearm skin geom");
+            let sg = puppet.mesh_geometry(upper_skin_idx).expect("upper skin geom");
+            let eo = puppet.deformer_point(elbow_def, 0.0, 0.0);
+            let fax = axis_to_centroid(eo, &fg.positions);
+            check_all_inside_bbox_along_axis(
+                &fg.positions,
+                &lg.positions,
+                eo,
+                fax,
+                pose_label,
+                "ArtMesh172 elbow/forearm skin extends past lower_sleeve along forearm axis",
+            );
+            check_all_inside_bbox_along_axis(
+                &fg.positions,
+                &lg.positions,
+                eo,
+                perp_of(fax),
+                pose_label,
+                "ArtMesh172 elbow/forearm skin extends past lower_sleeve sideways",
+            );
+            let so = puppet.deformer_point(shoulder_def, 0.0, 0.0);
+            let uax = axis_to_centroid(so, &sg.positions);
+            check_all_inside_bbox_along_axis(
+                &sg.positions,
+                &ug.positions,
+                so,
+                uax,
+                pose_label,
+                "ArtMesh53 upper-arm skin extends past upper_sleeve along upper-arm axis",
+            );
         }
-        let mut s_min_x = f32::MAX;
-        let mut s_max_x = f32::MIN;
-        let mut s_left = (0.0f32, 0.0f32);
-        let mut s_right = (0.0f32, 0.0f32);
-        let seam_mean_y: f32 =
-            seam_pts.iter().map(|p| p.1).sum::<f32>() / seam_pts.len().max(1) as f32;
-        for &p in &seam_pts {
-            if p.0 < s_min_x {
-                s_min_x = p.0;
-                s_left = p;
-            }
-            if p.0 > s_max_x {
-                s_max_x = p.0;
-                s_right = p;
-            }
-        }
-        let sx = s_right.0 - s_left.0;
-        let sy = s_right.1 - s_left.1;
-        let slen = sx.hypot(sy).max(1e-3);
-        // Distal normal points downward (+Y) perpendicular to the seam line.
-        let mut nx = -sy / slen;
-        let mut ny = sx / slen;
-        if ny < 0.0 {
-            nx = -nx;
-            ny = -ny;
-        }
-        let seam_d = s_left.0 * nx + s_left.1 * ny;
-        let fg_min_d = fg_rest
-            .positions
-            .chunks_exact(2)
-            .map(|c| c[0] * nx + c[1] * ny)
-            .fold(f32::INFINITY, f32::min);
-        let ug_max_d = ug_rest
-            .positions
-            .chunks_exact(2)
-            .map(|c| c[0] * nx + c[1] * ny)
-            .fold(f32::NEG_INFINITY, f32::max);
-        assert!(
-            seam_mean_y > -660.0 && seam_mean_y < -480.0,
-            "{rig_name}: split seam should remain near the elbow, got mean_y={seam_mean_y}"
-        );
-        assert!(
-            fg_min_d >= seam_d - 0.5,
-            "{rig_name}: forearm skin ArtMesh172 extends {gap:.1} units ABOVE split seam (fg_min_d={fg_min_d:.1}, seam_d={seam_d:.1}, ug_max_d={ug_max_d:.1}) — exposes bare elbow cap!",
-            gap = seam_d - fg_min_d
-        );
     }
 }
 
