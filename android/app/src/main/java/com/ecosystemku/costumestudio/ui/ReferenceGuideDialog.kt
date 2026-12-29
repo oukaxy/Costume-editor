@@ -98,9 +98,9 @@ fun ReferenceGuideDialog(
                 )
                 Text(
                     if (guide.headOnly) {
-                        "Close-up kepala (${guide.imageWidth} × ${guide.imageHeight} px) untuk menggambar gaya rambut, telinga, atau alis baru. Impor hasilnya lewat tombol Pecah Kepala di panel Bentuk & Gaya."
+                        "Close-up kepala (${guide.imageWidth} × ${guide.imageHeight} px) untuk poni, rambut pendek, telinga, atau alis. Untuk rambut panjang (lewat bahu/pinggang), pilih Full Karakter lalu potong lewat Pecah Kepala."
                     } else {
-                        "Ukuran gambar terkunci (${guide.imageWidth} × ${guide.imageHeight} px). Pakai gambar ini sebagai acuan di AI agar ukuran & pose kostum pas, lalu impor hasilnya lewat tombol Pecah Full Kostum."
+                        "Ukuran terkunci (${guide.imageWidth} × ${guide.imageHeight} px). Cocok untuk kostum maupun rambut panjang — impor lewat Pecah Full Kostum atau Pecah Kepala."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant

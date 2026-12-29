@@ -2336,6 +2336,7 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
 
+                val initialHeadOnly = !shouldUseFullBodyHeadGuide(origW, origH)
                 val rendered = CostumeCoreBridge.renderReferenceTemplate(
                     handle = handle,
                     hiddenPartIds = emptyList(),
@@ -2343,12 +2344,12 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                     outGuidePngPath = guideFile.absolutePath,
                     outZoneMapPath = zoneFile.absolutePath,
                     outWidth = 1664,
-                    outHeight = 1664,
+                    outHeight = if (initialHeadOnly) 1664 else 2496,
                     zoneWidth = 256,
-                    zoneHeight = 256,
+                    zoneHeight = if (initialHeadOnly) 256 else 384,
                     solidWhiteBg = false,
                     useAPose = false,
-                    headOnly = true
+                    headOnly = initialHeadOnly
                 )
 
                 rendered.mapCatching { meta ->
@@ -2392,7 +2393,8 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         guidePreviewBitmap = guidePreview,
                         templateMeta = meta,
                         initialZoneGrid = createEmptyHeadZoneGrid(meta.zoneWidth, meta.zoneHeight),
-                        autoHideOriginal = autoHideOriginal
+                        autoHideOriginal = autoHideOriginal,
+                        headOnly = initialHeadOnly
                     )
                 }.onFailure {
                     srcFile.delete()
@@ -2417,6 +2419,90 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                             isBusy = false,
                             busyMessage = null,
                             errorMessage = err.message ?: "Gagal menyiapkan pemecahan fokus kepala"
+                        )
+                    }
+                }
+            )
+        }
+    }
+
+    fun switchHeadSplitFrame(headOnly: Boolean) {
+        val current = _uiState.value.pendingHeadSplit ?: return
+        val handle = sessionHandle
+        if (handle == 0L || current.headOnly == headOnly) return
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBusy = true,
+                    busyMessage = if (headOnly) {
+                        "Beralih ke panduan Fokus Kepala..."
+                    } else {
+                        "Beralih ke panduan Full Karakter (rambut panjang)..."
+                    }
+                )
+            }
+            val res = withContext(Dispatchers.IO) {
+                val uid = UUID.randomUUID().toString().take(8)
+                val cache = getApplication<Application>().cacheDir
+                val guideFile = File(cache, "head_split_guide_$uid.png")
+                val zoneFile = File(cache, "head_split_zones_$uid.bin")
+
+                val rendered = CostumeCoreBridge.renderReferenceTemplate(
+                    handle = handle,
+                    hiddenPartIds = emptyList(),
+                    hiddenMeshIds = emptyList(),
+                    outGuidePngPath = guideFile.absolutePath,
+                    outZoneMapPath = zoneFile.absolutePath,
+                    outWidth = 1664,
+                    outHeight = if (headOnly) 1664 else 2496,
+                    zoneWidth = 256,
+                    zoneHeight = if (headOnly) 256 else 384,
+                    solidWhiteBg = false,
+                    useAPose = false,
+                    headOnly = headOnly
+                )
+
+                rendered.mapCatching { meta ->
+                    val guidePreview = BitmapFactory.decodeFile(
+                        meta.guidePngPath,
+                        BitmapFactory.Options().apply {
+                            inSampleSize = 2
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                        }
+                    ) ?: error("Gagal membuka pratinjau panduan")
+
+                    File(current.templateMeta.guidePngPath).delete()
+                    File(current.templateMeta.zoneMapPath).delete()
+
+                    current.copy(
+                        guidePreviewBitmap = guidePreview,
+                        templateMeta = meta,
+                        initialZoneGrid = createEmptyHeadZoneGrid(meta.zoneWidth, meta.zoneHeight),
+                        headOnly = headOnly
+                    )
+                }.onFailure {
+                    guideFile.delete()
+                    zoneFile.delete()
+                }
+            }
+
+            res.fold(
+                onSuccess = { updated ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            pendingHeadSplit = updated
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBusy = false,
+                            busyMessage = null,
+                            errorMessage = err.message ?: "Gagal mengganti panduan kepala"
                         )
                     }
                 }

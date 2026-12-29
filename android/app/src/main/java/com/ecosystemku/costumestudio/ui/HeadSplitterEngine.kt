@@ -106,6 +106,9 @@ data class ExtractedHeadZonePixels(
 fun createEmptyHeadZoneGrid(zoneWidth: Int, zoneHeight: Int): ByteArray =
     ByteArray(max(0, zoneWidth) * max(0, zoneHeight))
 
+internal fun shouldUseFullBodyHeadGuide(imageWidth: Int, imageHeight: Int): Boolean =
+    imageWidth > 0 && imageHeight > imageWidth * 1.15f
+
 private fun projectPartNormRect(
     part: PartInfo?,
     meta: TemplateRenderMeta

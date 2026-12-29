@@ -254,7 +254,7 @@ fun HeadSwapSheet(
 
                     SectionHeader("Gaya Rambut (Ganti PNG)")
                     Text(
-                        "Lapisan otomatis dipisah (Belakang, Samping, Poni) dengan ayunan fisika ringan agar wajah tetap jelas.",
+                        "Lapisan otomatis dipisah (Belakang, Samping, Poni) dengan ayunan fisika ringan. Untuk rambut panjang lewat bahu, pakai Panduan Full Karakter — Pecah Kepala otomatis menyesuaikan.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

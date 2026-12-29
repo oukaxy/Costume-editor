@@ -462,6 +462,7 @@ fun EditorScreen(
     if (state.pendingHeadSplit != null) {
         HeadSplitterDialog(
             pending = state.pendingHeadSplit,
+            onToggleGuideMode = viewModel::switchHeadSplitFrame,
             onBuildDefaultZones = viewModel::buildDefaultHeadZones,
             onConfirm = viewModel::confirmHeadSplit,
             onDismiss = viewModel::cancelHeadSplit

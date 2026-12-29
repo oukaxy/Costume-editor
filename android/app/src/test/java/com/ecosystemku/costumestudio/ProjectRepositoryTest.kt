@@ -2051,6 +2051,51 @@ class ProjectRepositoryTest {
         assertEquals(com.ecosystemku.costumestudio.model.AttachTarget.HEAD, item.attachTarget)
         assertEquals(com.ecosystemku.costumestudio.model.PhysicsSwayPreset.NONE, item.physicsSway)
     }
+
+    @Test
+    fun headSplitterAutoSelectsFullBodyGuideForPortraitLongHairImages() {
+        assertFalse(com.ecosystemku.costumestudio.ui.shouldUseFullBodyHeadGuide(1664, 1664))
+        assertFalse(com.ecosystemku.costumestudio.ui.shouldUseFullBodyHeadGuide(2048, 1664))
+        assertFalse(com.ecosystemku.costumestudio.ui.shouldUseFullBodyHeadGuide(0, 2496))
+        assertTrue(com.ecosystemku.costumestudio.ui.shouldUseFullBodyHeadGuide(1664, 2496))
+        assertTrue(com.ecosystemku.costumestudio.ui.shouldUseFullBodyHeadGuide(1024, 1536))
+
+        // Full Karakter (1664x2496) frame keeps long back hair space below head while leaving inner face SKIP
+        val zw = 40
+        val zh = 60
+        val meta = com.ecosystemku.costumestudio.model.TemplateRenderMeta(
+            imageWidth = 1664,
+            imageHeight = 2496,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            frameMinX = -400f,
+            frameMinY = -600f,
+            frameMaxX = 400f,
+            frameMaxY = 600f,
+            pixelsPerUnit = 1f,
+            guidePngPath = "",
+            zoneMapPath = ""
+        )
+        val summary = com.ecosystemku.costumestudio.model.ModelSummary(
+            canvas = com.ecosystemku.costumestudio.model.CanvasSummary(800f, 1200f, 400f, 600f, 1f),
+            parts = listOf(
+                com.ecosystemku.costumestudio.model.PartInfo(0, "PartHead", null, true, 1, 400f, 500f, 0f, -380f, 220f, 240f),
+                com.ecosystemku.costumestudio.model.PartInfo(1, "PartEyebrow", 0, true, 2, 550f, 560f, 0f, -400f, 120f, 30f)
+            ),
+            meshes = emptyList(),
+            deformers = emptyList(),
+            parameters = emptyList()
+        )
+        val preset = com.ecosystemku.costumestudio.ui.buildDefaultHeadZoneGrid(zw, zh, meta, summary)
+        // Waist/lower-back area stays mapped to HAIR_BACK so long hair isn't truncated
+        assertEquals(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BACK.id, preset[35 * zw + 20])
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_BANGS.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.HAIR_SIDE.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_LEFT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.EAR_RIGHT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.BROW_LEFT_SCREEN.id))
+        assertTrue(preset.contains(com.ecosystemku.costumestudio.ui.HeadSplitZone.BROW_RIGHT_SCREEN.id))
+    }
 }
 
 

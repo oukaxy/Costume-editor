@@ -102,12 +102,14 @@ data class PendingHeadSplit(
     val guidePreviewBitmap: Bitmap,
     val templateMeta: TemplateRenderMeta,
     val initialZoneGrid: ByteArray,
-    val autoHideOriginal: Boolean = true
+    val autoHideOriginal: Boolean = true,
+    val headOnly: Boolean = true
 )
 
 @Composable
 fun HeadSplitterDialog(
     pending: PendingHeadSplit,
+    onToggleGuideMode: (headOnly: Boolean) -> Unit,
     onBuildDefaultZones: (zoneWidth: Int, zoneHeight: Int) -> ByteArray,
     onConfirm: (
         alignment: FullCostumeAlignment,
@@ -121,11 +123,12 @@ fun HeadSplitterDialog(
     val scope = rememberCoroutineScope()
     val guideImage = remember(pending.guidePreviewBitmap) { pending.guidePreviewBitmap.asImageBitmap() }
     val rawImage = remember(pending.imagePreviewBitmap) { pending.imagePreviewBitmap.asImageBitmap() }
+    val guideKey = pending.templateMeta.guidePngPath
 
     var step by remember(pending.sourceFilePath) { mutableIntStateOf(1) }
-    var alignment by remember(pending.sourceFilePath) { mutableStateOf(FullCostumeAlignment()) }
+    var alignment by remember(pending.sourceFilePath, guideKey) { mutableStateOf(FullCostumeAlignment()) }
     var overlayAlpha by remember(pending.sourceFilePath) { mutableFloatStateOf(0.80f) }
-    var isAligningAuto by remember(pending.sourceFilePath) { mutableStateOf(false) }
+    var isAligningAuto by remember(pending.sourceFilePath, guideKey) { mutableStateOf(false) }
     var autoHideOriginal by remember(pending.sourceFilePath) { mutableStateOf(pending.autoHideOriginal) }
     val guidePreviewPixels = remember(pending.guidePreviewBitmap) {
         val gw = pending.guidePreviewBitmap.width
@@ -196,20 +199,20 @@ fun HeadSplitterDialog(
     }
 
     // Step 2: Editable head zone grid + brush state + view zoom
-    val workingZoneGrid = remember(pending.sourceFilePath) { pending.initialZoneGrid.copyOf() }
-    val zoneUndoStack = remember(pending.sourceFilePath) { ArrayDeque<ByteArray>() }
-    val zoneRedoStack = remember(pending.sourceFilePath) { ArrayDeque<ByteArray>() }
-    var zoneUndoCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
-    var zoneRedoCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
-    var zoneRevision by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
-    var brushCursorPos by remember(pending.sourceFilePath) { mutableStateOf<Offset?>(null) }
+    val workingZoneGrid = remember(pending.sourceFilePath, guideKey) { pending.initialZoneGrid.copyOf() }
+    val zoneUndoStack = remember(pending.sourceFilePath, guideKey) { ArrayDeque<ByteArray>() }
+    val zoneRedoStack = remember(pending.sourceFilePath, guideKey) { ArrayDeque<ByteArray>() }
+    var zoneUndoCount by remember(pending.sourceFilePath, guideKey) { mutableIntStateOf(0) }
+    var zoneRedoCount by remember(pending.sourceFilePath, guideKey) { mutableIntStateOf(0) }
+    var zoneRevision by remember(pending.sourceFilePath, guideKey) { mutableIntStateOf(0) }
+    var brushCursorPos by remember(pending.sourceFilePath, guideKey) { mutableStateOf<Offset?>(null) }
     var activeBrush by remember(pending.sourceFilePath) { mutableStateOf(HeadSplitZone.HAIR_BANGS) }
     var brushSize by remember(pending.sourceFilePath) { mutableStateOf(BrushSizePreset.MEDIUM) }
     var overlapPreset by remember(pending.sourceFilePath) { mutableStateOf(JointOverlapPreset.NONE) }
     var isZoomPanMode by remember(pending.sourceFilePath) { mutableStateOf(false) }
-    var step2Zoom by remember(pending.sourceFilePath) { mutableFloatStateOf(1f) }
-    var step2PanX by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
-    var step2PanY by remember(pending.sourceFilePath) { mutableFloatStateOf(0f) }
+    var step2Zoom by remember(pending.sourceFilePath, guideKey) { mutableFloatStateOf(1f) }
+    var step2PanX by remember(pending.sourceFilePath, guideKey) { mutableFloatStateOf(0f) }
+    var step2PanY by remember(pending.sourceFilePath, guideKey) { mutableFloatStateOf(0f) }
 
     fun pushZoneUndo(snapshot: ByteArray) {
         zoneUndoStack.addLast(snapshot)
@@ -253,9 +256,9 @@ fun HeadSplitterDialog(
     }
     var tintBufferIdx by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
     var tintImageBitmap by remember(pending.sourceFilePath) { mutableStateOf(tintBitmaps[0].asImageBitmap()) }
-    var activeZoneCount by remember(pending.sourceFilePath) { mutableIntStateOf(0) }
+    var activeZoneCount by remember(pending.sourceFilePath, guideKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(step, overlayNorm, bgRevision) {
+    LaunchedEffect(step, overlayNorm, guideKey, bgRevision) {
         if (step != 2) return@LaunchedEffect
         val w = activeBitmap.width
         val h = activeBitmap.height
@@ -362,7 +365,11 @@ fun HeadSplitterDialog(
                     )
                     Text(
                         if (step == 1) {
-                            "Geser atau cubit gambar agar sejajar dengan Panduan Fokus Kepala. Aktifkan Hapus Latar Putih bila masih berlatar putih."
+                            if (pending.headOnly) {
+                                "Geser atau cubit agar sejajar dengan Fokus Kepala. Untuk rambut panjang, ganti ke Full Karakter di bawah."
+                            } else {
+                                "Mode Full Karakter aktif — cocok untuk rambut panjang melewati bahu hingga pinggang/lutut."
+                            }
                         } else if (activeZoneCount == 0) {
                             "Pilih zona di bawah lalu usap bagian gambar yang ingin dipotong — atau ketuk Pola Awal."
                         } else {
@@ -379,7 +386,7 @@ fun HeadSplitterDialog(
                         .fillMaxWidth()
                         .weight(1f)
                         .onSizeChanged { canvasSize = it }
-                        .pointerInput(pending.sourceFilePath, step, isZoomPanMode, isTapGapMode, whiteBgConfig.enabled) {
+                        .pointerInput(pending.sourceFilePath, guideKey, step, isZoomPanMode, isTapGapMode, whiteBgConfig.enabled) {
                             if (step == 1 && isTapGapMode && whiteBgConfig.enabled) {
                                 detectTapGestures { pos ->
                                     val tr = latestTplRect
@@ -787,6 +794,30 @@ fun HeadSplitterDialog(
 
                 // Controls below canvas
                 if (step == 1) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            "Panduan:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilterChip(
+                            selected = pending.headOnly,
+                            onClick = { if (!pending.headOnly) onToggleGuideMode(true) },
+                            label = { Text("Fokus Kepala", style = MaterialTheme.typography.labelSmall) }
+                        )
+                        FilterChip(
+                            selected = !pending.headOnly,
+                            onClick = { if (pending.headOnly) onToggleGuideMode(false) },
+                            label = { Text("Full Karakter (Rambut Panjang)", style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
