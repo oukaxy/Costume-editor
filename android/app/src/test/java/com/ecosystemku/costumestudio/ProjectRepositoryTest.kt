@@ -394,7 +394,8 @@ class ProjectRepositoryTest {
         assertNotNull(behindBody)
         assertEquals("Blkg Badan", behindBody!!.label)
         assertEquals(DrawAnchorSide.BEFORE, behindBody.anchor.side)
-        assertEquals("PartUpperBody", behindBody.anchor.partId)
+        assertEquals("PartLowerBody", behindBody.anchor.partId)
+        assertEquals(338f, behindBody.anchor.value, 0.001f)
         assertNull(presets.firstOrNull { it.id == "front_body_behind_arms" })
 
         // When an arm part mixes a low back-sleeve mesh (200) and a front arm mesh (500),
@@ -439,9 +440,34 @@ class ProjectRepositoryTest {
         assertEquals("bag_back", back.id)
         assertEquals("Tas Selempang (Belakang)", back.name)
         assertEquals(DrawAnchorSide.BEFORE, back.drawOrderAnchor.side)
-        assertEquals("PartUpperBody", back.drawOrderAnchor.partId)
+        assertEquals("PartLowerBody", back.drawOrderAnchor.partId)
+        assertEquals(338f, back.drawOrderAnchor.value, 0.001f)
         assertEquals(bag.transform, back.transform)
         assertEquals(bag.sourcePngPath, back.sourcePngPath)
+
+        // Rem-style rig: PartArmR/PartArmL rest below PartUpperBody (350 < 400) while PartBackHair is 200.
+        // Blkg Badan and back-layer pairs must anchor BEFORE PartArmR (348), behind upper sleeves yet in front of back hair.
+        val remParts = listOf(
+            com.ecosystemku.costumestudio.model.PartInfo(index = 0, id = "PartBackHair", visible = true, meshCount = 2, minDrawOrder = 200f, maxDrawOrder = 200f),
+            com.ecosystemku.costumestudio.model.PartInfo(index = 1, id = "PartArmR", visible = true, meshCount = 4, minDrawOrder = 350f, maxDrawOrder = 380f),
+            com.ecosystemku.costumestudio.model.PartInfo(index = 2, id = "PartArmL", visible = true, meshCount = 4, minDrawOrder = 350f, maxDrawOrder = 380f),
+            com.ecosystemku.costumestudio.model.PartInfo(index = 3, id = "PartUpperBody", visible = true, meshCount = 4, minDrawOrder = 400f, maxDrawOrder = 445f),
+            com.ecosystemku.costumestudio.model.PartInfo(index = 4, id = "PartLowerBody", visible = true, meshCount = 2, minDrawOrder = 420f, maxDrawOrder = 430f)
+        )
+        val remBehind = com.ecosystemku.costumestudio.ui.resolveBehindBodyAnchor(remParts.map { it.id }, remParts)
+        assertEquals(DrawAnchorSide.BEFORE, remBehind.side)
+        assertEquals("PartArmR", remBehind.partId)
+        assertEquals(348f, remBehind.value, 0.001f)
+        val remSummary = summary.copy(parts = remParts)
+        val (_, remBackCape) = com.ecosystemku.costumestudio.ui.createAccessoryBackLayerPair(bag, remSummary, "cape_back")
+        assertEquals(remBehind, remBackCape.drawOrderAnchor)
+        assertEquals(
+            remBehind,
+            com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(
+                com.ecosystemku.costumestudio.ui.CostumeZone.BACK_BODY,
+                remSummary
+            )
+        )
     }
 
     @Test

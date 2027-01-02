@@ -295,32 +295,70 @@ fn move_mesh_after_custom_siblings_in_draw_groups(
     }
 }
 
-fn is_non_arm_before_arm_part(orig_model: &Model, item: &CostumeItem) -> bool {
+fn non_arm_arm_part_side(orig_model: &Model, item: &CostumeItem) -> Option<DrawAnchorSide> {
     let is_custom_def = item
         .target_deformer_id
         .as_deref()
         .is_some_and(|s| !s.trim().is_empty());
-    if is_custom_def || matches!(item.attach_target, AttachTarget::ArmL | AttachTarget::ArmR) {
-        return false;
+    if is_custom_def
+        || matches!(
+            item.attach_target,
+            AttachTarget::ArmL | AttachTarget::ArmR | AttachTarget::HandL | AttachTarget::HandR
+        )
+    {
+        return None;
     }
-    if item.draw_order_anchor.side != DrawAnchorSide::Before {
-        return false;
+    if item.draw_order_anchor.side == DrawAnchorSide::Exact {
+        return None;
     }
-    let Some(part_id) = item.draw_order_anchor.part_id.as_deref() else {
-        return false;
-    };
+    let part_id = item.draw_order_anchor.part_id.as_deref()?;
     if !orig_model.parts.iter().any(|p| p.id == part_id) {
-        return false;
+        return None;
     }
     let norm = normalize_id(part_id);
-    matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true)
+    (matches_arm_side_part(&norm, false) || matches_arm_side_part(&norm, true))
+        .then_some(item.draw_order_anchor.side)
 }
 
-fn hoist_mesh_before_arm_part_if_grouped(
+fn part_peak_max_draw_order(model: &Model, part_idx: usize) -> Option<f32> {
+    let part_u32 = part_idx as u32;
+    let mut peak = f32::NEG_INFINITY;
+    for m in &model.art_meshes {
+        if m.parent_part == Some(part_u32) {
+            for &o in &m.draw_orders {
+                if o.is_finite() {
+                    peak = peak.max(o);
+                }
+            }
+        }
+    }
+    let mut cur_part = Some(part_idx);
+    let mut hops = 0usize;
+    while let Some(pi) = cur_part
+        && hops < model.parts.len()
+    {
+        let Some(part) = model.parts.get(pi) else {
+            break;
+        };
+        if slice_varies(&part.draw_orders, 5.0) {
+            for &o in &part.draw_orders {
+                if o.is_finite() {
+                    peak = peak.max(o);
+                }
+            }
+        }
+        cur_part = part.parent_part.map(|p| p as usize);
+        hops += 1;
+    }
+    peak.is_finite().then_some(peak)
+}
+
+fn hoist_mesh_around_arm_part_if_grouped(
     model: &mut Model,
     rest_puppet: &Puppet,
     new_mesh_idx: usize,
     arm_part_id: &str,
+    insert_after: bool,
 ) -> Option<f32> {
     if model.draw_groups.is_empty() {
         return None;
@@ -364,7 +402,11 @@ fn hoist_mesh_before_arm_part_if_grouped(
     }
 
     if let Some(pg) = model.draw_groups.get_mut(pgi) {
-        let insert_at = part_pos.min(pg.items.len());
+        let insert_at = if insert_after {
+            part_pos.saturating_add(1).min(pg.items.len())
+        } else {
+            part_pos.min(pg.items.len())
+        };
         pg.items.insert(insert_at, moved);
     }
 
@@ -379,10 +421,24 @@ fn hoist_mesh_before_arm_part_if_grouped(
     }
     .clamp(0.0, 1000.0);
 
+    let hoisted_order = if insert_after {
+        let mut peak = arm_rest_order;
+        if let Some(part) = model.parts.get(arm_part_idx) {
+            for &o in &part.draw_orders {
+                if o.is_finite() {
+                    peak = peak.max(o);
+                }
+            }
+        }
+        peak.clamp(0.0, 1000.0)
+    } else {
+        arm_rest_order
+    };
+
     if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
-        mesh_mut.draw_orders = vec![arm_rest_order];
+        mesh_mut.draw_orders = vec![hoisted_order];
     }
-    Some(arm_rest_order)
+    Some(hoisted_order)
 }
 
 fn resolve_draw_order_and_beside(
@@ -451,12 +507,23 @@ fn resolve_draw_order_and_beside(
                 insert_before_beside: true,
                 anchored_to_mesh: false,
             },
-            DrawAnchorSide::After => ResolvedDrawOrder {
-                draw_order: (max_order + 2.0).clamp(0.0, 1000.0),
-                beside: last_mesh_id,
-                insert_before_beside: false,
-                anchored_to_mesh: false,
-            },
+            DrawAnchorSide::After => {
+                let effective_max = if non_arm_arm_part_side(model, item)
+                    == Some(DrawAnchorSide::After)
+                {
+                    part_peak_max_draw_order(model, part_idx)
+                        .unwrap_or(max_order)
+                        .max(max_order)
+                } else {
+                    max_order
+                };
+                ResolvedDrawOrder {
+                    draw_order: (effective_max + 2.0).clamp(0.0, 1000.0),
+                    beside: last_mesh_id,
+                    insert_before_beside: false,
+                    anchored_to_mesh: false,
+                }
+            }
             DrawAnchorSide::Exact => ResolvedDrawOrder {
                 draw_order: anchor.value.clamp(0.0, 1000.0),
                 beside: None,
@@ -738,10 +805,10 @@ fn collect_dynamic_order_ref_meshes(
     }
 
     // Priority C: Items anchored to a specific part follow dynamic draw-order on that part,
-    // except non-arm items (e.g. Body accessories/bags) anchored BEFORE an arm part so they
-    // stay in front of the torso instead of disappearing behind the shirt when the arm swings back.
+    // except non-arm items (e.g. Body capes/jackets/bags) anchored BEFORE or AFTER an arm part
+    // so they stay statically layered instead of flipping behind the torso when an arm swings back.
     if item.draw_order_anchor.side != DrawAnchorSide::Exact
-        && !is_non_arm_before_arm_part(orig_model, item)
+        && non_arm_arm_part_side(orig_model, item).is_none()
         && let Some(part_id) = item.draw_order_anchor.part_id.as_deref()
         && let Some(part_idx) = orig_model.parts.iter().position(|p| p.id == part_id)
     {
@@ -6879,13 +6946,14 @@ pub fn build_modified_model(
         }
 
         if let Some(orig) = orig_model.as_ref() {
-            if is_non_arm_before_arm_part(orig, item)
+            if let Some(arm_side) = non_arm_arm_part_side(orig, item)
                 && let Some(arm_part_id) = item.draw_order_anchor.part_id.as_deref()
-                && let Some(hoisted_order) = hoist_mesh_before_arm_part_if_grouped(
+                && let Some(hoisted_order) = hoist_mesh_around_arm_part_if_grouped(
                     &mut model,
                     &rest_puppet,
                     new_mesh_idx,
                     arm_part_id,
+                    arm_side == DrawAnchorSide::After,
                 )
             {
                 effective_rest_order = hoisted_order;

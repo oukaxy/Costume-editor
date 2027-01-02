@@ -686,20 +686,7 @@ fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): Draw
             else DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
         }
         CostumeZone.BACK_BODY -> {
-            val includeTokens = listOf(
-                "upperbody", "lowerbody", "body", "skirt", "dress",
-                "cloth", "arm", "leg", "foot", "hip", "torso", "waist"
-            )
-            val excludeTokens = listOf(
-                "hair", "head", "face", "eye", "mouth", "brow", "shadow", "effect", "bg"
-            )
-            val lowestPart = parts
-                .filter { part ->
-                    part.meshCount > 0 && part.minDrawOrder <= part.maxDrawOrder &&
-                        includeTokens.any { part.id.contains(it, ignoreCase = true) } &&
-                        excludeTokens.none { part.id.contains(it, ignoreCase = true) }
-                }
-                .minByOrNull { it.minDrawOrder }
+            val lowestPart = findLowestBodyOrArmPart(parts)
             if (lowestPart != null) {
                 DrawOrderAnchor(
                     DrawAnchorSide.BEFORE,

@@ -2923,10 +2923,35 @@ internal fun duplicateCostumeItemInPlace(
     )
 }
 
+internal fun findLowestBodyOrArmPart(parts: List<PartInfo>): PartInfo? {
+    val includeTokens = listOf(
+        "upperbody", "lowerbody", "body", "skirt", "dress",
+        "cloth", "arm", "leg", "foot", "hip", "torso", "waist"
+    )
+    val excludeTokens = listOf(
+        "hair", "head", "face", "eye", "mouth", "brow", "shadow", "effect", "bg"
+    )
+    return parts
+        .filter { part ->
+            part.meshCount > 0 && part.minDrawOrder <= part.maxDrawOrder &&
+                includeTokens.any { part.id.contains(it, ignoreCase = true) } &&
+                excludeTokens.none { part.id.contains(it, ignoreCase = true) }
+        }
+        .minByOrNull { it.minDrawOrder }
+}
+
 internal fun resolveBehindBodyAnchor(
     partIds: List<String>,
     parts: List<PartInfo> = emptyList()
 ): DrawOrderAnchor {
+    val lowestPart = findLowestBodyOrArmPart(parts)
+    if (lowestPart != null) {
+        return DrawOrderAnchor(
+            side = DrawAnchorSide.BEFORE,
+            partId = lowestPart.id,
+            value = (lowestPart.minDrawOrder - 2f).coerceIn(0f, 1000f)
+        )
+    }
     val upperBodyId = parts.firstOrNull { it.id.equals("PartUpperBody", ignoreCase = true) }?.id
         ?: parts.firstOrNull { it.id.contains("upperbody", ignoreCase = true) }?.id
         ?: partIds.firstOrNull { it.equals("PartUpperBody", ignoreCase = true) }

@@ -5943,3 +5943,477 @@ fn short_upper_sleeve_stays_behind_body_forearm_cuff_dynamic_and_dpn_badan_overr
     );
 }
 
+#[test]
+fn body_item_after_arm_part_stays_static_above_arm_peak_and_before_arm_stays_behind_sleeves() {
+    use ayatsuri_format::model::{ArtMesh, Blend, Canvas, DrawGroup, DrawItem};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    // Part A: Grouped rig where PartArmR child group dynamically drops from 520 -> 160.
+    // A Body item (e.g. cape/jacket) anchored AFTER PartArmR must stay statically in front of
+    // both blouse and PartArmR across all PARAM_ARM_R_ORDER poses.
+    let mut model = Model::new();
+    model.canvas = Canvas {
+        width: 1000.0,
+        height: 1000.0,
+        origin_x: 500.0,
+        origin_y: 500.0,
+        pixels_per_unit: 1.0,
+    };
+    model.parameters.push(Parameter {
+        id: "PARAM_ARM_R_ORDER".into(),
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        repeat: false,
+        blend_shape: false,
+        decimals: 0,
+    });
+    model.parts.push(Part {
+        id: "PartUpperBody".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        draw_orders: vec![500.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.parts.push(Part {
+        id: "PartArmR".into(),
+        parent_part: None,
+        visible: true,
+        enabled: true,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        draw_orders: vec![500.0, 160.0],
+        offscreen: None,
+        blend_shapes: Vec::new(),
+    });
+    model.deformers.push(Deformer {
+        id: "D_BODY".into(),
+        parent_part: Some(0),
+        parent_deformer: None,
+        visible: true,
+        enabled: true,
+        binding: Binding::default(),
+        kind: DeformerKind::Rotation(RotationData {
+            base_angle: 0.0,
+            opacities: vec![1.0],
+            angles: vec![0.0],
+            origins_x: vec![0.0],
+            origins_y: vec![0.0],
+            scales: vec![1.0],
+            reflect_x: vec![false],
+            reflect_y: vec![false],
+        }),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        blend_shapes: Vec::new(),
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "BodyMesh".into(),
+        parent_part: Some(0),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding::default(),
+        opacities: vec![1.0],
+        draw_orders: vec![420.0],
+        positions: vec![-100.0, -100.0, 100.0, -100.0, 0.0, 100.0],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    model.art_meshes.push(ArtMesh {
+        id: "ArmRMesh".into(),
+        parent_part: Some(1),
+        parent_deformer: Some(0),
+        visible: true,
+        enabled: true,
+        texture: 0,
+        flags: 0,
+        blend: Blend::NORMAL,
+        vertex_count: 3,
+        uvs: vec![0.0, 0.0, 1.0, 0.0, 0.5, 1.0],
+        indices: vec![0, 1, 2],
+        masks: Vec::new(),
+        clip_group: None,
+        clip_inherit: false,
+        binding: Binding {
+            axes: vec![BindingAxis {
+                parameter: 0,
+                keys: vec![0.0, 1.0],
+            }],
+            curves: Vec::new(),
+        },
+        opacities: vec![1.0, 1.0],
+        draw_orders: vec![520.0, 160.0],
+        positions: vec![
+            -80.0, -80.0, 80.0, -80.0, 0.0, 80.0,
+            -80.0, -80.0, 80.0, -80.0, 0.0, 80.0,
+        ],
+        blend_shapes: Vec::new(),
+        multiply: Vec::new(),
+        screen: Vec::new(),
+        skin: None,
+    });
+    model.draw_groups = vec![
+        DrawGroup {
+            total: 2,
+            min_order: 160,
+            max_order: 520,
+            items: vec![
+                DrawItem {
+                    part: true,
+                    object: 0,
+                    child_group: Some(1),
+                },
+                DrawItem {
+                    part: true,
+                    object: 1,
+                    child_group: Some(2),
+                },
+            ],
+        },
+        DrawGroup {
+            total: 1,
+            min_order: 420,
+            max_order: 420,
+            items: vec![DrawItem {
+                part: false,
+                object: 0,
+                child_group: None,
+            }],
+        },
+        DrawGroup {
+            total: 1,
+            min_order: 160,
+            max_order: 520,
+            items: vec![DrawItem {
+                part: false,
+                object: 1,
+                child_group: None,
+            }],
+        },
+    ];
+    let grouped_moc = ayatsuri_import::to_moc3(&model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export grouped moc3");
+    let make_body_item = |id: &str, anchor: DrawOrderAnchor| CostumeItem {
+        id: id.into(),
+        name: id.into(),
+        source_png_path: String::new(),
+        visible: true,
+        transform: ItemTransform {
+            center_x: 0.0,
+            center_y: 0.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            rotation_deg: 0.0,
+            pivot_x: 0.5,
+            pivot_y: 0.5,
+        },
+        attach_target: AttachTarget::Body,
+        target_deformer_id: None,
+        mesh_preset: MeshPreset::Light,
+        draw_order_anchor: anchor,
+        opacity: 1.0,
+        blend_mode: ItemBlendMode::Normal,
+        mirror_x: false,
+        follow_visibility_id: None,
+        invert_follow_visibility: false,
+        hide_on_motion_param_ids: Vec::new(),
+        hide_on_motion_threshold: 0.18,
+        physics_sway: Default::default(),
+    };
+    let mut grouped_rgba = HashMap::new();
+    for id in ["blouse", "cape_after_arm"] {
+        grouped_rgba.insert(id.into(), (24u32, 24u32, vec![255u8; 24 * 24 * 4]));
+    }
+    let grouped_proj = CostumeProject {
+        id: "p_grouped_cape".into(),
+        name: "Grouped Cape".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: Vec::new(),
+        hidden_mesh_ids: Vec::new(),
+        custom_items: vec![
+            make_body_item(
+                "blouse",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartUpperBody".into()),
+                    value: 435.0,
+                },
+            ),
+            make_body_item(
+                "cape_after_arm",
+                DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartArmR".into()),
+                    value: 522.0,
+                },
+            ),
+        ],
+        recolor_rules: Vec::new(),
+        head_shape: None,
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+    let grouped_mod =
+        costume_core::pipeline::build_modified_model(&grouped_moc, 1, &grouped_proj, &grouped_rgba)
+            .expect("build grouped cape model");
+    let grouped_exp =
+        ayatsuri_import::to_moc3(&grouped_mod.model, ayatsuri_import::ExportVersion::V4_02)
+            .expect("export grouped cape moc3");
+    let grouped_rep = from_moc3(&grouped_exp).expect("reparse grouped cape moc3");
+    let g_idx = |name: &str| {
+        grouped_rep
+            .art_meshes
+            .iter()
+            .position(|m| m.id == name)
+            .expect("mesh")
+    };
+    let g_arm = g_idx("ArmRMesh");
+    let g_blouse = g_idx("ArtMesh_blouse");
+    let g_cape = g_idx("ArtMesh_cape_after_arm");
+    let mut g_puppet = ayatsuri_core::Puppet::new(grouped_rep);
+    let g_rank = |p: &ayatsuri_core::Puppet, mi: usize| {
+        p.drawables().position(|d| d.mesh == mi).expect("visible")
+    };
+    g_puppet.set_value(0, 0.0);
+    g_puppet.update();
+    assert!(
+        g_rank(&g_puppet, g_cape) > g_rank(&g_puppet, g_arm)
+            && g_rank(&g_puppet, g_cape) > g_rank(&g_puppet, g_blouse),
+        "grouped ORDER=0: Body cape AFTER PartArmR must draw in front of arm and blouse"
+    );
+    g_puppet.set_value(0, 1.0);
+    g_puppet.update();
+    assert!(
+        g_rank(&g_puppet, g_cape) > g_rank(&g_puppet, g_blouse)
+            && g_rank(&g_puppet, g_cape) > g_rank(&g_puppet, g_arm),
+        "grouped ORDER=1: Body cape AFTER PartArmR must stay statically in front of blouse when arm goes behind back"
+    );
+
+    // Part B: Real Rem rigs where PartArmR/PartArmL rest at 350..380 (ORDER=0) and jump to
+    // 705..720 / 800..820 (ORDER=1):
+    // - Body back-cape BEFORE PartArmR stays in front of PartBackHair (200) and behind BOTH
+    //   upper_sleeve (~358) and lower_sleeve (~715 / ~370) across ORDER=0 and ORDER=1.
+    // - Body front-cape AFTER PartArmL stays statically in front of PartUpperBody, dress,
+    //   PartArmR, and PartArmL across ORDER=0 and ORDER=1 (never drops to 382 behind body).
+    let rem_rigs = [
+        (
+            "rem_swimsuit",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3",
+        ),
+        (
+            "rem",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem/Character.moc3",
+        ),
+    ];
+    for (rig_name, moc_str) in rem_rigs {
+        let moc_path = Path::new(moc_str);
+        if !moc_path.exists() {
+            continue;
+        }
+        let base_moc = std::fs::read(moc_path).expect("read moc3");
+        let base_model = from_moc3(&base_moc).expect("parse moc3");
+        let ppu = base_model.canvas.pixels_per_unit.max(1e-3);
+
+        let mut rgba_map = HashMap::new();
+        rgba_map.insert("dress".into(), (64u32, 64u32, vec![255u8; 64 * 64 * 4]));
+        rgba_map.insert("cape_back".into(), (64u32, 64u32, vec![255u8; 64 * 64 * 4]));
+        rgba_map.insert(
+            "cape_after_arm_l".into(),
+            (64u32, 64u32, vec![255u8; 64 * 64 * 4]),
+        );
+        rgba_map.insert("sleeve_r".into(), (128u32, 256u32, vec![255u8; 128 * 256 * 4]));
+
+        let make_rem_body = |id: &str, side: DrawAnchorSide, pid: &str, val: f32| CostumeItem {
+            id: id.into(),
+            name: id.into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: -500.0,
+                scale_x: ppu * 400.0 / 64.0,
+                scale_y: ppu * 600.0 / 64.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
+            },
+            attach_target: AttachTarget::Body,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Light,
+            draw_order_anchor: DrawOrderAnchor {
+                side,
+                part_id: Some(pid.into()),
+                value: val,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
+        };
+        let sleeve = CostumeItem {
+            id: "sleeve_r".into(),
+            name: "Kostum - Lengan Kiri Layar".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: -365.0,
+                center_y: -510.0,
+                scale_x: ppu * 390.0 / 128.0,
+                scale_y: ppu * 1060.0 / 256.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.5,
+            },
+            attach_target: AttachTarget::ArmR,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Standard,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartArmR".into()),
+                value: 520.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: Default::default(),
+        };
+
+        let project = CostumeProject {
+            id: format!("p_cape_{rig_name}"),
+            name: format!("Cape {rig_name}"),
+            base_model_dir: String::new(),
+            hidden_part_ids: Vec::new(),
+            hidden_mesh_ids: Vec::new(),
+            custom_items: vec![
+                make_rem_body("dress", DrawAnchorSide::After, "PartUpperBody", 435.0),
+                make_rem_body("cape_back", DrawAnchorSide::Before, "PartArmR", 348.0),
+                make_rem_body("cape_after_arm_l", DrawAnchorSide::After, "PartArmL", 822.0),
+                sleeve,
+            ],
+            recolor_rules: Vec::new(),
+            head_shape: None,
+            max_atlas_size: 2048,
+            updated_at_epoch_ms: 0,
+        };
+
+        let modified =
+            costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+                .expect("build rem cape model");
+        let exported =
+            ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+                .expect("export rem cape moc3");
+        let reparsed = from_moc3(&exported).expect("reparse rem cape moc3");
+
+        let find_mesh = |pred: &dyn Fn(&ayatsuri_format::model::ArtMesh) -> bool| {
+            reparsed.art_meshes.iter().position(pred).expect("mesh")
+        };
+        let dress_idx = find_mesh(&|m| m.id.contains("dress"));
+        let cape_back_idx = find_mesh(&|m| m.id.contains("cape_back"));
+        let cape_front_idx = find_mesh(&|m| m.id.contains("cape_after_arm_l"));
+        let upper_sleeve_idx = find_mesh(&|m| m.id.contains("sleeve_r_upper"));
+        let lower_sleeve_idx =
+            find_mesh(&|m| m.id.contains("sleeve_r") && !m.id.contains("upper") && !m.id.contains("cap"));
+        let back_hair_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| {
+                m.parent_part
+                    .and_then(|pi| reparsed.parts.get(pi as usize))
+                    .is_some_and(|p| p.id == "PartBackHair")
+            })
+            .expect("PartBackHair mesh");
+        let arm_l_part_idx = reparsed
+            .parts
+            .iter()
+            .position(|p| p.id == "PartArmL")
+            .expect("PartArmL");
+        let arm_l_meshes: Vec<usize> = reparsed
+            .art_meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.parent_part == Some(arm_l_part_idx as u32))
+            .map(|(i, _)| i)
+            .collect();
+        let p_order_r = reparsed
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_ARM_R_ORDER")
+            .expect("PARAM_ARM_R_ORDER");
+        let p_order_l = reparsed
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_ARM_L_ORDER")
+            .expect("PARAM_ARM_L_ORDER");
+
+        let mut puppet = ayatsuri_core::Puppet::new(reparsed.clone());
+        let rank_of = |p: &ayatsuri_core::Puppet, mi: usize| {
+            p.drawables().position(|d| d.mesh == mi).expect("visible")
+        };
+
+        for (label, ord_r, ord_l) in [("ORDER=1", 1.0f32, 1.0f32), ("ORDER=0", 0.0f32, 0.0f32)] {
+            for (i, pr) in reparsed.parameters.iter().enumerate() {
+                puppet.set_value(i, pr.default);
+            }
+            puppet.set_value(p_order_r, ord_r);
+            puppet.set_value(p_order_l, ord_l);
+            puppet.update();
+
+            assert!(
+                rank_of(&puppet, cape_back_idx) > rank_of(&puppet, back_hair_idx),
+                "{rig_name} {label}: back cape BEFORE PartArmR must draw in front of PartBackHair"
+            );
+            assert!(
+                rank_of(&puppet, cape_back_idx) < rank_of(&puppet, upper_sleeve_idx)
+                    && rank_of(&puppet, cape_back_idx) < rank_of(&puppet, lower_sleeve_idx),
+                "{rig_name} {label}: back cape BEFORE PartArmR must draw behind BOTH upper and lower sleeves"
+            );
+            assert!(
+                rank_of(&puppet, cape_front_idx) > rank_of(&puppet, dress_idx)
+                    && rank_of(&puppet, cape_front_idx) > rank_of(&puppet, lower_sleeve_idx),
+                "{rig_name} {label}: front cape AFTER PartArmL must stay statically in front of dress and ArmR sleeve"
+            );
+            for &mi in &arm_l_meshes {
+                if puppet.drawables().any(|d| d.mesh == mi) {
+                    assert!(
+                        rank_of(&puppet, cape_front_idx) > rank_of(&puppet, mi),
+                        "{rig_name} {label}: front cape AFTER PartArmL must stay in front of all PartArmL meshes"
+                    );
+                }
+            }
+        }
+    }
+}
+
+
