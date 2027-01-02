@@ -3654,10 +3654,13 @@ fn try_bake_arm_binding(
         scored_params.truncate(cap);
     }
 
+    // 15 keys on the dominant elbow/arm axis keeps step spacing small enough (~20-25 deg)
+    // to prevent ~40-unit chord shortening at deep bends (e.g. 00_Bow_01 / 00_Wave_01) while
+    // staying well within the 1024-keyform dynamic draw-order budget (15*3*3*4 = 540).
     let axis_caps: &[usize] = match scored_params.len() {
-        1 => &[13],
-        2 => &[11, 5],
-        _ => &[9, 3, 3],
+        1 => &[15],
+        2 => &[15, 5],
+        _ => &[15, 3, 3],
     };
 
     let mut axes = Vec::with_capacity(scored_params.len());
@@ -5808,15 +5811,14 @@ fn try_bake_brow_swap_binding(
 }
 
 struct ArmElbowDepthSplit {
-    shoulder_di: usize,
     elbow_di: usize,
-    wrist_di: Option<usize>,
     elbow_origin: (f32, f32),
-    upper_origin: (f32, f32),
-    lower_origin: (f32, f32),
+    cap_lower_origin: (f32, f32),
+    cap_upper_origin: (f32, f32),
     distal_normal: (f32, f32),
     upper_order: f32,
     upper_beside_id: String,
+    cap_mask_meshes: Vec<u32>,
     span_threshold: f32,
 }
 
@@ -6037,71 +6039,64 @@ fn resolve_arm_elbow_depth_split(
         return None;
     }
 
-    let wrist_di = chain
-        .joints
-        .get(2)
-        .copied()
-        .filter(|&wi| wi != elbow_di && descends_from(Some(wi), elbow_di));
+    let mut cap_mask_meshes: Vec<u32> = Vec::new();
+    let mut min_dynamic_d = f32::INFINITY;
+    for &mi in &dynamic_forearm {
+        let Some(m) = orig_model.art_meshes.get(mi) else {
+            continue;
+        };
+        if !descends_from(m.parent_deformer.map(|d| d as usize), elbow_di) {
+            continue;
+        }
+        let Some(g) = rest_puppet.mesh_geometry(mi) else {
+            continue;
+        };
+        let mut mesh_min_d = f32::INFINITY;
+        for c in g.positions.chunks_exact(2) {
+            if let (Some(&x), Some(&y)) = (c.first(), c.get(1))
+                && x.is_finite()
+                && y.is_finite()
+            {
+                let d = (x - elbow.0) * distal_normal.0 + (y - elbow.1) * distal_normal.1;
+                mesh_min_d = mesh_min_d.min(d);
+            }
+        }
+        if mesh_min_d.is_finite() && mesh_min_d < 0.0 {
+            cap_mask_meshes.push(mi as u32);
+            min_dynamic_d = min_dynamic_d.min(mesh_min_d);
+        }
+    }
+    if cap_mask_meshes.is_empty() {
+        return None;
+    }
 
-    // Align lower_origin just above the proximal elbow cap of dynamic forearm meshes
-    // (e.g. ArtMesh172 extending ~60 units above the elbow joint) and upper_origin just
-    // below the distal cap of static upper-arm meshes (e.g. ArtMesh53 extending ~63 units
-    // past the elbow joint), mirroring how official Live2D rigs layer upper/forearm sleeves.
-    let min_dynamic_d = dynamic_forearm
-        .iter()
-        .filter_map(|&mi| rest_puppet.mesh_geometry(mi))
-        .flat_map(|g| g.positions.chunks_exact(2))
-        .filter_map(|c| {
-            let (Some(&x), Some(&y)) = (c.first(), c.get(1)) else {
-                return None;
-            };
-            (x.is_finite() && y.is_finite())
-                .then_some((x - elbow.0) * distal_normal.0 + (y - elbow.1) * distal_normal.1)
-        })
-        .fold(f32::INFINITY, f32::min);
-    let max_static_d = static_upper
-        .iter()
-        .filter_map(|&(mi, _)| rest_puppet.mesh_geometry(mi))
-        .flat_map(|g| g.positions.chunks_exact(2))
-        .filter_map(|c| {
-            let (Some(&x), Some(&y)) = (c.first(), c.get(1)) else {
-                return None;
-            };
-            (x.is_finite() && y.is_finite())
-                .then_some((x - elbow.0) * distal_normal.0 + (y - elbow.1) * distal_normal.1)
-        })
-        .fold(f32::NEG_INFINITY, f32::max);
-
+    // Cover the proximal skin elbow cap (e.g. ArtMesh172 extending ~60 units above elbow)
+    // and the LBS blend ramp (~62 units below elbow) strictly inside cap_mask_meshes.
     let lower_shift = if min_dynamic_d.is_finite() && min_dynamic_d < 0.0 {
         (min_dynamic_d - 4.0).clamp(-seg_len * 0.25, 0.0)
     } else {
         0.0
     };
-    let upper_shift = if max_static_d.is_finite() && max_static_d > 0.0 {
-        (max_static_d + 2.0).clamp(0.0, seg_len * 0.25)
-    } else {
-        0.0
-    };
-    let lower_origin = (
+    let upper_shift = (seg_len * 0.14).clamp(40.0, 90.0);
+    let cap_lower_origin = (
         elbow.0 + distal_normal.0 * lower_shift,
         elbow.1 + distal_normal.1 * lower_shift,
     );
-    let upper_origin = (
+    let cap_upper_origin = (
         elbow.0 + distal_normal.0 * upper_shift,
         elbow.1 + distal_normal.1 * upper_shift,
     );
 
     let span_threshold = (seg_len * 0.08).clamp(15.0, 50.0);
     Some(ArmElbowDepthSplit {
-        shoulder_di,
         elbow_di,
-        wrist_di,
         elbow_origin: elbow,
-        upper_origin,
-        lower_origin,
+        cap_lower_origin,
+        cap_upper_origin,
         distal_normal,
         upper_order,
         upper_beside_id,
+        cap_mask_meshes,
         span_threshold,
     })
 }
@@ -6355,119 +6350,6 @@ fn clip_keep_side(
     Some(if keep_upper { upper } else { lower })
 }
 
-fn bake_forearm_with_optional_wrist(
-    orig_model: &Model,
-    rest_puppet: &Puppet,
-    elbow_di: usize,
-    wrist_di_opt: Option<usize>,
-    world_points: &[(f32, f32)],
-    opacity: f32,
-    draw_order: f32,
-) -> BakedArmMesh {
-    let rest_in_elbow: Vec<(f32, f32)> = world_points
-        .iter()
-        .map(|&wp| to_local_deformer(rest_puppet, Some(elbow_di), wp))
-        .collect();
-    let rigid_flat = || -> Vec<f32> {
-        let mut flat = Vec::with_capacity(rest_in_elbow.len() * 2);
-        for &(x, y) in &rest_in_elbow {
-            flat.push(x);
-            flat.push(y);
-        }
-        flat
-    };
-
-    if let Some(wrist_di) = wrist_di_opt
-        && let Some(wrist_def) = orig_model.deformers.get(wrist_di)
-    {
-        let mut excluded_params: HashSet<usize> = HashSet::new();
-        for anc in deformer_ancestors_root_to_self(orig_model, elbow_di) {
-            if let Some(ad) = orig_model.deformers.get(anc) {
-                for ax in &ad.binding.axes {
-                    excluded_params.insert(ax.parameter as usize);
-                }
-            }
-        }
-        let mut best_param: Option<(f32, usize, Vec<f32>)> = None;
-        let mut probe_puppet = create_rest_puppet(orig_model);
-        let rest_tip = rest_puppet.deformer_point(wrist_di, 50.0, 0.0);
-        for ax in &wrist_def.binding.axes {
-            let pi = ax.parameter as usize;
-            if excluded_params.contains(&pi) {
-                continue;
-            }
-            let Some(param) = orig_model.parameters.get(pi) else {
-                continue;
-            };
-            if param.blend_shape
-                || (param.max - param.min).abs() <= 1e-4
-                || !is_motion_arm_mesh_param(&param.id)
-            {
-                continue;
-            }
-            let mut max_disp = 0.0f32;
-            for test_val in [param.min, param.max] {
-                reset_puppet_to_defaults(&mut probe_puppet, orig_model);
-                probe_puppet.set_value(pi, test_val);
-                probe_puppet.update();
-                let tip = probe_puppet.deformer_point(wrist_di, 50.0, 0.0);
-                max_disp = max_disp.max((tip.0 - rest_tip.0).hypot(tip.1 - rest_tip.1));
-            }
-            if max_disp > 1.0
-                && best_param
-                    .as_ref()
-                    .is_none_or(|(bd, _, _)| max_disp > *bd)
-            {
-                best_param = Some((max_disp, pi, ax.keys.clone()));
-            }
-        }
-        if let Some((_, best_pi, raw_keys)) = best_param
-            && let Some(param) = orig_model.parameters.get(best_pi)
-        {
-            let keys = build_axis_keys(param.min, param.default, param.max, &raw_keys, 9);
-            if keys.len() >= 2 {
-                let elbow_pt = joint_rest_world(rest_puppet, orig_model, elbow_di);
-                let wrist_pt = joint_rest_world(rest_puppet, orig_model, wrist_di);
-                let binding = Binding {
-                    axes: vec![BindingAxis {
-                        parameter: best_pi as u32,
-                        keys,
-                    }],
-                    curves: Vec::new(),
-                };
-                let kf_count = binding.keyform_count().max(1);
-                let positions = bake_spherical_joint_skinning(
-                    orig_model,
-                    rest_puppet,
-                    Some(elbow_di),
-                    &[(elbow_di, elbow_pt), (wrist_di, wrist_pt)],
-                    world_points,
-                    &rest_in_elbow,
-                    &binding,
-                    false,
-                );
-                return BakedArmMesh {
-                    parent_deformer: Some(elbow_di),
-                    binding,
-                    positions,
-                    opacities: vec![opacity.clamp(0.0, 1.0); kf_count],
-                    draw_orders: vec![draw_order; kf_count],
-                    sort_axis: None,
-                };
-            }
-        }
-    }
-
-    BakedArmMesh {
-        parent_deformer: Some(elbow_di),
-        binding: Binding::default(),
-        positions: rigid_flat(),
-        opacities: vec![opacity.clamp(0.0, 1.0)],
-        draw_orders: vec![draw_order],
-        sort_axis: None,
-    }
-}
-
 pub fn build_modified_model(
     base_moc3: &[u8],
     base_texture_count: usize,
@@ -6672,157 +6554,57 @@ pub fn build_modified_model(
         let mut effective_insert_before = resolved_order.insert_before_beside;
         let mut skip_dynamic_draw_order = false;
         let mut pending_upper_mesh: Option<(ArtMesh, f32, String)> = None;
-        let mut pre_split_lower: Option<(SlicedMeshHalf, BakedArmMesh)> = None;
-        let mut upper_only_split: Option<ArmElbowDepthSplit> = None;
+        let mut pending_cap_mesh: Option<(ArtMesh, f32)> = None;
 
-        if is_auto_arm
-            && let Some(orig) = orig_model.as_ref()
-            && let Some(split) = resolve_arm_elbow_depth_split(orig, &rest_puppet, item)
-        {
-            let mut min_d = f32::INFINITY;
-            let mut max_d = f32::NEG_INFINITY;
-            for &(wx, wy) in &world_points {
-                let d = (wx - split.elbow_origin.0) * split.distal_normal.0
-                    + (wy - split.elbow_origin.1) * split.distal_normal.1;
-                if d.is_finite() {
-                    min_d = min_d.min(d);
-                    max_d = max_d.max(d);
-                }
-            }
-            if min_d.is_finite() && max_d.is_finite() {
-                if min_d < -split.span_threshold && max_d <= split.span_threshold {
-                    upper_only_split = Some(split);
-                } else if min_d < -split.span_threshold
-                    && max_d > split.span_threshold
-                    && let (Some(upper_half), Some(lower_half)) = (
-                        clip_keep_side(
-                            &world_points,
-                            &uvs,
-                            &indices_flat,
-                            &positions,
-                            split.upper_origin,
-                            split.distal_normal,
-                            true,
-                        ),
-                        clip_keep_side(
-                            &world_points,
-                            &uvs,
-                            &indices_flat,
-                            &positions,
-                            split.lower_origin,
-                            split.distal_normal,
-                            false,
-                        ),
-                    )
-                {
-                    let mut upper_positions =
-                        Vec::with_capacity(upper_half.world_points.len() * 2);
-                    for &wp in &upper_half.world_points {
-                        let lp = to_local_deformer(&rest_puppet, Some(split.shoulder_di), wp);
-                        upper_positions.push(lp.0);
-                        upper_positions.push(lp.1);
-                    }
-                    let upper_mesh = ArtMesh {
-                        id: sanitize_mesh_id(&model, &format!("{}_upper", item.id)),
-                        parent_part: Some(custom_part_idx),
-                        parent_deformer: (split.shoulder_di < model.deformers.len())
-                            .then_some(split.shoulder_di as u32),
-                        visible: true,
-                        enabled: true,
-                        texture: (inferred_base_tex + placement.page_index) as u32,
-                        flags: legacy_flag | flags::DOUBLE_SIDED,
-                        blend,
-                        vertex_count: upper_half.world_points.len() as u32,
-                        uvs: upper_half.uvs,
-                        indices: upper_half.indices,
-                        masks: Vec::new(),
-                        clip_group: None,
-                        clip_inherit: false,
-                        binding: Binding::default(),
-                        opacities: vec![item.opacity.clamp(0.0, 1.0)],
-                        draw_orders: vec![split.upper_order],
-                        positions: upper_positions,
-                        blend_shapes: Vec::new(),
-                        multiply: Vec::new(),
-                        screen: Vec::new(),
-                        skin: None,
-                    };
-                    let lower_baked = bake_forearm_with_optional_wrist(
+        let baked_arm = if let Some(orig) = orig_model.as_ref() {
+            if is_auto_arm {
+                try_bake_arm_binding(
+                    orig,
+                    &item.attach_target,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_leg {
+                try_bake_leg_binding(
+                    orig,
+                    &item.attach_target,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_body_with_arms {
+                try_bake_body_with_arms_binding(
+                    orig,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_head_with_body {
+                try_bake_head_with_body_binding(
+                    orig,
+                    &world_points,
+                    item.opacity,
+                    draw_order,
+                )
+            } else if is_auto_brow {
+                let caps_ref = head_caps.as_ref();
+                caps_ref.and_then(|caps| {
+                    try_bake_brow_swap_binding(
                         orig,
-                        &rest_puppet,
-                        split.elbow_di,
-                        split.wrist_di,
-                        &lower_half.world_points,
+                        caps,
+                        item.attach_target == AttachTarget::BrowL,
+                        &world_points,
                         item.opacity,
                         draw_order,
-                    );
-                    pending_upper_mesh =
-                        Some((upper_mesh, split.upper_order, split.upper_beside_id));
-                    pre_split_lower = Some((lower_half, lower_baked));
-                }
-            }
-        }
-
-        let (baked_arm, final_wp, final_uvs, final_indices) =
-            if let Some((lower_half, lower_baked)) = pre_split_lower {
-                (
-                    Some(lower_baked),
-                    lower_half.world_points,
-                    lower_half.uvs,
-                    lower_half.indices,
-                )
+                    )
+                })
             } else {
-                let baked = if let Some(orig) = orig_model.as_ref() {
-                    if is_auto_arm {
-                        try_bake_arm_binding(
-                            orig,
-                            &item.attach_target,
-                            &world_points,
-                            item.opacity,
-                            draw_order,
-                        )
-                    } else if is_auto_leg {
-                        try_bake_leg_binding(
-                            orig,
-                            &item.attach_target,
-                            &world_points,
-                            item.opacity,
-                            draw_order,
-                        )
-                    } else if is_auto_body_with_arms {
-                        try_bake_body_with_arms_binding(
-                            orig,
-                            &world_points,
-                            item.opacity,
-                            draw_order,
-                        )
-                    } else if is_auto_head_with_body {
-                        try_bake_head_with_body_binding(
-                            orig,
-                            &world_points,
-                            item.opacity,
-                            draw_order,
-                        )
-                    } else if is_auto_brow {
-                        let caps_ref = head_caps.as_ref();
-                        caps_ref.and_then(|caps| {
-                            try_bake_brow_swap_binding(
-                                orig,
-                                caps,
-                                item.attach_target == AttachTarget::BrowL,
-                                &world_points,
-                                item.opacity,
-                                draw_order,
-                            )
-                        })
-                    } else {
-                        None
-                    }
-                } else {
-                    None
-                };
-                (baked, world_points, uvs, indices_flat)
-            };
+                None
+            }
+        } else {
+            None
+        };
 
         let (art_mesh, post_parent_deformer) = if let Some(mut baked) = baked_arm {
             let valid_parent = baked
@@ -6830,15 +6612,151 @@ pub fn build_modified_model(
                 .filter(|&d| d < model.deformers.len())
                 .map(|d| d as u32);
             let kf_count = baked.binding.keyform_count().max(1);
-            if let Some(split) = upper_only_split {
-                // Entirely on upper arm/shoulder: keep static behind body, in front of upper-arm skin.
-                effective_draw_order = split.upper_order;
-                effective_beside = Some(split.upper_beside_id);
-                effective_insert_before = false;
-                baked.draw_orders = vec![split.upper_order; kf_count];
-                skip_dynamic_draw_order = true;
+            let elbow_split = if is_auto_arm {
+                orig_model
+                    .as_ref()
+                    .and_then(|orig| resolve_arm_elbow_depth_split(orig, &rest_puppet, item))
+            } else {
+                None
+            };
+
+            let mut final_wp = world_points;
+            let mut final_uvs = uvs;
+            let mut final_indices = indices_flat;
+            let mut final_positions = baked.positions;
+
+            if let Some(split) = elbow_split {
+                let mut min_d = f32::INFINITY;
+                let mut max_d = f32::NEG_INFINITY;
+                for &(wx, wy) in &final_wp {
+                    let d = (wx - split.elbow_origin.0) * split.distal_normal.0
+                        + (wy - split.elbow_origin.1) * split.distal_normal.1;
+                    if d.is_finite() {
+                        min_d = min_d.min(d);
+                        max_d = max_d.max(d);
+                    }
+                }
+                if min_d.is_finite() && max_d.is_finite() {
+                    if min_d < -split.span_threshold && max_d <= split.span_threshold {
+                        // Entirely on upper arm/shoulder: keep static behind body, in front of upper-arm skin.
+                        effective_draw_order = split.upper_order;
+                        effective_beside = Some(split.upper_beside_id);
+                        effective_insert_before = false;
+                        baked.draw_orders = vec![split.upper_order; kf_count];
+                        skip_dynamic_draw_order = true;
+                    } else if min_d < -split.span_threshold
+                        && max_d > split.span_threshold
+                        && let Some((upper_half, lower_half)) = slice_mesh_by_plane(
+                            &final_wp,
+                            &final_uvs,
+                            &final_indices,
+                            &final_positions,
+                            kf_count,
+                            split.elbow_origin,
+                            split.distal_normal,
+                        )
+                    {
+                        // Build the ArtMesh172-masked elbow cap from the original rest mesh so it
+                        // rotates strictly with elbow_di without creating any unmasked flap outside skin.
+                        if let Some(cap_band) = clip_keep_side(
+                            &final_wp,
+                            &final_uvs,
+                            &final_indices,
+                            &positions,
+                            split.cap_lower_origin,
+                            split.distal_normal,
+                            false,
+                        )
+                        .and_then(|after_low| {
+                            clip_keep_side(
+                                &after_low.world_points,
+                                &after_low.uvs,
+                                &after_low.indices,
+                                &after_low.positions,
+                                split.cap_upper_origin,
+                                split.distal_normal,
+                                true,
+                            )
+                        }) {
+                            let mut cap_positions =
+                                Vec::with_capacity(cap_band.world_points.len() * 2);
+                            for &wp in &cap_band.world_points {
+                                let lp = to_local_deformer(&rest_puppet, Some(split.elbow_di), wp);
+                                cap_positions.push(lp.0);
+                                cap_positions.push(lp.1);
+                            }
+                            let cap_order = (effective_draw_order - 1.0).max(0.0);
+                            let cap_mesh = ArtMesh {
+                                id: sanitize_mesh_id(&model, &format!("{}_cap", item.id)),
+                                parent_part: Some(custom_part_idx),
+                                parent_deformer: (split.elbow_di < model.deformers.len())
+                                    .then_some(split.elbow_di as u32),
+                                visible: true,
+                                enabled: true,
+                                texture: (inferred_base_tex + placement.page_index) as u32,
+                                flags: legacy_flag | flags::DOUBLE_SIDED,
+                                blend,
+                                vertex_count: cap_band.world_points.len() as u32,
+                                uvs: cap_band.uvs,
+                                indices: cap_band.indices,
+                                masks: split.cap_mask_meshes,
+                                clip_group: None,
+                                clip_inherit: false,
+                                binding: Binding::default(),
+                                opacities: vec![item.opacity.clamp(0.0, 1.0)],
+                                draw_orders: vec![cap_order],
+                                positions: cap_positions,
+                                blend_shapes: Vec::new(),
+                                multiply: Vec::new(),
+                                screen: Vec::new(),
+                                skin: None,
+                            };
+                            pending_cap_mesh = Some((cap_mesh, cap_order));
+                        }
+
+                        let upper_indices = if let Some((origin, dir)) = baked.sort_axis {
+                            sort_tris_along_axis(
+                                upper_half.indices,
+                                &upper_half.world_points,
+                                origin,
+                                dir,
+                            )
+                        } else {
+                            upper_half.indices
+                        };
+                        let upper_mesh = ArtMesh {
+                            id: sanitize_mesh_id(&model, &format!("{}_upper", item.id)),
+                            parent_part: Some(custom_part_idx),
+                            parent_deformer: valid_parent,
+                            visible: true,
+                            enabled: true,
+                            texture: (inferred_base_tex + placement.page_index) as u32,
+                            flags: legacy_flag | flags::DOUBLE_SIDED,
+                            blend,
+                            vertex_count: upper_half.world_points.len() as u32,
+                            uvs: upper_half.uvs,
+                            indices: upper_indices,
+                            masks: Vec::new(),
+                            clip_group: None,
+                            clip_inherit: false,
+                            binding: baked.binding.clone(),
+                            opacities: baked.opacities.clone(),
+                            draw_orders: vec![split.upper_order; kf_count],
+                            positions: upper_half.positions,
+                            blend_shapes: Vec::new(),
+                            multiply: Vec::new(),
+                            screen: Vec::new(),
+                            skin: None,
+                        };
+                        pending_upper_mesh =
+                            Some((upper_mesh, split.upper_order, split.upper_beside_id));
+                        final_wp = lower_half.world_points;
+                        final_uvs = lower_half.uvs;
+                        final_indices = lower_half.indices;
+                        final_positions = lower_half.positions;
+                    }
+                }
             }
-            let final_positions = baked.positions;
 
             let sorted_indices = if let Some((origin, dir)) = baked.sort_axis {
                 sort_tris_along_axis(final_indices, &final_wp, origin, dir)
@@ -6888,9 +6806,9 @@ pub fn build_modified_model(
                     texture: (inferred_base_tex + placement.page_index) as u32,
                     flags: legacy_flag | flags::DOUBLE_SIDED,
                     blend,
-                    vertex_count: final_wp.len() as u32,
-                    uvs: final_uvs,
-                    indices: final_indices,
+                    vertex_count: world_points.len() as u32,
+                    uvs,
+                    indices: indices_flat,
                     masks: Vec::new(),
                     clip_group: None,
                     clip_inherit: false,
@@ -6918,6 +6836,23 @@ pub fn build_modified_model(
                 &custom_rest_orders,
             );
             (idx, upper_order)
+        });
+
+        let cap_mesh_idx = pending_cap_mesh.map(|(cap_mesh, cap_order)| {
+            let idx = edit::insert_art_mesh(&mut model, cap_mesh, None, effective_beside.as_deref());
+            if let Some(beside_id) = effective_beside.as_deref() {
+                move_mesh_after_custom_siblings_in_draw_groups(
+                    &mut model,
+                    idx,
+                    beside_id,
+                    custom_part_idx,
+                    cap_order.round() as i32,
+                    &custom_rest_orders,
+                );
+            } else {
+                ensure_mesh_in_root_draw_group(&mut model, idx);
+            }
+            (idx, cap_order)
         });
 
         let new_mesh_idx =
@@ -6969,8 +6904,7 @@ pub fn build_modified_model(
                     effective_rest_order,
                     prefer_behind_ref,
                     resolved_order.anchored_to_mesh,
-                ) && let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx)
-                {
+                ) {
                     let min_gap = order_keys
                         .windows(2)
                         .filter_map(|w| match (w.first(), w.get(1)) {
@@ -6978,7 +6912,21 @@ pub fn build_modified_model(
                             _ => None,
                         })
                         .fold(f32::INFINITY, f32::min);
-                    apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
+                    if let Some((cap_idx, _)) = cap_mesh_idx
+                        && let Some(cap_mut) = model.art_meshes.get_mut(cap_idx)
+                    {
+                        let cap_vals: Vec<f32> =
+                            order_vals.iter().map(|&v| (v - 1.0).max(0.0)).collect();
+                        apply_dynamic_draw_order_axis(
+                            cap_mut,
+                            order_param,
+                            order_keys.clone(),
+                            cap_vals,
+                        );
+                    }
+                    if let Some(mesh_mut) = model.art_meshes.get_mut(new_mesh_idx) {
+                        apply_dynamic_draw_order_axis(mesh_mut, order_param, order_keys, order_vals);
+                    }
                     if min_gap.is_finite()
                         && min_gap > 1e-5
                         && let Some(param_mut) = model.parameters.get_mut(order_param)
@@ -6993,29 +6941,27 @@ pub fn build_modified_model(
                     }
                 }
             }
-            if let Some((upper_idx, _)) = upper_mesh_idx {
+            for extra_idx in upper_mesh_idx
+                .map(|(idx, _)| idx)
+                .into_iter()
+                .chain(cap_mesh_idx.map(|(idx, _)| idx))
+                .chain(std::iter::once(new_mesh_idx))
+            {
                 apply_follow_visibility(
                     orig,
                     &mut model,
-                    upper_idx,
+                    extra_idx,
                     item,
                     &project.hidden_part_ids,
                 );
-                apply_hide_on_motion(orig, &mut model, upper_idx, item);
+                apply_hide_on_motion(orig, &mut model, extra_idx, item);
             }
-            apply_follow_visibility(
-                orig,
-                &mut model,
-                new_mesh_idx,
-                item,
-                &project.hidden_part_ids,
-            );
-            apply_hide_on_motion(orig, &mut model, new_mesh_idx, item);
         }
 
         for mesh_idx in upper_mesh_idx
             .map(|(idx, _)| idx)
             .into_iter()
+            .chain(cap_mesh_idx.map(|(idx, _)| idx))
             .chain(std::iter::once(new_mesh_idx))
         {
             if let Some(orig_pd) = model
@@ -7044,11 +6990,15 @@ pub fn build_modified_model(
         if let Some((upper_idx, upper_order)) = upper_mesh_idx {
             custom_rest_orders.insert(upper_idx, upper_order.round() as i32);
         }
+        if let Some((cap_idx, cap_order)) = cap_mesh_idx {
+            custom_rest_orders.insert(cap_idx, cap_order.round() as i32);
+        }
         custom_rest_orders.insert(new_mesh_idx, effective_rest_order.round() as i32);
 
         for mesh_idx in upper_mesh_idx
             .map(|(idx, _)| idx)
             .into_iter()
+            .chain(cap_mesh_idx.map(|(idx, _)| idx))
             .chain(std::iter::once(new_mesh_idx))
         {
             if let Some(m) = model.art_meshes.get(mesh_idx) {

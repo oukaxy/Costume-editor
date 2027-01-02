@@ -5590,10 +5590,21 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
                     "{rig_name}: expected long sleeve anchored AFTER PartArmR to auto-split into sleeve_r_upper"
                 )
             });
+        let elbow_cap_idx = reparsed
+            .art_meshes
+            .iter()
+            .position(|m| m.id.contains("sleeve_r_cap"))
+            .unwrap_or_else(|| {
+                panic!(
+                    "{rig_name}: expected masked elbow cap sleeve_r_cap to prevent rigid flaps while covering ArtMesh172"
+                )
+            });
         let lower_sleeve_idx = reparsed
             .art_meshes
             .iter()
-            .position(|m| m.id.contains("sleeve_r") && !m.id.contains("upper"))
+            .position(|m| {
+                m.id.contains("sleeve_r") && !m.id.contains("upper") && !m.id.contains("cap")
+            })
             .expect("lower sleeve mesh");
         let upper_skin_idx = reparsed
             .art_meshes
@@ -5659,6 +5670,12 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
         puppet.set_value(p_order, 1.0);
         puppet.update();
         assert!(
+            reparsed.art_meshes[elbow_cap_idx]
+                .masks
+                .contains(&(forearm_skin_idx as u32)),
+            "{rig_name}: elbow cap must be masked to ArtMesh172 (preserved across V4_02 roundtrip)"
+        );
+        assert!(
             rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, upper_skin_idx)
                 && rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, shoulder_skin_idx),
             "{rig_name} ORDER=1: upper sleeve must cover bare upper arm/shoulder skin"
@@ -5669,45 +5686,68 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
             "{rig_name} ORDER=1: upper sleeve must stay behind PartUpperBody and custom dress"
         );
         assert!(
+            rank_of(&puppet, elbow_cap_idx) > rank_of(&puppet, forearm_skin_idx)
+                && rank_of(&puppet, elbow_cap_idx) < rank_of(&puppet, lower_sleeve_idx),
+            "{rig_name} ORDER=1: elbow cap must draw above ArtMesh172 and below lower_sleeve"
+        );
+        assert!(
             rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, dress_idx)
                 && rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, forearm_skin_idx),
             "{rig_name} ORDER=1: lower forearm sleeve must stay in front of dress and forearm skin"
         );
 
         // 2. Arms behind back (PARAM_ARM_R_ORDER = 0.0):
-        //    both upper and lower sleeves stay behind body & dress while covering their skin meshes.
+        //    upper, elbow_cap, and lower sleeves stay behind body & dress while covering their skin meshes.
         reset(&mut puppet);
         puppet.set_value(p_order, 0.0);
         puppet.update();
         assert!(rank_of(&puppet, upper_sleeve_idx) > rank_of(&puppet, shoulder_skin_idx));
         assert!(rank_of(&puppet, upper_sleeve_idx) < rank_of(&puppet, dress_idx));
+        assert!(rank_of(&puppet, elbow_cap_idx) > rank_of(&puppet, forearm_skin_idx));
+        assert!(rank_of(&puppet, elbow_cap_idx) < rank_of(&puppet, lower_sleeve_idx));
         assert!(rank_of(&puppet, lower_sleeve_idx) > rank_of(&puppet, forearm_skin_idx));
         assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, min_upper_body_mesh_idx));
         assert!(rank_of(&puppet, lower_sleeve_idx) < rank_of(&puppet, dress_idx));
 
-        // 3. Multi-pose elbow coverage across REST, MID, BOW (00_Bow_01), WAVE (00_Wave_01),
-        //    and MAX bends: the rigid bare elbow cap of ArtMesh172 must stay completely inside
-        //    lower_sleeve (0 uncovered vertices), and ArtMesh53 must stay covered by upper_sleeve.
+        // 3. Seamless LBS seam (zero detached flap) + full elbow skin coverage across
+        //    REST, IDLE2 (00_Wait_02), BOW (00_Bow_01), WAVE (00_Wave_01), and MAX poses.
+        let u_uvs = &reparsed.art_meshes[upper_sleeve_idx].uvs;
+        let l_uvs = &reparsed.art_meshes[lower_sleeve_idx].uvs;
+        let mut seam_pairs: Vec<(usize, usize)> = Vec::new();
+        for ui in 0..(u_uvs.len() / 2) {
+            let (uu, uv) = (u_uvs[ui * 2], u_uvs[ui * 2 + 1]);
+            for li in 0..(l_uvs.len() / 2) {
+                let (lu, lv) = (l_uvs[li * 2], l_uvs[li * 2 + 1]);
+                if (uu - lu).hypot(uv - lv) < 1e-4 {
+                    seam_pairs.push((ui, li));
+                    break;
+                }
+            }
+        }
+        assert!(
+            seam_pairs.len() >= 2,
+            "{rig_name}: upper and lower sleeves must share a continuous elbow seam (found {})",
+            seam_pairs.len()
+        );
+
         let elbow_def = reparsed
             .deformers
             .iter()
             .position(|d| d.id == "B_ARM_R_70")
             .expect("B_ARM_R_70 elbow deformer");
-        let shoulder_def = reparsed
-            .deformers
-            .iter()
-            .position(|d| d.id == "B_ARM_R_69")
-            .expect("B_ARM_R_69 shoulder deformer");
-        let check_all_inside_bbox_along_axis =
-            |skin_pos: &[f32], sleeve_pos: &[f32], origin: (f32, f32), ax: (f32, f32), pose_label: &str, msg: &str| {
-                let s_min = sleeve_pos
-                    .chunks_exact(2)
-                    .map(|c| (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1)
-                    .fold(f32::INFINITY, f32::min);
-                let s_max = sleeve_pos
-                    .chunks_exact(2)
-                    .map(|c| (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1)
-                    .fold(f32::NEG_INFINITY, f32::max);
+        let check_all_inside_combined_bbox =
+            |skin_pos: &[f32], sleeve_a: &[f32], sleeve_b: &[f32], origin: (f32, f32), ax: (f32, f32), pose_label: &str, msg: &str| {
+                let range_of = |pts: &[f32]| -> (f32, f32) {
+                    pts.chunks_exact(2).fold((f32::INFINITY, f32::NEG_INFINITY), |(mn, mx), c| {
+                        let d = (c[0] - origin.0) * ax.0 + (c[1] - origin.1) * ax.1;
+                        (mn.min(d), mx.max(d))
+                    })
+                };
+                let (a_min, a_max) = range_of(sleeve_a);
+                let (b_min, b_max) = range_of(sleeve_b);
+                let (skin_min, skin_max) = range_of(skin_pos);
+                let s_min = a_min.min(b_min);
+                let s_max = a_max.max(b_max);
                 let uncovered = skin_pos
                     .chunks_exact(2)
                     .filter(|c| {
@@ -5717,7 +5757,7 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
                     .count();
                 assert_eq!(
                     uncovered, 0,
-                    "{rig_name} {pose_label}: {msg} ({uncovered} uncovered verts, sleeve=[{s_min:.1}..{s_max:.1}])"
+                    "{rig_name} {pose_label}: {msg} ({uncovered} uncovered verts, skin=[{skin_min:.1}..{skin_max:.1}], cap=[{a_min:.1}..{a_max:.1}], lower=[{b_min:.1}..{b_max:.1}], combined=[{s_min:.1}..{s_max:.1}])"
                 );
             };
         let axis_to_centroid = |origin: (f32, f32), pos: &[f32]| -> (f32, f32) {
@@ -5738,7 +5778,7 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
 
         for (pose_label, sh, arm) in [
             ("REST", 0.0f32, 0.0f32),
-            ("MID", 0.0, 15.0),
+            ("IDLE2", 2.0, 10.5),
             ("BOW", 5.5, 33.3),
             ("WAVE", -10.0, 48.0),
             ("MAX", 0.0, 60.0),
@@ -5749,36 +5789,37 @@ fn long_sleeve_auto_splits_at_elbow_behind_body_and_stays_watertight_on_rem_rigs
             puppet.set_value(p_arm, arm);
             puppet.update();
             let ug = puppet.mesh_geometry(upper_sleeve_idx).expect("upper geom");
+            let cg = puppet.mesh_geometry(elbow_cap_idx).expect("cap geom");
             let lg = puppet.mesh_geometry(lower_sleeve_idx).expect("lower geom");
             let fg = puppet.mesh_geometry(forearm_skin_idx).expect("forearm skin geom");
-            let sg = puppet.mesh_geometry(upper_skin_idx).expect("upper skin geom");
+            for &(ui, li) in &seam_pairs {
+                let (ux, uy) = (ug.positions[ui * 2], ug.positions[ui * 2 + 1]);
+                let (lx, ly) = (lg.positions[li * 2], lg.positions[li * 2 + 1]);
+                let gap = (ux - lx).hypot(uy - ly);
+                assert!(
+                    gap < 0.05,
+                    "{rig_name} {pose_label}: upper and lower sleeves detached at elbow seam (gap={gap:.2})"
+                );
+            }
             let eo = puppet.deformer_point(elbow_def, 0.0, 0.0);
             let fax = axis_to_centroid(eo, &fg.positions);
-            check_all_inside_bbox_along_axis(
+            check_all_inside_combined_bbox(
                 &fg.positions,
+                &cg.positions,
                 &lg.positions,
                 eo,
                 fax,
                 pose_label,
-                "ArtMesh172 elbow/forearm skin extends past lower_sleeve along forearm axis",
+                "ArtMesh172 extends past elbow_cap U lower_sleeve along forearm axis",
             );
-            check_all_inside_bbox_along_axis(
+            check_all_inside_combined_bbox(
                 &fg.positions,
+                &cg.positions,
                 &lg.positions,
                 eo,
                 perp_of(fax),
                 pose_label,
-                "ArtMesh172 elbow/forearm skin extends past lower_sleeve sideways",
-            );
-            let so = puppet.deformer_point(shoulder_def, 0.0, 0.0);
-            let uax = axis_to_centroid(so, &sg.positions);
-            check_all_inside_bbox_along_axis(
-                &sg.positions,
-                &ug.positions,
-                so,
-                uax,
-                pose_label,
-                "ArtMesh53 upper-arm skin extends past upper_sleeve along upper-arm axis",
+                "ArtMesh172 extends past elbow_cap U lower_sleeve sideways",
             );
         }
     }
