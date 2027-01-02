@@ -6416,4 +6416,380 @@ fn body_item_after_arm_part_stays_static_above_arm_peak_and_before_arm_stays_beh
     }
 }
 
+#[test]
+fn body_with_arms_picks_shoulder_not_elbow_on_rem_rigs() {
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset,
+    };
+    use std::collections::HashMap;
+
+    let rigs = [
+        (
+            "rem_swimsuit",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem_swimsuit/Character.moc3",
+        ),
+        (
+            "rem",
+            "/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem/Character.moc3",
+        ),
+    ];
+    for (rig_name, moc_str) in rigs {
+        let moc_path = Path::new(moc_str);
+        if !moc_path.exists() {
+            continue;
+        }
+        let base_moc = std::fs::read(moc_path).expect("read moc3");
+        let base_model = from_moc3(&base_moc).expect("parse moc3");
+        let ppu = base_model.canvas.pixels_per_unit.max(1e-3);
+
+        let mut rgba_map = HashMap::new();
+        rgba_map.insert("cape".into(), (128u32, 128u32, vec![255u8; 128 * 128 * 4]));
+
+        let project = CostumeProject {
+            id: format!("p_bwa_{rig_name}"),
+            name: format!("BWA {rig_name}"),
+            base_model_dir: String::new(),
+            hidden_part_ids: Vec::new(),
+            hidden_mesh_ids: Vec::new(),
+            custom_items: vec![CostumeItem {
+                id: "cape".into(),
+                name: "Jubah".into(),
+                source_png_path: String::new(),
+                visible: true,
+                transform: ItemTransform {
+                    center_x: 0.0,
+                    center_y: -625.0,
+                    scale_x: ppu * 1200.0 / 128.0,
+                    scale_y: ppu * 1200.0 / 128.0,
+                    rotation_deg: 0.0,
+                    pivot_x: 0.5,
+                    pivot_y: 0.5,
+                },
+                attach_target: AttachTarget::BodyWithArms,
+                target_deformer_id: None,
+                mesh_preset: MeshPreset::Standard,
+                draw_order_anchor: DrawOrderAnchor {
+                    side: DrawAnchorSide::After,
+                    part_id: Some("PartUpperBody".into()),
+                    value: 447.0,
+                },
+                opacity: 1.0,
+                blend_mode: ItemBlendMode::Normal,
+                mirror_x: false,
+                follow_visibility_id: None,
+                invert_follow_visibility: false,
+                hide_on_motion_param_ids: Vec::new(),
+                hide_on_motion_threshold: 0.18,
+                physics_sway: Default::default(),
+            }],
+            recolor_rules: Vec::new(),
+            head_shape: None,
+            max_atlas_size: 2048,
+            updated_at_epoch_ms: 0,
+        };
+
+        let modified =
+            costume_core::pipeline::build_modified_model(&base_moc, 1, &project, &rgba_map)
+                .expect("build bwa model");
+        let cape_mesh = modified
+            .model
+            .art_meshes
+            .iter()
+            .find(|m| m.id.contains("cape"))
+            .expect("cape mesh");
+        let bound_param_ids: Vec<&str> = cape_mesh
+            .binding
+            .axes
+            .iter()
+            .filter_map(|ax| modified.model.parameters.get(ax.parameter as usize))
+            .map(|p| p.id.as_str())
+            .collect();
+        assert!(
+            bound_param_ids.contains(&"PARAM_SHOULDER_R_ROTATE")
+                && bound_param_ids.contains(&"PARAM_SHOULDER_L_ROTATE"),
+            "{rig_name}: BodyWithArms must bind to shoulder params, got {bound_param_ids:?}"
+        );
+        assert!(
+            !bound_param_ids.contains(&"PARAM_ARM_R_ROTATE")
+                && !bound_param_ids.contains(&"PARAM_ARM_L_ROTATE"),
+            "{rig_name}: BodyWithArms must NOT bind to elbow params (causes cape ballooning), got {bound_param_ids:?}"
+        );
+
+        // Verify pose behavior: bending ONLY the elbow causes 0 cape deformation (no ballooning),
+        // while rotating the shoulder flexes the outer shoulder cap while keeping center chest anchored.
+        let cape_idx = modified
+            .model
+            .art_meshes
+            .iter()
+            .position(|m| m.id.contains("cape"))
+            .expect("cape idx");
+        let p_arm_r = modified
+            .model
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_ARM_R_ROTATE")
+            .expect("PARAM_ARM_R_ROTATE");
+        let p_sh_r = modified
+            .model
+            .parameters
+            .iter()
+            .position(|p| p.id == "PARAM_SHOULDER_R_ROTATE")
+            .expect("PARAM_SHOULDER_R_ROTATE");
+        let mut puppet = ayatsuri_core::Puppet::new(modified.model.clone());
+        let reset = |p: &mut ayatsuri_core::Puppet| {
+            for (i, pr) in modified.model.parameters.iter().enumerate() {
+                p.set_value(i, pr.default);
+            }
+        };
+        reset(&mut puppet);
+        puppet.update();
+        let rest_pos = puppet.mesh_geometry(cape_idx).expect("rest").positions.to_vec();
+
+        // Elbow-only extreme bend (48.0 like 00_Wave_01) must leave cape untouched.
+        reset(&mut puppet);
+        puppet.set_value(p_arm_r, 48.0);
+        puppet.update();
+        let elbow_pos = puppet.mesh_geometry(cape_idx).expect("elbow").positions.to_vec();
+        let max_elbow_delta = rest_pos
+            .chunks_exact(2)
+            .zip(elbow_pos.chunks_exact(2))
+            .map(|(a, b)| (a[0] - b[0]).hypot(a[1] - b[1]))
+            .fold(0.0f32, f32::max);
+        assert!(
+            max_elbow_delta < 0.01,
+            "{rig_name}: elbow rotation must not deform BodyWithArms cape (delta={max_elbow_delta:.2})"
+        );
+
+        // Shoulder rotation (-18.5 like 00_Wave_01) must move outer screen-left shoulder (> 5 units)
+        // while keeping center chest (|x| < 50) anchored (< 1 unit).
+        reset(&mut puppet);
+        puppet.set_value(p_sh_r, -18.5);
+        puppet.update();
+        let sh_pos = puppet.mesh_geometry(cape_idx).expect("shoulder").positions.to_vec();
+        let mut max_center_delta = 0.0f32;
+        let mut max_outer_sh_delta = 0.0f32;
+        for (r, s) in rest_pos.chunks_exact(2).zip(sh_pos.chunks_exact(2)) {
+            let d = (r[0] - s[0]).hypot(r[1] - s[1]);
+            if r[0].abs() < 50.0 {
+                max_center_delta = max_center_delta.max(d);
+            } else if r[0] < -250.0 && r[1] < -850.0 {
+                max_outer_sh_delta = max_outer_sh_delta.max(d);
+            }
+        }
+        assert!(
+            max_center_delta < 1.0,
+            "{rig_name}: center chest bow must stay anchored on shoulder rotate (delta={max_center_delta:.2})"
+        );
+        assert!(
+            max_outer_sh_delta > 5.0,
+            "{rig_name}: outer shoulder cap of cape must flex with PARAM_SHOULDER_R_ROTATE (delta={max_outer_sh_delta:.2})"
+        );
+    }
+}
+
+#[test]
+fn body_with_arms_cape_soft_drapes_outer_wing_and_sways_cloth_curve_without_collar_rip() {
+    use costume_core::pipeline::{build_modified_model, merge_physics_rig};
+    use costume_core::project::{
+        CostumeItem, CostumeProject, DrawAnchorSide, DrawOrderAnchor, ItemBlendMode, ItemTransform,
+        MeshPreset, PhysicsSwayPreset,
+    };
+    use std::collections::HashMap;
+
+    let moc_path = Path::new("/data/user/0/com.agy/files/Rem-assistant/android/app/src/main/assets/live2d/characters/rem/Character.moc3");
+    if !moc_path.exists() {
+        return;
+    }
+    let base_moc = std::fs::read(moc_path).expect("read rem moc3");
+    let base_model = from_moc3(&base_moc).expect("parse rem moc3");
+    let ppu = base_model.canvas.pixels_per_unit.max(1e-3);
+
+    let mut rgba_map = HashMap::new();
+    rgba_map.insert("cape".into(), (128u32, 128u32, vec![255u8; 128 * 128 * 4]));
+
+    // Top-anchored wide cape matching the user's pink cape geometry:
+    // x=[-615..+615], y=[-1242..-6], pivot at top center (0, -1242).
+    let project = CostumeProject {
+        id: "p_cloth_cape".into(),
+        name: "Cloth Cape".into(),
+        base_model_dir: String::new(),
+        hidden_part_ids: Vec::new(),
+        hidden_mesh_ids: Vec::new(),
+        custom_items: vec![CostumeItem {
+            id: "cape".into(),
+            name: "Jubah Pink".into(),
+            source_png_path: String::new(),
+            visible: true,
+            transform: ItemTransform {
+                center_x: 0.0,
+                center_y: -1242.0,
+                scale_x: ppu * 1230.0 / 128.0,
+                scale_y: ppu * 1236.0 / 128.0,
+                rotation_deg: 0.0,
+                pivot_x: 0.5,
+                pivot_y: 0.0,
+            },
+            attach_target: AttachTarget::BodyWithArms,
+            target_deformer_id: None,
+            mesh_preset: MeshPreset::Standard,
+            draw_order_anchor: DrawOrderAnchor {
+                side: DrawAnchorSide::After,
+                part_id: Some("PartUpperBody".into()),
+                value: 447.0,
+            },
+            opacity: 1.0,
+            blend_mode: ItemBlendMode::Normal,
+            mirror_x: false,
+            follow_visibility_id: None,
+            invert_follow_visibility: false,
+            hide_on_motion_param_ids: Vec::new(),
+            hide_on_motion_threshold: 0.18,
+            physics_sway: PhysicsSwayPreset::Medium,
+        }],
+        recolor_rules: Vec::new(),
+        head_shape: None,
+        max_atlas_size: 2048,
+        updated_at_epoch_ms: 0,
+    };
+
+    let modified = build_modified_model(&base_moc, 1, &project, &rgba_map).expect("build cloth cape");
+    assert_eq!(modified.custom_physics_groups.len(), 1);
+    let merged_rig = merge_physics_rig(None, &modified.custom_physics_groups).expect("merged rig");
+    let phys_bytes = ayatsuri_import::to_physics3(&merged_rig);
+    let parsed_rig = ayatsuri_import::from_physics3(&phys_bytes).expect("parse physics3");
+
+    let out_moc = ayatsuri_import::to_moc3(&modified.model, ayatsuri_import::ExportVersion::V4_02)
+        .expect("export V4_02 moc3");
+    let mut parsed_model = from_moc3(&out_moc).expect("reparse moc3");
+    parsed_model.physics = Some(parsed_rig);
+
+    let cape_idx = parsed_model
+        .art_meshes
+        .iter()
+        .position(|m| m.id.contains("cape"))
+        .expect("cape mesh");
+    let p_sh_r = parsed_model
+        .parameters
+        .iter()
+        .position(|p| p.id == "PARAM_SHOULDER_R_ROTATE")
+        .expect("PARAM_SHOULDER_R_ROTATE");
+    let p_body_x = parsed_model
+        .parameters
+        .iter()
+        .position(|p| p.id == "PARAM_BODY_ANGLE_X")
+        .expect("PARAM_BODY_ANGLE_X");
+    let p_sway = parsed_model
+        .parameters
+        .iter()
+        .position(|p| p.id.starts_with("PARAM_SWAY_"))
+        .expect("PARAM_SWAY param");
+
+    let mut puppet = ayatsuri_core::Puppet::new(parsed_model.clone());
+    let reset = |p: &mut ayatsuri_core::Puppet| {
+        for (i, pr) in parsed_model.parameters.iter().enumerate() {
+            p.set_value(i, pr.default);
+        }
+    };
+    reset(&mut puppet);
+    puppet.update();
+    let rest_pts: Vec<(f32, f32)> = puppet
+        .mesh_geometry(cape_idx)
+        .expect("rest")
+        .positions
+        .chunks_exact(2)
+        .map(|c| (c[0], c[1]))
+        .collect();
+
+    // 1. Soft outer wing drape when shoulder rotates (-18.5 like 00_Wave_01), with sway=0:
+    //    outer wing below elbow (x < -420, y > -550) should softly flex (> 3 units, < 80 units)
+    //    while center chest/bow stays anchored (< 1 unit).
+    reset(&mut puppet);
+    puppet.set_value(p_sh_r, -18.5);
+    puppet.set_value(p_sway, 0.0);
+    puppet.update();
+    let sh_pts: Vec<(f32, f32)> = puppet
+        .mesh_geometry(cape_idx)
+        .expect("sh")
+        .positions
+        .chunks_exact(2)
+        .map(|c| (c[0], c[1]))
+        .collect();
+    let mut max_center = 0.0f32;
+    let mut max_outer_wing = 0.0f32;
+    for (r, s) in rest_pts.iter().zip(sh_pts.iter()) {
+        let d = (r.0 - s.0).hypot(r.1 - s.1);
+        if r.0.abs() < 50.0 {
+            max_center = max_center.max(d);
+        }
+        if r.0 < -420.0 && r.1 > -550.0 {
+            max_outer_wing = max_outer_wing.max(d);
+        }
+    }
+    assert!(
+        max_center < 1.0,
+        "center chest/bow must stay anchored on shoulder rotate (got {max_center:.2})"
+    );
+    assert!(
+        max_outer_wing > 3.0 && max_outer_wing < 90.0,
+        "wide outer cape wing below elbow should softly drape with shoulder (got {max_outer_wing:.2})"
+    );
+
+    // 2. Soft curved cloth physics sway:
+    //    At full sway (PARAM_SWAY = 30.0), collar & top shoulders (y < -1120, even wide |x| > 200)
+    //    must stay glued (< 2.0 units, ZERO rigid shoulder rip!) while bottom hem (y > -200)
+    //    swings dramatically (> 80.0 units).
+    reset(&mut puppet);
+    puppet.set_value(p_sway, 30.0);
+    puppet.update();
+    let sway_pts: Vec<(f32, f32)> = puppet
+        .mesh_geometry(cape_idx)
+        .expect("sway")
+        .positions
+        .chunks_exact(2)
+        .map(|c| (c[0], c[1]))
+        .collect();
+    let mut max_collar_disp = 0.0f32;
+    let mut max_hem_disp = 0.0f32;
+    for (r, s) in rest_pts.iter().zip(sway_pts.iter()) {
+        let d = (r.0 - s.0).hypot(r.1 - s.1);
+        if r.1 < -1120.0 {
+            max_collar_disp = max_collar_disp.max(d);
+        }
+        if r.1 > -200.0 {
+            max_hem_disp = max_hem_disp.max(d);
+        }
+    }
+    assert!(
+        max_collar_disp < 2.0,
+        "soft cloth sway must keep collar & top shoulders pinned without rigid rip (got {max_collar_disp:.2})"
+    );
+    assert!(
+        max_hem_disp > 80.0,
+        "soft cloth sway must swing bottom cape hem visibly (got {max_hem_disp:.2})"
+    );
+
+    // 3. Arm-reactive live physics: swinging ONLY PARAM_SHOULDER_R_ROTATE (body stationary)
+    //    must excite the cape physics pendulum so the bottom hem flutters (> 5.0 units)
+    //    while the collar remains pinned (< 2.0 units from static shoulder pose).
+    let mut live_puppet = ayatsuri_core::Puppet::new(parsed_model.clone());
+    reset(&mut live_puppet);
+    live_puppet.set_value(p_body_x, 0.0);
+    let mut max_arm_driven_sway = 0.0f32;
+    for step in 0..45 {
+        let phase = (step as f32 * 0.28).sin();
+        live_puppet.set_value(p_sh_r, phase * -20.0);
+        live_puppet.step_physics(0.03);
+        live_puppet.update();
+        let sway_val = live_puppet.value(p_sway).abs();
+        max_arm_driven_sway = max_arm_driven_sway.max(sway_val);
+    }
+    assert!(
+        max_arm_driven_sway > 1.0,
+        "BodyWithArms cape physics must react dynamically when shoulders/arms move (max sway param={max_arm_driven_sway:.3})"
+    );
+}
+
+
+
 

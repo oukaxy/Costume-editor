@@ -119,7 +119,8 @@ IMPORTANT: Be fast and concise. Do NOT overthink pixel precision — local edge-
 Zones (VIEWER / SCREEN left-right):
 - "HEAD": headband, hat, hair ribbon/bow/accessories.
 - "UPPER_BODY": collar, neck bow, shirt/blouse/bodice/corset down to waist seam (exclude sleeves & skirt).
-- "BACK_BODY": cape, cloak, mantle, back ribbons, or back-layer collar/fabric hanging behind the body, arms, and skirt.
+- "FRONT_CAPE": front-layer cape, cloak, mantle, shawl, poncho, or cape collar/hood drape sitting in front of the torso & shoulders (exclude sleeves).
+- "BACK_BODY": back-layer cape, cloak, mantle wings, back ribbons, or back-layer collar/fabric hanging behind the body, arms, and skirt.
 - "ARM_R": VIEWER'S LEFT side (x < 500) sleeve & cuff only (do not include the flared skirt).
 - "ARM_L": VIEWER'S RIGHT side (x > 500) sleeve & cuff only (do not include the flared skirt).
 - "SKIRT": entire flared skirt/lower dress/shorts/pants below waist seam (include full left & right flared width).
@@ -159,8 +160,12 @@ private fun classifyZoneWithSideDisambiguation(rawName: String, centroidX: Float
         "HEAD", "HAT", "HAIR", "HEADBAND", "HEADPIECE", "KEPALA" -> CostumeZone.HEAD
         "UPPER_BODY", "BODY", "TORSO", "TOP", "SHIRT", "BODICE", "CORSET", "CHEST", "BADAN" ->
             CostumeZone.UPPER_BODY
+        "FRONT_CAPE", "CAPE_FRONT", "FRONT_CLOAK", "CLOAK_FRONT", "FRONT_MANTLE",
+        "SHAWL", "PONCHO", "BOLERO", "JUBAH_DEPAN", "CAPE_DEPAN" ->
+            CostumeZone.FRONT_CAPE
         "BACK_BODY", "BACK", "CAPE", "CLOAK", "MANTLE", "WING", "WINGS",
-        "BACK_COLLAR", "INNER_BACK", "JUBAH", "BELAKANG" ->
+        "BACK_CAPE", "CAPE_BACK", "BACK_CLOAK", "CLOAK_BACK",
+        "BACK_COLLAR", "INNER_BACK", "JUBAH", "JUBAH_BELAKANG", "BELAKANG" ->
             CostumeZone.BACK_BODY
         "SKIRT", "LOWER_BODY", "WAIST", "HIPS", "DRESS_LOWER", "ROK" -> CostumeZone.SKIRT
         "SKIP", "IGNORE", "NONE", "ABAIKAN" -> CostumeZone.SKIP

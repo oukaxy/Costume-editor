@@ -8,6 +8,8 @@ import com.ecosystemku.costumestudio.model.CostumeProject
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ItemTransform
+import com.ecosystemku.costumestudio.model.MeshPreset
+import com.ecosystemku.costumestudio.model.PhysicsSwayPreset
 import com.ecosystemku.costumestudio.ui.NormalizedCropRect
 import com.ecosystemku.costumestudio.ui.computeAutoTrimNormalizedFromArgb
 import com.ecosystemku.costumestudio.ui.computeAutoZoomViewRect
@@ -1174,10 +1176,20 @@ class ProjectRepositoryTest {
 
     @Test
     fun backBodyZoneAnchorsBehindBodyArmsAndIsolatesOverlapAndAiParsing() {
+        val frontCape = com.ecosystemku.costumestudio.ui.CostumeZone.FRONT_CAPE
         val backBody = com.ecosystemku.costumestudio.ui.CostumeZone.BACK_BODY
-        assertTrue(com.ecosystemku.costumestudio.ui.CostumeZone.activeZones.contains(backBody))
-        assertEquals(AttachTarget.BODY, backBody.attachTarget)
-        assertEquals(8, com.ecosystemku.costumestudio.ui.CostumeZone.maxId)
+        val activeZones = com.ecosystemku.costumestudio.ui.CostumeZone.activeZones
+        assertTrue(activeZones.contains(frontCape))
+        assertTrue(activeZones.contains(backBody))
+        assertTrue(
+            "FRONT_CAPE must come after UPPER_BODY so front cape renders in front of torso",
+            activeZones.indexOf(frontCape) > activeZones.indexOf(com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY)
+        )
+        assertEquals("Jubah Depan", frontCape.shortLabel)
+        assertEquals("Jubah Belakang", backBody.shortLabel)
+        assertEquals(AttachTarget.BODY_WITH_ARMS, frontCape.attachTarget)
+        assertEquals(AttachTarget.BODY_WITH_ARMS, backBody.attachTarget)
+        assertEquals(9, com.ecosystemku.costumestudio.ui.CostumeZone.maxId)
 
         // Anchors BEFORE the lowest active body/skirt/arm/leg part (ignoring hair/head/shadow/bg)
         val summary = com.ecosystemku.costumestudio.model.ModelSummary(
@@ -1204,6 +1216,15 @@ class ProjectRepositoryTest {
         assertEquals(DrawAnchorSide.EXACT, fallbackAnchor.side)
         assertEquals(180f, fallbackAnchor.value, 0.001f)
 
+        val frontAnchor = com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(frontCape, summary)
+        assertEquals(DrawAnchorSide.AFTER, frontAnchor.side)
+        assertEquals("PartUpperBody", frontAnchor.partId)
+        assertEquals(435f, frontAnchor.value, 0.001f)
+
+        val frontFallbackAnchor = com.ecosystemku.costumestudio.ui.defaultAnchorForCostumeZone(frontCape, null)
+        assertEquals(DrawAnchorSide.EXACT, frontFallbackAnchor.side)
+        assertEquals(435f, frontFallbackAnchor.value, 0.001f)
+
         // Overlap isolation: ARM_R never spills into BACK_BODY, BACK_BODY never spills into ARM_R
         val zw = 20
         val zh = 20
@@ -1222,12 +1243,27 @@ class ProjectRepositoryTest {
         assertEquals(1f, backWeights[10 * zw + 9], 0.0001f)
         assertEquals(0f, backWeights[10 * zw + 10], 0.0001f)
 
-        // Arm overlap never spills into SKIRT, LEG_R, LEG_L, or HEAD either
+        // Front/Back cape seam: BACK_BODY tucks softly behind FRONT_CAPE, while FRONT_CAPE stays crisp
+        val capeSeamGrid = ByteArray(zw * zh) { i ->
+            if (i % zw < 10) backBody.id else frontCape.id
+        }
+        val backIntoFrontWeights = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+            capeSeamGrid, zw, zh, backBody.id, overlapCells = 4
+        )
+        val frontIntoBackWeights = com.ecosystemku.costumestudio.ui.buildZoneWeightMap(
+            capeSeamGrid, zw, zh, frontCape.id, overlapCells = 4
+        )
+        assertTrue(backIntoFrontWeights[10 * zw + 10] > 0.5f)
+        assertEquals(0f, frontIntoBackWeights[10 * zw + 9], 0.0001f)
+        assertEquals(1f, frontIntoBackWeights[10 * zw + 10], 0.0001f)
+
+        // Arm & torso overlap never spills into SKIRT, LEG_R, LEG_L, HEAD, or FRONT_CAPE either
         for (blocked in listOf(
             com.ecosystemku.costumestudio.ui.CostumeZone.SKIRT,
             com.ecosystemku.costumestudio.ui.CostumeZone.LEG_R,
             com.ecosystemku.costumestudio.ui.CostumeZone.LEG_L,
-            com.ecosystemku.costumestudio.ui.CostumeZone.HEAD
+            com.ecosystemku.costumestudio.ui.CostumeZone.HEAD,
+            frontCape
         )) {
             val mixed = ByteArray(zw * zh) { i ->
                 if (i % zw < 10) blocked.id else com.ecosystemku.costumestudio.ui.CostumeZone.ARM_R.id
@@ -1239,18 +1275,23 @@ class ProjectRepositoryTest {
             assertEquals(1f, w[10 * zw + 10], 0.0001f)
         }
 
-        // AI prompt & alias parsing for BACK_BODY / CAPE / JUBAH
-        assertTrue(com.ecosystemku.costumestudio.ai.buildCostumeZonePrompt().contains("BACK_BODY"))
+        // AI prompt & alias parsing for FRONT_CAPE / JUBAH_DEPAN and BACK_BODY / CAPE / JUBAH_BELAKANG
+        val aiPrompt = com.ecosystemku.costumestudio.ai.buildCostumeZonePrompt()
+        assertTrue(aiPrompt.contains("BACK_BODY"))
+        assertTrue(aiPrompt.contains("FRONT_CAPE"))
         val rawAi = """
             {"zones":[
-              {"zone":"CAPE","polygons":[[[100,200],[900,200],[900,900],[100,900]]]},
-              {"zone":"UPPER_BODY","polygons":[[[350,250],[650,250],[650,550],[350,550]]]}
+              {"zone":"CAPE","polygons":[[[50,100],[950,100],[950,950],[50,950]]]},
+              {"zone":"UPPER_BODY","polygons":[[[250,350],[750,350],[750,800],[250,800]]]},
+              {"zone":"JUBAH_DEPAN","polygons":[[[250,100],[750,100],[750,500],[250,500]]]}
             ]}
         """.trimIndent()
         val parsed = com.ecosystemku.costumestudio.ai.parseAiZoneDetectionJson(rawAi).getOrThrow()
         assertTrue(parsed.polygons.any { it.zone == backBody })
+        assertTrue(parsed.polygons.any { it.zone == frontCape })
 
-        // Dynamic vote arrays handle BACK_BODY (id=8) without overflow and prioritize UPPER_BODY on overlap
+        // Dynamic vote arrays handle BACK_BODY (id=8) and FRONT_CAPE (id=9) without overflow
+        // and prioritize FRONT_CAPE > UPPER_BODY > BACK_BODY on overlap
         val pixels = IntArray(zw * zh) { 0xFF334488.toInt() }
         val fallbackGrid = ByteArray(zw * zh) { com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id }
         val refined = com.ecosystemku.costumestudio.ui.refineAiPolygonsWithCostumeEdges(
@@ -1264,8 +1305,77 @@ class ProjectRepositoryTest {
             fallbackZoneGrid = fallbackGrid,
             boundaryBandCells = 2
         )
-        assertEquals(backBody.id, refined[14 * zw + 3])
-        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id, refined[8 * zw + 10])
+        assertEquals(backBody.id, refined[17 * zw + 2])
+        assertEquals(com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY.id, refined[12 * zw + 10])
+        assertEquals(frontCape.id, refined[7 * zw + 10])
+
+        // buildFullCostumeZoneItem configures cape zones with top pivot (0.08), dense mesh, and light cloth sway
+        // while keeping exact world top edge aligned with zero drift
+        val meta = com.ecosystemku.costumestudio.model.TemplateRenderMeta(
+            imageWidth = 1000,
+            imageHeight = 1500,
+            zoneWidth = zw,
+            zoneHeight = zh,
+            frameMinX = -500f,
+            frameMinY = -750f,
+            frameMaxX = 500f,
+            frameMaxY = 750f,
+            pixelsPerUnit = 1f,
+            guidePngPath = "",
+            zoneMapPath = ""
+        )
+        val overlay = com.ecosystemku.costumestudio.ui.OverlayNormRect(0f, 0f, 1f, 1f)
+        val frontItem = com.ecosystemku.costumestudio.ui.buildFullCostumeZoneItem(
+            zone = frontCape,
+            itemId = "fc1",
+            pngPath = "/tmp/fc1.png",
+            sliceLeftPx = 200,
+            sliceTopPx = 150,
+            sliceWidthPx = 600,
+            sliceHeightPx = 500,
+            normalizedWidthPx = 600,
+            normalizedHeightPx = 500,
+            srcWidth = 1000,
+            srcHeight = 1500,
+            overlay = overlay,
+            meta = meta,
+            summary = summary
+        )
+        val exactFront = com.ecosystemku.costumestudio.ui.computeExactZoneItemTransform(
+            meta, overlay, 1000, 1500, 200, 150, 600, 500, 600, 500, zone = frontCape
+        )
+        val hWorld = 500f * frontItem.transform.scaleY / meta.pixelsPerUnit
+        assertEquals("Kostum - Jubah Depan", frontItem.name)
+        assertEquals(AttachTarget.BODY_WITH_ARMS, frontItem.attachTarget)
+        assertEquals(MeshPreset.DENSE, frontItem.meshPreset)
+        assertEquals(PhysicsSwayPreset.LIGHT, frontItem.physicsSway)
+        assertEquals(0.08f, frontItem.transform.pivotY, 1e-4f)
+        assertEquals(
+            exactFront.centerY - 0.5f * hWorld,
+            frontItem.transform.centerY - frontItem.transform.pivotY * hWorld,
+            1e-3f
+        )
+
+        val upperItem = com.ecosystemku.costumestudio.ui.buildFullCostumeZoneItem(
+            zone = com.ecosystemku.costumestudio.ui.CostumeZone.UPPER_BODY,
+            itemId = "ub1",
+            pngPath = "/tmp/ub1.png",
+            sliceLeftPx = 200,
+            sliceTopPx = 150,
+            sliceWidthPx = 600,
+            sliceHeightPx = 500,
+            normalizedWidthPx = 600,
+            normalizedHeightPx = 500,
+            srcWidth = 1000,
+            srcHeight = 1500,
+            overlay = overlay,
+            meta = meta,
+            summary = summary
+        )
+        assertEquals(AttachTarget.BODY, upperItem.attachTarget)
+        assertEquals(MeshPreset.STANDARD, upperItem.meshPreset)
+        assertEquals(PhysicsSwayPreset.NONE, upperItem.physicsSway)
+        assertEquals(0.5f, upperItem.transform.pivotY, 1e-4f)
     }
 
     @Test

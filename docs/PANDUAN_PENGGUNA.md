@@ -167,12 +167,13 @@ Layar editor terbagi menjadi **62% viewport kanvas Live2D** di bagian atas dan *
      - **Bilah atas kanvas**: Pill status mode (`Kuas: <zona>` / `Mode: Zoom/Geser`), tombol ganti mode **`Zoom / Geser Layar`** ↔ **`Kembali ke Kuas`**, **`Urungkan`**, **`Ulangi`**, dan **`Reset Zona Otomatis`**.
      - **Pinch-zoom langsung di mode kuas**: Gunakan 1 jari untuk mengecat zona (lingkaran pratinjau ukuran kuas mengikuti jari), atau **2 jari sekaligus** untuk memperbesar/menggeser tanpa mencoret kanvas.
      - **Baris **`Deteksi AI`** (opsional)**: Menjalankan **AI + Kode** untuk memetakan poligon zona kostum secara lebih pintar. Tekan ikon pengaturan (**`Pengaturan Provider AI`**) untuk memilih **`Gemini API`** atau **`OpenAI-Compatible`**, mengisi `Base URL`, `API Key` (tersimpan lokal hanya di HP kamu), dan `Nama Model` yang mendukung gambar (*Vision*). Gunakan tombol **`Tes Koneksi`** sebelum **`Simpan`**.
-     - **Palet Zona (9 pilihan)**:
+     - **Palet Zona (10 pilihan)**:
        | Zona | Fungsi & Pengikatan |
        | :--- | :--- |
        | **`Kepala`** | Topi, pita kepala, hiasan rambut. Ikut `HEAD`. |
        | **`Badan`** | Atasan depan, kerah, dada, rompi. Ikut `BODY`. |
-       | **`Belakang`** | Jubah, cape, sayap, lapisan belakang baju (`BACK_BODY`). Ikut `BODY`, **otomatis di belakang badan/rok/lengan/kaki**, dan diisolasi dari *joint overlap* bagian depan. |
+       | **`Jubah Depan`** | Kerah jubah, tudung bahu, pita/kain jubah di depan dada (`FRONT_CAPE`). Otomatis pakai **`Badan + Bahu`**, **Titik Putar `Atas`**, mesh **`Sangat Halus`**, **Ayunan Fisika `Ringan`**, dan ditaruh tepat di depan `Badan`. |
+       | **`Jubah Belakang`** | Sayap jubah, cape belakang, lapisan belakang baju (`BACK_BODY`). Otomatis pakai **`Badan + Bahu`**, **Titik Putar `Atas`**, mesh **`Sangat Halus`**, **Ayunan Fisika `Ringan`**, ditaruh **di belakang badan/rok/lengan/kaki**, dan hanya menyelip tipis di belakang `Jubah Depan` (terisolasi dari lengan/badan/rok). |
        | **`Lgn Kiri`** | Lengan kostum di sisi kiri layar (`ARM_R`). |
        | **`Lgn Kanan`** | Lengan kostum di sisi kanan layar (`ARM_L`). |
        | **`Rok`** | Rok, pinggul, ikat pinggang. Ikut `BODY`. |
@@ -330,11 +331,12 @@ Bagian bahu kostum sering kali tertarik aneh jika hanya diikat ke `Badan` (menja
 - **Trik ekstra:** Jika lengan kostum sering menutupi garis bahu saat pose ekstrem, selipkan bagian ujung belakangnya memakai `Urutan Lapisan` → `Bagian Lain...` → `Potongan` atau `Belakang`.
 
 ### 5.3 Jubah, Cape, Sayap, atau Lapisan Belakang Baju
-- Pada alur **`Pecah`**, warnai area jubah/kain belakang dengan zona **`Belakang`** (`BACK_BODY`, warna nila). Zona ini otomatis:
-  - Diikat ke `BODY`,
-  - Ditempatkan di belakang badan, rok, lengan, dan kaki,
-  - Tidak ikut *overlap* dengan potongan baju depan sehingga tidak menembus ke depan dada.
-- Jika impor satuan via **`Gambar`**: set `Ikut Gerakan` ke **`Badan`** (atau **`Badan + Bahu`** bila ujung atas jubah melingkari bahu) dan `Urutan Lapisan` ke **`Blkg Badan`** (atau **`Blkg Kepala`** bila ingin di belakang rambut belakang juga).
+- Pada alur **`Pecah`**, tersedia dua chip khusus jubah:
+  - **`Jubah Depan`** (`FRONT_CAPE`, warna merah): untuk kerah jubah, tudung bahu, pita dada, atau kain jubah yang jatuh di depan baju. Otomatis ditempatkan tepat di depan **`Badan`** (`AFTER PartUpperBody`).
+  - **`Jubah Belakang`** (`BACK_BODY`, warna nila): untuk sayap jubah atau kain belakang yang menggantung di belakang badan, rok, lengan, dan kaki (tetap di depan rambut belakang).
+  - Kedua chip ini otomatis memakai **`Badan + Bahu`** (sayap jubah melengkung lembut mengikuti gerak bahu), **Titik Putar `Atas`** (kerah/bahu terkunci, ujung bawah melengkung luwes seperti kain), mesh **`Sangat Halus`**, dan **Ayunan Fisika `Ringan`**.
+  - `Jubah Belakang` otomatis menyelip tipis di belakang `Jubah Depan` agar tidak muncul celah saat bahu bergerak, tanpa pernah bocor ke lengan, badan, atau rok.
+- Jika impor satuan via **`Gambar`**: set `Ikut Gerakan` ke **`Badan + Bahu`**, `Titik Putar` ke **`Atas`**, `Kerapatan Mesh` ke **`Sangat Halus`**, `Ayunan Fisika` ke **`Ringan`/`Sedang`**, lalu pilih `Urutan Lapisan` **`Dpn Badan`** (jubah depan) atau **`Blkg Badan`** (jubah belakang).
 
 ### 5.4 Tas Selempang / Tas Jinjing (2 Lapisan & Berayun)
 Agar badan karakter terlihat masuk **di antara tali belakang dan badan tas depan**:
@@ -399,7 +401,7 @@ Gunakan pengaturan yang berbeda sesuai seberapa jauh item menutupi tubuh:
 | **Ujung bawah kerudung/hijab melayang saat kepala menoleh** | Terikat ke `Kepala` saja (atau kaku di atas jika terikat ke `Badan`/`Leher` saja). | Ganti `Ikut Gerakan` menjadi **`Kepala + Badan`** dengan mesh **`Sangat Halus`**. |
 | **Kerah/bolero di bahu robek atau melar kaku** | Terikat ke `Badan` saja atau `Sambungan Anti-Bolong` terlalu tipis. | Ganti `Ikut Gerakan` menjadi **`Badan + Bahu`**, mesh **`Sangat Halus`**. Pada fitur `Pecah`, naikkan `Sambungan Anti-Bolong` ke **`Sedang`** atau **`Lebar`**. |
 | **Muncul celah bolong kecil antara lengan & badan saat bergerak** | Area potong terlalu pas tanpa *overlap*. | Gunakan `Sambungan Anti-Bolong: Lebar` saat memecah, atau tambahkan tambalan warna bahu/lapisan belakang tipis di `Blkg Badan`. |
-| **Jubah/tas belakang malah tampil di depan dada atau memotong garis siku lengan panjang** | Urutan lapisan masih di depan badan (`Dpn Badan`) atau jubah masih 1 lembar utuh melewati siku. | Untuk jubah di atas lengan panjang, pisahkan kerah/bahu depan (`Dpn Badan`, berhenti di atas siku) dan sayap belakang jubah di **`Blkg Badan`** / zona **`Belakang / Jubah`** pada `Pecah` (atau tombol **`Pasangkan Lapisan Belakang (Tas/Aksesoris)`**), yang kini otomatis berada di belakang badan, rok, **serta** seluruh lengan namun tetap di depan rambut belakang. |
+| **Jubah/tas belakang malah tampil di depan dada atau memotong garis siku lengan panjang** | Urutan lapisan masih di depan badan (`Dpn Badan`) atau jubah masih 1 lembar utuh melewati siku. | Untuk jubah di atas lengan panjang, warnai kerah/bahu depan dengan chip **`Jubah Depan`** (`Dpn Badan`) dan sayap belakang jubah dengan chip **`Jubah Belakang`** (`Blkg Badan`) pada fitur **`Pecah`** (atau pakai tombol **`Pasangkan Lapisan Belakang (Tas/Aksesoris)`**), yang otomatis berada di belakang badan, rok, **serta** seluruh lengan namun tetap di depan rambut belakang, lengkap dengan lentur kain `Badan + Bahu` dan ayunan fisika ringan. |
 | **Animasi saya mati lalu saat di-play balik ke *idle*** | Memastikan bukan karena menekan `Pose Awal`. | Di versi terbaru, tombol jeda (`■`) mempertahankan motion aktif (`(Jeda)`). Cukup tekan `▶` di bilah atas atau ketuk ulang chip motion — hindari menekan **`Pose Awal`** jika masih ingin melanjutkan motion itu. |
 | **Item tidak berayun walau `Ayunan Fisika` sudah aktif** | `Gerakkan Karakter` belum diputar atau `Titik Putar` masih di `Tengah`. | Pastikan animasi sedang berjalan (fisika dihitung saat waktu berjalan) dan gerakkan badan/tangan. Untuk ayunan tas/anting yang jelas, pindahkan `Titik Putar` ke **`Atas`**. |
 | **Gagal impor ZIP (`Tekstur tidak ditemukan`)** | File PNG tekstur terhapus/berbeda nama dari `.model3.json`. | Pastikan seluruh file `texture_*.png` ikut dikompres ke dalam ZIP dengan nama asli sesuai referensi `model3.json`. |

@@ -2,10 +2,13 @@ package com.ecosystemku.costumestudio.ui
 
 import com.ecosystemku.costumestudio.model.ArmUnrotateTransform
 import com.ecosystemku.costumestudio.model.AttachTarget
+import com.ecosystemku.costumestudio.model.CostumeItem
 import com.ecosystemku.costumestudio.model.DrawAnchorSide
 import com.ecosystemku.costumestudio.model.DrawOrderAnchor
 import com.ecosystemku.costumestudio.model.ItemTransform
+import com.ecosystemku.costumestudio.model.MeshPreset
 import com.ecosystemku.costumestudio.model.ModelSummary
+import com.ecosystemku.costumestudio.model.PhysicsSwayPreset
 import com.ecosystemku.costumestudio.model.TemplateRenderMeta
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -37,11 +40,18 @@ enum class CostumeZone(
         attachTarget = AttachTarget.BODY,
         argbColor = 0xFF42A5F5.toInt()
     ),
+    FRONT_CAPE(
+        id = 9,
+        label = "Jubah Depan",
+        shortLabel = "Jubah Depan",
+        attachTarget = AttachTarget.BODY_WITH_ARMS,
+        argbColor = 0xFFE53935.toInt()
+    ),
     BACK_BODY(
         id = 8,
-        label = "Belakang / Jubah",
-        shortLabel = "Belakang",
-        attachTarget = AttachTarget.BODY,
+        label = "Jubah Belakang",
+        shortLabel = "Jubah Belakang",
+        attachTarget = AttachTarget.BODY_WITH_ARMS,
         argbColor = 0xFF5C6BC0.toInt()
     ),
     ARM_R(
@@ -87,10 +97,14 @@ enum class CostumeZone(
         argbColor = 0xFF78909C.toInt()
     );
 
+    val isCapeZone: Boolean
+        get() = this == FRONT_CAPE || this == BACK_BODY
+
     companion object {
         val activeZones: List<CostumeZone> = listOf(
             HEAD,
             UPPER_BODY,
+            FRONT_CAPE,
             BACK_BODY,
             ARM_R,
             ARM_L,
@@ -355,13 +369,14 @@ fun buildZoneWeightMap(
     val weights = FloatArray(total)
     if (zoneWidth <= 0 || zoneHeight <= 0 || zoneGrid.size < total) return weights
 
-    if (overlapCells <= 0 || targetZoneId == CostumeZone.BACK_BODY.id) {
+    if (overlapCells <= 0 || targetZoneId == CostumeZone.FRONT_CAPE.id) {
         for (i in 0 until total) {
             if (zoneGrid[i] == targetZoneId) weights[i] = 1f
         }
         return weights
     }
 
+    val isBackCapeZone = targetZoneId == CostumeZone.BACK_BODY.id
     val isArmZone = targetZoneId == CostumeZone.ARM_R.id || targetZoneId == CostumeZone.ARM_L.id
     var seamMinY = zoneHeight
     var seamMaxY = -1
@@ -407,8 +422,11 @@ fun buildZoneWeightMap(
             val nIdx = ny * zoneWidth + nx
             if (dist[nIdx] != -1) return
             val nZone = zoneGrid[nIdx]
-            // Never expand overlap into SKIP (0) or isolated BACK_BODY (cape/back) regions.
-            if (nZone == CostumeZone.SKIP.id || nZone == CostumeZone.BACK_BODY.id) return
+            // BACK_BODY (Jubah Belakang) only tucks behind FRONT_CAPE (Jubah Depan) to close
+            // front-to-back cape seams, never spilling into arms, torso, skirt, or legs.
+            if (isBackCapeZone && nZone != CostumeZone.FRONT_CAPE.id) return
+            // Never expand other zones into SKIP (0) or isolated cape regions (FRONT_CAPE / BACK_BODY).
+            if (!isBackCapeZone && (nZone == CostumeZone.SKIP.id || nZone == CostumeZone.BACK_BODY.id || nZone == CostumeZone.FRONT_CAPE.id)) return
             // Keep arm overlap out of skirt, legs, and head so forearm slices do not pull dress edges in front.
             if (isArmZone && (nZone == CostumeZone.SKIRT.id || nZone == CostumeZone.LEG_R.id || nZone == CostumeZone.LEG_L.id || nZone == CostumeZone.HEAD.id)) return
             dist[nIdx] = nextDist
@@ -680,7 +698,7 @@ fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): Draw
             if (pid != null) DrawOrderAnchor(DrawAnchorSide.AFTER, pid, 800f)
             else DrawOrderAnchor(DrawAnchorSide.EXACT, null, 800f)
         }
-        CostumeZone.UPPER_BODY -> {
+        CostumeZone.UPPER_BODY, CostumeZone.FRONT_CAPE -> {
             val pid = findPart("PartUpperBody", "UpperBody", "Body")
             if (pid != null) DrawOrderAnchor(DrawAnchorSide.AFTER, pid, 435f)
             else DrawOrderAnchor(DrawAnchorSide.EXACT, null, 435f)
@@ -732,6 +750,67 @@ fun defaultAnchorForCostumeZone(zone: CostumeZone, summary: ModelSummary?): Draw
         }
         CostumeZone.SKIP -> DrawOrderAnchor(DrawAnchorSide.AFTER, "PartUpperBody", 435f)
     }
+}
+
+/**
+ * Builds the [CostumeItem] for a split full-costume [zone] slice.
+ *
+ * Cape zones ([CostumeZone.FRONT_CAPE], [CostumeZone.BACK_BODY]) automatically use:
+ * - Top collar/shoulder pivot (`pivotY = 0.08f`, matching the "Atas" chip) with exact
+ *   [ItemTransform.centerY] compensation so zero vertical drift occurs.
+ * - [MeshPreset.DENSE] for smooth shoulder drape and curved soft-cloth deformation.
+ * - [PhysicsSwayPreset.LIGHT] for gentle shoulder-reactive cloth sway out of the box.
+ */
+fun buildFullCostumeZoneItem(
+    zone: CostumeZone,
+    itemId: String,
+    pngPath: String,
+    sliceLeftPx: Int,
+    sliceTopPx: Int,
+    sliceWidthPx: Int,
+    sliceHeightPx: Int,
+    normalizedWidthPx: Int,
+    normalizedHeightPx: Int,
+    srcWidth: Int,
+    srcHeight: Int,
+    overlay: OverlayNormRect,
+    meta: TemplateRenderMeta,
+    summary: ModelSummary?
+): CostumeItem {
+    val exact = computeExactZoneItemTransform(
+        meta = meta,
+        overlay = overlay,
+        srcWidth = srcWidth,
+        srcHeight = srcHeight,
+        sliceLeftPx = sliceLeftPx,
+        sliceTopPx = sliceTopPx,
+        sliceWidthPx = sliceWidthPx,
+        sliceHeightPx = sliceHeightPx,
+        normalizedWidthPx = normalizedWidthPx,
+        normalizedHeightPx = normalizedHeightPx,
+        zone = zone
+    )
+    val transform = if (zone.isCapeZone) {
+        val ppu = if (meta.pixelsPerUnit > 1e-4f) meta.pixelsPerUnit else 1f
+        val targetPivY = 0.08f
+        val hWorld = max(1, normalizedHeightPx).toFloat() * exact.scaleY / ppu
+        exact.copy(
+            centerY = exact.centerY + (targetPivY - exact.pivotY) * hWorld,
+            pivotY = targetPivY
+        )
+    } else {
+        exact
+    }
+    return CostumeItem(
+        id = itemId,
+        name = "Kostum - ${zone.label}",
+        sourcePngPath = pngPath,
+        transform = transform,
+        attachTarget = zone.attachTarget,
+        meshPreset = if (zone.isCapeZone) MeshPreset.DENSE else MeshPreset.STANDARD,
+        drawOrderAnchor = defaultAnchorForCostumeZone(zone, summary),
+        physicsSway = if (zone.isCapeZone) PhysicsSwayPreset.LIGHT else PhysicsSwayPreset.NONE
+    )
 }
 
 /**
@@ -940,17 +1019,18 @@ fun refineAiPolygonsWithCostumeEdges(
         }
     }
 
-    // Step 2: Rasterize AI polygons in priority order (back/cape first, torso/skirt next, sleeves/head/legs on top, SKIP last)
+    // Step 2: Rasterize AI polygons in priority order (back cape first, skirt/torso next, front cape, then head/sleeves/legs on top, SKIP last)
     fun zonePriority(zone: CostumeZone): Int = when (zone) {
         CostumeZone.BACK_BODY -> 0
         CostumeZone.SKIRT -> 1
         CostumeZone.UPPER_BODY -> 2
-        CostumeZone.HEAD -> 3
-        CostumeZone.ARM_R -> 4
-        CostumeZone.ARM_L -> 5
-        CostumeZone.LEG_R -> 6
-        CostumeZone.LEG_L -> 7
-        CostumeZone.SKIP -> 8
+        CostumeZone.FRONT_CAPE -> 3
+        CostumeZone.HEAD -> 4
+        CostumeZone.ARM_R -> 5
+        CostumeZone.ARM_L -> 6
+        CostumeZone.LEG_R -> 7
+        CostumeZone.LEG_L -> 8
+        CostumeZone.SKIP -> 9
     }
 
     val sortedPolys = polygons.sortedBy { zonePriority(it.zone) }

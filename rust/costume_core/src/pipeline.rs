@@ -2495,7 +2495,9 @@ fn resolve_shoulder_side_rig(
     let mut probe_puppet = create_rest_puppet(base_model);
 
     // Measure actual displacement in world space to select the strongest shoulder driver.
-    let mut best_def: Option<(usize, usize, f32)> = None;
+    // Strictly prefer the proximal shoulder deformer (chain.joints[0]) whenever it moves
+    // appreciably; only fall back to the elbow deformer if the shoulder has no moving axes.
+    let mut best_def: Option<(usize, usize, bool, f32)> = None;
     for (pi, def_idx) in def_candidates {
         let Some(param) = base_model.parameters.get(pi) else {
             continue;
@@ -2530,11 +2532,16 @@ fn resolve_shoulder_side_rig(
             let dy = (pose_py.0 - rest_py.0).hypot(pose_py.1 - rest_py.1);
             max_disp = max_disp.max(d0).max(dx).max(dy);
         }
-        // Slight preference for shoulder/top deformer when both move appreciably.
         let is_top_joint = chain.joints.first() == Some(&def_idx);
-        let score = max_disp * if is_top_joint { 1.15 } else { 1.0 };
-        if max_disp > 1.0 && best_def.is_none_or(|(_, _, bs)| score > bs) {
-            best_def = Some((pi, def_idx, score));
+        let better = match best_def {
+            None => true,
+            Some((_, _, prev_top, prev_disp)) => {
+                (is_top_joint && !prev_top)
+                    || (is_top_joint == prev_top && max_disp > prev_disp)
+            }
+        };
+        if max_disp > 1.0 && better {
+            best_def = Some((pi, def_idx, is_top_joint, max_disp));
         }
     }
 
@@ -2592,7 +2599,7 @@ fn resolve_shoulder_side_rig(
         }
     }
 
-    if let Some((pi, def_idx, _)) = best_def {
+    if let Some((pi, def_idx, _, _)) = best_def {
         let shoulder_pivot = joint_pivots
             .iter()
             .find(|&&(di, _)| di == def_idx)
@@ -2803,7 +2810,9 @@ fn try_bake_body_with_arms_binding(
         ((min_x + max_x) * 0.5, span)
     };
 
-    // Per-side spatial blend weights: 0 on center chest/lower waist, smooth quintic ramp to 1 on outer shoulder cap.
+    // Per-side spatial blend weights: 0 on center chest/fitted waist, smooth quintic ramp to 1
+    // on outer shoulder cap, plus a gentle soft cloth-drape tail on wide cape wings flaring
+    // outside the ribcage (> 1.65 * shoulder half-span).
     let side_weights: Vec<Vec<f32>> = active_sides
         .iter()
         .map(|side| {
@@ -2811,6 +2820,8 @@ fn try_bake_body_with_arms_binding(
             if offset.abs() < 10.0 {
                 offset = fallback_half_span * if offset < 0.0 { -1.0 } else { 1.0 };
             }
+            let half_span = offset.abs().max(fallback_half_span);
+            let side_sign = if offset < 0.0 { -1.0 } else { 1.0 };
             let x_inner = x_mid + offset * 0.35;
             let x_outer = x_mid + offset * 1.25;
             let denom = x_outer - x_inner;
@@ -2823,6 +2834,7 @@ fn try_bake_body_with_arms_binding(
             let fade_start = arm_len * 0.35;
             let fade_end = arm_len * 0.85;
             let vert_span = (fade_end - fade_start).max(1.0);
+            let wing_vert_span = (arm_len * 2.1).max(1.0);
 
             world_points
                 .iter()
@@ -2839,7 +2851,18 @@ fn try_bake_body_with_arms_binding(
                     } else {
                         1.0 - smootherstep01((below_sh - fade_start) / vert_span)
                     };
-                    (lat * vert).clamp(0.0, 1.0)
+                    let cap_w = lat * vert;
+
+                    let side_out = (wp.0 - x_mid) * side_sign;
+                    let wing_lat = smootherstep01((side_out - half_span * 1.65) / (half_span * 0.70));
+                    let wing_w = if wing_lat > 0.0 && below_sh > fade_start {
+                        let wing_falloff =
+                            1.0 - smootherstep01((below_sh - fade_start) / wing_vert_span);
+                        wing_lat * wing_falloff * 0.24
+                    } else {
+                        0.0
+                    };
+                    cap_w.max(wing_w).clamp(0.0, 1.0)
                 })
                 .collect()
         })
@@ -5378,45 +5401,56 @@ pub fn merge_physics_rig(
 }
 
 fn resolve_sway_inputs(model: &Model, target: &AttachTarget) -> Vec<PhysicsInput> {
-    let preferred: &[(&str, PhysicsIo)] = match target {
+    let preferred: &[(&str, PhysicsIo, bool)] = match target {
         AttachTarget::Head => &[
-            ("paramanglex", PhysicsIo::X),
-            ("paramanglez", PhysicsIo::Angle),
-            ("parambodyanglez", PhysicsIo::Angle),
-            ("parambodyanglex", PhysicsIo::X),
+            ("paramanglex", PhysicsIo::X, false),
+            ("paramanglez", PhysicsIo::Angle, false),
+            ("parambodyanglez", PhysicsIo::Angle, false),
+            ("parambodyanglex", PhysicsIo::X, false),
         ],
         AttachTarget::ArmR | AttachTarget::HandR => &[
-            ("paramshoulderr", PhysicsIo::Angle),
-            ("paramarmr", PhysicsIo::Angle),
-            ("parambodyanglez", PhysicsIo::Angle),
-            ("parambodyanglex", PhysicsIo::X),
+            ("paramshoulderr", PhysicsIo::Angle, false),
+            ("paramarmr", PhysicsIo::Angle, false),
+            ("parambodyanglez", PhysicsIo::Angle, false),
+            ("parambodyanglex", PhysicsIo::X, false),
         ],
         AttachTarget::ArmL | AttachTarget::HandL => &[
-            ("paramshoulderl", PhysicsIo::Angle),
-            ("paramarml", PhysicsIo::Angle),
-            ("parambodyanglez", PhysicsIo::Angle),
-            ("parambodyanglex", PhysicsIo::X),
+            ("paramshoulderl", PhysicsIo::Angle, false),
+            ("paramarml", PhysicsIo::Angle, false),
+            ("parambodyanglez", PhysicsIo::Angle, false),
+            ("parambodyanglex", PhysicsIo::X, false),
+        ],
+        AttachTarget::BodyWithArms => &[
+            ("parambodyanglex", PhysicsIo::X, false),
+            ("parambodyanglez", PhysicsIo::Angle, false),
+            ("paramshoulderr", PhysicsIo::Angle, false),
+            ("paramshoulderl", PhysicsIo::Angle, true),
         ],
         _ => &[
-            ("parambodyanglex", PhysicsIo::X),
-            ("parambodyanglez", PhysicsIo::Angle),
-            ("paramanglez", PhysicsIo::Angle),
-            ("parambreath", PhysicsIo::X),
+            ("parambodyanglex", PhysicsIo::X, false),
+            ("parambodyanglez", PhysicsIo::Angle, false),
+            ("paramanglez", PhysicsIo::Angle, false),
+            ("parambreath", PhysicsIo::X, false),
         ],
     };
 
-    let mut matched: Vec<(String, PhysicsIo)> = Vec::new();
-    for &(tok, kind) in preferred {
-        if matched.len() >= 2 {
+    let max_inputs = if matches!(target, AttachTarget::BodyWithArms) {
+        4
+    } else {
+        2
+    };
+    let mut matched: Vec<(String, PhysicsIo, bool)> = Vec::new();
+    for &(tok, kind, reflect) in preferred {
+        if matched.len() >= max_inputs {
             break;
         }
         if let Some(p) = model.parameters.iter().find(|p| {
             !p.blend_shape
                 && (p.max - p.min).abs() > 1e-4
                 && normalize_id(&p.id).contains(tok)
-                && !matched.iter().any(|(existing, _)| existing == &p.id)
+                && !matched.iter().any(|(existing, _, _)| existing == &p.id)
         }) {
-            matched.push((p.id.clone(), kind));
+            matched.push((p.id.clone(), kind, reflect));
         }
     }
 
@@ -5426,32 +5460,25 @@ fn resolve_sway_inputs(model: &Model, target: &AttachTarget) -> Vec<PhysicsInput
             .iter()
             .find(|p| !p.blend_shape && (p.max - p.min).abs() > 1e-4)
     {
-        matched.push((fallback.id.clone(), PhysicsIo::Angle));
+        matched.push((fallback.id.clone(), PhysicsIo::Angle, false));
     }
 
-    match matched.as_slice() {
-        [(id0, k0), (id1, k1)] => vec![
-            PhysicsInput {
-                param: id0.clone(),
-                weight: 60.0,
-                kind: *k0,
-                reflect: false,
-            },
-            PhysicsInput {
-                param: id1.clone(),
-                weight: 40.0,
-                kind: *k1,
-                reflect: false,
-            },
-        ],
-        [(id0, k0)] => vec![PhysicsInput {
-            param: id0.clone(),
-            weight: 100.0,
-            kind: *k0,
-            reflect: false,
-        }],
-        _ => Vec::new(),
-    }
+    let weights: &[f32] = match matched.len() {
+        1 => &[100.0],
+        2 => &[60.0, 40.0],
+        3 => &[50.0, 25.0, 25.0],
+        _ => &[40.0, 24.0, 18.0, 18.0],
+    };
+    matched
+        .into_iter()
+        .zip(weights.iter().copied())
+        .map(|((param, kind, reflect), weight)| PhysicsInput {
+            param,
+            weight,
+            kind,
+            reflect,
+        })
+        .collect()
 }
 
 fn free_param_id(model: &Model, base: &str) -> String {
@@ -5550,6 +5577,31 @@ fn apply_physics_sway(
         return None;
     }
 
+    let mut max_pos_dy = 0.0f32;
+    let mut max_neg_dy = 0.0f32;
+    for vi in 0..vc {
+        let lx = old_positions.get(vi * 2).copied().unwrap_or(0.0);
+        let ly = old_positions.get(vi * 2 + 1).copied().unwrap_or(0.0);
+        let wp = match parent_def {
+            Some(pd) => eval_puppet.deformer_point(pd, lx, ly),
+            None => (lx, ly),
+        };
+        let dy = wp.1 - effective_pivot_w.1;
+        if dy.is_finite() {
+            if dy > max_pos_dy {
+                max_pos_dy = dy;
+            }
+            if -dy > max_neg_dy {
+                max_neg_dy = -dy;
+            }
+        }
+    }
+    let hang_sign = if max_pos_dy >= max_neg_dy { 1.0f32 } else { -1.0f32 };
+    let hang_len = max_pos_dy.max(max_neg_dy);
+    // Top-anchored hanging garments (capes, skirts, hair, ribbons, bags with pivot at top)
+    // bend progressively along their length so the collar/shoulders stay pinned without ripping.
+    let use_soft_cloth_bend = item.transform.pivot_y <= 0.35 && hang_len > 10.0;
+
     let mut new_positions = Vec::with_capacity(sway_keys.len() * old_kf * stride);
     let mut new_opacities = Vec::with_capacity(sway_keys.len() * old_kf);
     let mut new_draw_orders = Vec::with_capacity(sway_keys.len() * old_kf);
@@ -5577,13 +5629,37 @@ fn apply_physics_sway(
                     };
                     let dx = wp.0 - effective_pivot_w.0;
                     let dy = wp.1 - effective_pivot_w.1;
-                    let rot_w = (
-                        effective_pivot_w.0 + dx * cos_a - dy * sin_a,
-                        effective_pivot_w.1 + dx * sin_a + dy * cos_a,
-                    );
-                    let loc = to_local_deformer(eval_puppet, parent_def, rot_w);
-                    new_positions.push(loc.0);
-                    new_positions.push(loc.1);
+                    if use_soft_cloth_bend {
+                        const ANCHOR_BAND: f32 = 0.14;
+                        let s = ((dy * hang_sign) / hang_len).clamp(0.0, 1.0);
+                        let u = ((s - ANCHOR_BAND) / (1.0 - ANCHOR_BAND)).clamp(0.0, 1.0);
+                        if u <= 1e-5 {
+                            new_positions.push(lx);
+                            new_positions.push(ly);
+                        } else {
+                            let u2 = u * u;
+                            let sway_curve = u2 * (0.65 + 0.35 * u);
+                            let shift_x = -hang_sign * hang_len * sin_a * sway_curve;
+                            let shift_y = -hang_sign * hang_len * (1.0 - cos_a) * 0.45 * u2;
+                            let local_a = angle_rad * 0.35 * u2;
+                            let (ls, lc) = local_a.sin_cos();
+                            let rot_w = (
+                                effective_pivot_w.0 + shift_x + dx * lc,
+                                wp.1 + shift_y + dx * ls,
+                            );
+                            let loc = to_local_deformer(eval_puppet, parent_def, rot_w);
+                            new_positions.push(loc.0);
+                            new_positions.push(loc.1);
+                        }
+                    } else {
+                        let rot_w = (
+                            effective_pivot_w.0 + dx * cos_a - dy * sin_a,
+                            effective_pivot_w.1 + dx * sin_a + dy * cos_a,
+                        );
+                        let loc = to_local_deformer(eval_puppet, parent_def, rot_w);
+                        new_positions.push(loc.0);
+                        new_positions.push(loc.1);
+                    }
                 }
             }
             new_opacities.push(old_opacities.get(kf).copied().unwrap_or(1.0));
@@ -5883,6 +5959,7 @@ struct ArmElbowDepthSplit {
     cap_lower_origin: (f32, f32),
     cap_upper_origin: (f32, f32),
     distal_normal: (f32, f32),
+    seg_len: f32,
     upper_order: f32,
     upper_beside_id: String,
     cap_mask_meshes: Vec<u32>,
@@ -6144,7 +6221,7 @@ fn resolve_arm_elbow_depth_split(
     } else {
         0.0
     };
-    let upper_shift = (seg_len * 0.14).clamp(40.0, 90.0);
+    let upper_shift = (seg_len * 0.16).clamp(50.0, 100.0);
     let cap_lower_origin = (
         elbow.0 + distal_normal.0 * lower_shift,
         elbow.1 + distal_normal.1 * lower_shift,
@@ -6161,6 +6238,7 @@ fn resolve_arm_elbow_depth_split(
         cap_lower_origin,
         cap_upper_origin,
         distal_normal,
+        seg_len,
         upper_order,
         upper_beside_id,
         cap_mask_meshes,
@@ -6207,19 +6285,30 @@ fn slice_mesh_by_plane(
     origin: (f32, f32),
     normal: (f32, f32),
 ) -> Option<(SlicedMeshHalf, SlicedMeshHalf)> {
+    let dists: Vec<f32> = world_points
+        .iter()
+        .map(|&(x, y)| (x - origin.0) * normal.0 + (y - origin.1) * normal.1)
+        .collect();
+    slice_mesh_by_signed_dist(world_points, uvs, indices, positions, keyform_count, &dists)
+}
+
+fn slice_mesh_by_signed_dist(
+    world_points: &[(f32, f32)],
+    uvs: &[f32],
+    indices: &[u16],
+    positions: &[f32],
+    keyform_count: usize,
+    dists: &[f32],
+) -> Option<(SlicedMeshHalf, SlicedMeshHalf)> {
     let orig_vcount = world_points.len();
     if orig_vcount == 0
         || keyform_count == 0
+        || dists.len() < orig_vcount
         || uvs.len() < orig_vcount.saturating_mul(2)
         || positions.len() < keyform_count.saturating_mul(orig_vcount).saturating_mul(2)
     {
         return None;
     }
-
-    let dists: Vec<f32> = world_points
-        .iter()
-        .map(|&(x, y)| (x - origin.0) * normal.0 + (y - origin.1) * normal.1)
-        .collect();
 
     let mut pool_wp: Vec<(f32, f32)> = world_points.to_vec();
     let mut pool_uv: Vec<(f32, f32)> = (0..orig_vcount)
@@ -6711,18 +6800,34 @@ pub fn build_modified_model(
                         effective_insert_before = false;
                         baked.draw_orders = vec![split.upper_order; kf_count];
                         skip_dynamic_draw_order = true;
-                    } else if min_d < -split.span_threshold
-                        && max_d > split.span_threshold
-                        && let Some((upper_half, lower_half)) = slice_mesh_by_plane(
+                    } else if min_d < -split.span_threshold && max_d > split.span_threshold {
+                        // Round the elbow boundary distally as |perp| moves away from the elbow bone
+                        // centerline (matching ArtMesh138/ArtMesh172 rounded elbow caps) so outer
+                        // puffy corners do not poke out as flat triangles over a cape/shawl.
+                        let arch_radius = (split.seg_len * 0.13).clamp(42.0, 80.0);
+                        let max_drop = (split.seg_len * 0.34).clamp(80.0, 190.0);
+                        let seam_dists: Vec<f32> = final_wp
+                            .iter()
+                            .map(|&(x, y)| {
+                                let dx = x - split.elbow_origin.0;
+                                let dy = y - split.elbow_origin.1;
+                                let along =
+                                    dx * split.distal_normal.0 + dy * split.distal_normal.1;
+                                let perp =
+                                    dx * (-split.distal_normal.1) + dy * split.distal_normal.0;
+                                let curve_shift =
+                                    ((perp * perp) / (2.0 * arch_radius)).min(max_drop);
+                                along - curve_shift
+                            })
+                            .collect();
+                        if let Some((upper_half, lower_half)) = slice_mesh_by_signed_dist(
                             &final_wp,
                             &final_uvs,
                             &final_indices,
                             &final_positions,
                             kf_count,
-                            split.elbow_origin,
-                            split.distal_normal,
-                        )
-                    {
+                            &seam_dists,
+                        ) {
                         // Build the ArtMesh172-masked elbow cap from the original rest mesh so it
                         // rotates strictly with elbow_di without creating any unmasked flap outside skin.
                         if let Some(cap_band) = clip_keep_side(
@@ -6820,7 +6925,8 @@ pub fn build_modified_model(
                         final_wp = lower_half.world_points;
                         final_uvs = lower_half.uvs;
                         final_indices = lower_half.indices;
-                        final_positions = lower_half.positions;
+                            final_positions = lower_half.positions;
+                        }
                     }
                 }
             }

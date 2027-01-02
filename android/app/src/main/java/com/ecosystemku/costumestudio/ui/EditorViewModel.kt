@@ -2232,28 +2232,22 @@ class EditorViewModel(application: Application) : AndroidViewModel(application) 
                         rawTmp.delete()
 
                         val normSize = normRes.getOrNull() ?: continue
-                        val exactTransform = computeExactZoneItemTransform(
-                            meta = meta,
-                            overlay = overlay,
-                            srcWidth = srcW,
-                            srcHeight = srcH,
-                            sliceLeftPx = slice.leftPx,
-                            sliceTopPx = slice.topPx,
-                            sliceWidthPx = slice.widthPx,
-                            sliceHeightPx = slice.heightPx,
-                            normalizedWidthPx = normSize.width,
-                            normalizedHeightPx = normSize.height,
-                            zone = zone
-                        )
                         createdItems.add(
-                            CostumeItem(
-                                id = itemId,
-                                name = "Kostum - ${zone.label}",
-                                sourcePngPath = finalPng.absolutePath,
-                                transform = exactTransform,
-                                attachTarget = zone.attachTarget,
-                                meshPreset = MeshPreset.STANDARD,
-                                drawOrderAnchor = defaultAnchorForCostumeZone(zone, summary)
+                            buildFullCostumeZoneItem(
+                                zone = zone,
+                                itemId = itemId,
+                                pngPath = finalPng.absolutePath,
+                                sliceLeftPx = slice.leftPx,
+                                sliceTopPx = slice.topPx,
+                                sliceWidthPx = slice.widthPx,
+                                sliceHeightPx = slice.heightPx,
+                                normalizedWidthPx = normSize.width,
+                                normalizedHeightPx = normSize.height,
+                                srcWidth = srcW,
+                                srcHeight = srcH,
+                                overlay = overlay,
+                                meta = meta,
+                                summary = summary
                             )
                         )
                     }
